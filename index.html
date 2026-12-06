@@ -261,6 +261,7 @@
               </div>
               <p class="cal__meta" id="cal-meta"></p>
               <div class="cal-conflict" id="cal-conflict" hidden role="status" aria-live="polite"></div>
+              <p class="cal__notice" id="cal-notice" hidden role="status" aria-live="polite"></p>
 
               <div class="cal__weekdays" aria-hidden="true">
                 <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span class="cal__weekend">六</span><span class="cal__weekend">日</span>
@@ -372,6 +373,10 @@
           <div class="detail__block">
             <p class="detail__label">提取依据</p>
             <ul class="detail__reasons" id="detail-reasons"></ul>
+          </div>
+          <div class="detail__block" id="detail-reasoning-block" hidden>
+            <p class="detail__label">AI 判定说明</p>
+            <p class="detail__reasoning" id="detail-reasoning"></p>
           </div>
           <div class="detail__block" id="detail-cond-block" hidden>
             <p class="detail__label">条件</p>

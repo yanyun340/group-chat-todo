@@ -2143,12 +2143,18 @@ html.intro-force .intro { display: grid; }
   background: var(--surface-sunken);
   border: 1.5px solid var(--border);
   cursor: pointer;
-  transition: transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease;
+  transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out);
 }
 
-.group-pill:hover {
-  transform: translate(-1px, -1px);
-  box-shadow: 2px 2px 0 var(--border);
+@media (hover: hover) and (pointer: fine) {
+  .group-pill:hover {
+    transform: translate(-1px, -1px);
+    box-shadow: 2px 2px 0 var(--border);
+  }
+}
+
+.group-pill:active {
+  transform: scale(0.97);
 }
 
 .group-pill.is-active {
@@ -2186,9 +2192,11 @@ html.intro-force .intro { display: grid; }
   cursor: pointer;
 }
 
-.group-pill__del:hover {
-  background: var(--danger);
-  color: var(--text-on-strong);
+@media (hover: hover) and (pointer: fine) {
+  .group-pill__del:hover {
+    background: var(--danger);
+    color: var(--text-on-strong);
+  }
 }
 
 .chip--group {
@@ -2292,7 +2300,7 @@ html.intro-force .intro { display: grid; }
   padding: 8px 10px;
   background: var(--surface-sunken);
   border: 1.5px solid var(--border-soft);
-  transition: border-color 180ms ease, background-color 180ms ease;
+  transition: border-color 180ms var(--ease-out), background-color 180ms var(--ease-out);
 }
 
 .pipeline__step[data-state="running"] {
@@ -2459,6 +2467,10 @@ html.intro-force .intro { display: grid; }
   .pipeline,
   .item--stream-in {
     animation: none;
+  }
+  .pipeline__step,
+  .group-pill {
+    transition: none;
   }
   .pipeline__step[data-state="running"] .pipeline__dot {
     animation: none;
@@ -2911,6 +2923,18 @@ html.intro-force .intro { display: grid; }
   display: none;
 }
 
+.eval-case__sum::before {
+  content: '▸';
+  display: inline-block;
+  font-size: 11px;
+  color: var(--text-muted);
+  transition: transform 140ms var(--ease-out);
+}
+
+.eval-case[open] .eval-case__sum::before {
+  transform: rotate(90deg);
+}
+
 .eval-case__id {
   font-weight: 800;
   font-size: 11.5px;
@@ -3215,7 +3239,81 @@ html.intro-force .intro { display: grid; }
     animation: none;
   }
   .assistant-chip,
-  .assistant-ref {
+  .assistant-ref,
+  .eval-case__sum::before {
     transition: none;
   }
+}
+
+/* ============================================================
+   审核加固补充：origin 徽章、AI 判定说明、日历提示与评测预测明细
+   100% 语义色变量，纸白 / 牛皮纸双主题自动适配
+   ============================================================ */
+.chip--vision {
+  background: var(--open-surface);
+  color: var(--open-text);
+  border-color: var(--accent);
+}
+
+.chip--ingest {
+  background: var(--accent-2-soft);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.detail__reasoning {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border-left: 3px solid var(--accent);
+}
+
+.cal__notice[hidden] {
+  display: none;
+}
+
+.cal__notice {
+  margin: 0 0 12px;
+  padding: 7px 11px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border: 2px solid var(--border);
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+
+.cal__notice--ok {
+  border-left: 5px solid var(--success);
+  color: var(--success);
+  font-weight: 700;
+}
+
+.cal__notice--warn {
+  border-left: 5px solid var(--warn);
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.eval-notice {
+  margin: 0 0 12px;
+  padding: 8px 11px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  background: var(--accent-2-soft);
+  border: 2px solid var(--border);
+  border-left: 5px solid var(--accent);
+  color: var(--text);
+}
+
+.eval-case__pred {
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.eval-case__pred--drop {
+  color: var(--danger);
+  font-weight: 700;
 }

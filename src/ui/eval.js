@@ -1,4 +1,4 @@
-// 规则 vs AI 自动化评测对比面板（前端独立模块，待 Wave 2.3 挂载入口）
+// 规则 vs AI 自动化评测对比面板（展示精准口径指标、抽样说明与逐样本实际预测对比）
 import { escapeHTML } from '../rules/extractor.js';
 
 const CATEGORY_LABELS = {
@@ -23,8 +23,16 @@ function fmtMs(v) {
   return `${v.toFixed(1)} ms`;
 }
 
-function renderMetricCard(title, metrics, badgeText) {
+function renderMetricCard(title, metrics, badgeText, isAI = false) {
   if (!metrics) return '';
+  const verifyCell = isAI
+    ? `<div class="eval-kpi"><span class="eval-kpi__label">幻觉拦截 / 证据通过</span><strong class="eval-kpi__val">${metrics.hallucinationBlocked} 条 · ${fmtPct(metrics.evidencePassRate ?? 1)}</strong></div>`
+    : `<div class="eval-kpi"><span class="eval-kpi__label">原文证据</span><strong class="eval-kpi__val">100% 原文</strong></div>`;
+
+  const stateMeta = typeof metrics.stateAccuracy === 'number'
+    ? ` · 状态准确 ${fmtPct(metrics.stateAccuracy)}`
+    : '';
+
   return (
     `<div class="eval-card">` +
       `<div class="eval-card__head">` +
@@ -36,10 +44,10 @@ function renderMetricCard(title, metrics, badgeText) {
         `<div class="eval-kpi"><span class="eval-kpi__label">Recall</span><strong class="eval-kpi__val">${fmtPct(metrics.recall)}</strong></div>` +
         `<div class="eval-kpi"><span class="eval-kpi__label">F1 Score</span><strong class="eval-kpi__val">${fmtPct(metrics.f1)}</strong></div>` +
         `<div class="eval-kpi"><span class="eval-kpi__label">全对样本</span><strong class="eval-kpi__val">${metrics.exactPassCases}/${metrics.totalCases}</strong></div>` +
-        `<div class="eval-kpi"><span class="eval-kpi__label">幻觉拦截</span><strong class="eval-kpi__val">${metrics.hallucinationBlocked} (${fmtPct(metrics.hallucinationBlockRate)})</strong></div>` +
+        verifyCell +
         `<div class="eval-kpi"><span class="eval-kpi__label">平均耗时</span><strong class="eval-kpi__val">${fmtMs(metrics.avgLatencyMs)}</strong></div>` +
       `</div>` +
-      `<div class="eval-card__meta">TP ${metrics.tp} · FP ${metrics.fp} · FN ${metrics.fn} · 截止时间命中 ${fmtPct(metrics.deadlineAccuracy)}</div>` +
+      `<div class="eval-card__meta">TP ${metrics.tp} · FP ${metrics.fp} · FN ${metrics.fn} · 截止命中 ${fmtPct(metrics.deadlineAccuracy)}${stateMeta}</div>` +
     `</div>`
   );
 }
@@ -72,6 +80,15 @@ function renderCategoryTable(ruleMetrics, aiMetrics) {
   );
 }
 
+function formatPredictedList(score) {
+  if (!score) return '';
+  const list = Array.isArray(score.predicted) ? score.predicted : [];
+  if (!list.length) return '（空 · 未提取）';
+  return list
+    .map((it) => `${it.text}${it.deadline ? ` [${it.deadline}]` : ''} (${it.state === 'confirm' ? '待确认' : '待办'})`)
+    .join('；');
+}
+
 function renderCasesDiff(cases) {
   if (!Array.isArray(cases) || !cases.length) return '';
   const rows = cases.map((c) => {
@@ -85,6 +102,16 @@ function renderCasesDiff(cases) {
       ? `<span class="eval-tag eval-tag--block">拦截幻觉 ${c.ai.dropped}</span>`
       : '';
 
+    const rulePredHtml = c.rule
+      ? `<div class="eval-case__pred">规则预测：${escapeHTML(formatPredictedList(c.rule))}</div>`
+      : '';
+    const aiPredHtml = c.ai
+      ? `<div class="eval-case__pred">AI 预测：${escapeHTML(formatPredictedList(c.ai))}${c.ai.fallback ? '（降级本地规则）' : ''}</div>`
+      : '';
+    const dropSamplesHtml = c.ai && Array.isArray(c.ai.droppedSamples) && c.ai.droppedSamples.length
+      ? `<div class="eval-case__pred eval-case__pred--drop">已拦截幻觉：${escapeHTML(c.ai.droppedSamples.join('；'))}</div>`
+      : '';
+
     return (
       `<details class="eval-case">` +
         `<summary class="eval-case__sum">` +
@@ -95,6 +122,9 @@ function renderCasesDiff(cases) {
         `<div class="eval-case__body">` +
           `<div class="eval-case__chat">${escapeHTML(c.chat)}</div>` +
           `<div class="eval-case__exp">期望条目：${c.expected?.length ? escapeHTML(c.expected.map((e) => (e.keywords || []).join('+')).join('；')) : '（空 · 负样本）'}</div>` +
+          rulePredHtml +
+          aiPredHtml +
+          dropSamplesHtml +
         `</div>` +
       `</details>`
     );
@@ -102,7 +132,7 @@ function renderCasesDiff(cases) {
 
   return (
     `<div class="eval-section">` +
-      `<h4 class="eval-section__title">逐样本明细（${cases.length} 条）</h4>` +
+      `<h4 class="eval-section__title">逐样本明细（${cases.length} 条，点击展开查看实际预测对比）</h4>` +
       `<div class="eval-cases">${rows.join('')}</div>` +
     `</div>`
   );
@@ -128,12 +158,21 @@ export function initEval(ctx = {}) {
       return;
     }
 
+    const aiBadge = data.aiMetrics?.fallbackCases
+      ? '含降级样本'
+      : (data.sampled ? `免费抽样 ${data.sampledCount}/${data.totalCases} 条` : '流式 + 证据校验');
+
+    const noticeHtml = data.notice
+      ? `<p class="eval-notice">${escapeHTML(data.notice)}</p>`
+      : '';
+
     const cards = [
-      renderMetricCard('本地规则引擎', data.ruleMetrics, '零成本 · 离线可用'),
-      renderMetricCard('三步 AI 管线', data.aiMetrics, data.aiMetrics?.fallbackCases ? '含降级样本' : '流式 + 证据校验')
+      renderMetricCard('本地规则引擎', data.ruleMetrics, '零成本 · 离线可用', false),
+      renderMetricCard('三步 AI 管线', data.aiMetrics, aiBadge, true)
     ].filter(Boolean).join('');
 
     dom.evalBodyEl.innerHTML =
+      noticeHtml +
       `<div class="eval-cards">${cards}</div>` +
       renderCategoryTable(data.ruleMetrics, data.aiMetrics) +
       renderCasesDiff(data.cases);
@@ -167,10 +206,14 @@ export function initEval(ctx = {}) {
 
       const result = json.data || json;
       renderResult(result);
-      const summary = result.ruleMetrics
-        ? `评测完成：共 ${result.totalCases} 条样本，规则 F1 = ${fmtPct(result.ruleMetrics.f1)}`
-        : `评测完成：共 ${result.totalCases} 条样本`;
-      setStatus(summary, 'ok');
+      const parts = [`共 ${result.totalCases} 条样本`];
+      if (result.ruleMetrics) parts.push(`规则 F1 = ${fmtPct(result.ruleMetrics.f1)}`);
+      if (result.aiMetrics) {
+        const prefix = result.sampled ? `AI（抽样 ${result.sampledCount} 条）` : 'AI';
+        parts.push(`${prefix} F1 = ${fmtPct(result.aiMetrics.f1)}`);
+      }
+      const summary = `评测完成：${parts.join('，')}`;
+      setStatus(summary, result.quotaExhausted ? 'warn' : 'ok');
       announce(summary);
       return result;
     } catch (err) {

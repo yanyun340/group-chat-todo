@@ -98,26 +98,34 @@ async function compressImageBlob(blob, { maxEdge = 1600, maxBytes = 1350000 } = 
   const w = Math.max(1, Math.round(srcW * scale));
   const h = Math.max(1, Math.round(srcH * scale));
 
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx2d = canvas.getContext('2d');
-  // 白底填充避免透明 PNG 转 JPEG 变黑
-  ctx2d.fillStyle = '#FFFFFF';
-  ctx2d.fillRect(0, 0, w, h);
-  ctx2d.drawImage(img, 0, 0, w, h);
+  const renderAt = (targetW, targetH, quality) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx2d = canvas.getContext('2d');
+    // 白底填充避免透明 PNG 转 JPEG 变黑
+    ctx2d.fillStyle = '#FFFFFF';
+    ctx2d.fillRect(0, 0, targetW, targetH);
+    ctx2d.drawImage(img, 0, 0, targetW, targetH);
+    const url = canvas.toDataURL('image/jpeg', quality);
+    return { dataUrl: url, width: targetW, height: targetH, bytes: estimateDataUrlBytes(url) };
+  };
 
-  let dataUrl = canvas.toDataURL('image/jpeg', 0.84);
-  let bytes = estimateDataUrlBytes(dataUrl);
-  if (bytes > maxBytes) {
-    dataUrl = canvas.toDataURL('image/jpeg', 0.68);
-    bytes = estimateDataUrlBytes(dataUrl);
+  let curW = w;
+  let curH = h;
+  let out = renderAt(curW, curH, 0.84);
+  if (out.bytes > maxBytes) out = renderAt(curW, curH, 0.68);
+  if (out.bytes > maxBytes) out = renderAt(curW, curH, 0.52);
+
+  // 若三档画质仍超过体积上限（例如极长高清长截图），按 0.75 倍继续缩放分辨率
+  let attempts = 0;
+  while (out.bytes > maxBytes && attempts < 3 && Math.max(curW, curH) > 480) {
+    attempts += 1;
+    curW = Math.max(1, Math.round(curW * 0.75));
+    curH = Math.max(1, Math.round(curH * 0.75));
+    out = renderAt(curW, curH, 0.68);
   }
-  if (bytes > maxBytes) {
-    dataUrl = canvas.toDataURL('image/jpeg', 0.52);
-    bytes = estimateDataUrlBytes(dataUrl);
-  }
-  return { dataUrl, width: w, height: h, bytes };
+  return out;
 }
 
 export function initIngest(ctx) {
@@ -187,8 +195,9 @@ export function initIngest(ctx) {
     setHint('仅支持 PNG/JPG/WebP 截图，或 .txt / .json 聊天记录文件。', 'warn');
   }
 
-  // 1. Ctrl+V 粘贴截图（不干扰普通文本粘贴）
+  // 1. Ctrl+V 粘贴截图（不干扰普通文本粘贴；打开弹窗/抽屉时不误截获）
   document.addEventListener('paste', (e) => {
+    if (document.querySelector('.dialog:not([hidden]), .assistant-drawer:not([hidden])')) return;
     const dt = e.clipboardData;
     if (!dt || !dt.items) return;
     const imgItem = Array.from(dt.items).find((it) => it.kind === 'file' && /^image\//i.test(it.type));

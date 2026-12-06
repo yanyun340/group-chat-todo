@@ -1,5 +1,6 @@
-// 自然语言流式日程助手抽屉（前端独立模块，待 Wave 2.3 挂载入口）
+// 自然语言流式日程助手抽屉（复用统一 SSE 解析器 + 增量 DOM 更新 + 跨群引用定位）
 import { escapeHTML } from '../rules/extractor.js';
+import { consumeSSEStream } from '../ai/client.js';
 
 const QUICK_PROMPTS = [
   '今天最紧急的是什么？',
@@ -22,6 +23,15 @@ function renderRefsHTML(refs) {
     `</button>`
   );
   return `<div class="assistant-refs">${chips.join('')}</div>`;
+}
+
+function renderMsgMeta(msg) {
+  if (msg.role !== 'assistant') return '';
+  const parts = [];
+  if (msg.usedModel) parts.push(msg.fallback ? '本地规则顾问' : msg.usedModel);
+  if (msg.fallbackReason) parts.push(msg.fallbackReason);
+  if (!parts.length) return '';
+  return `<div class="assistant-msg__meta">${escapeHTML(parts.join(' · '))}</div>`;
 }
 
 export function initAssistant(ctx = {}) {
@@ -48,20 +58,32 @@ export function initAssistant(ctx = {}) {
       return;
     }
 
-    dom.assistantLogEl.innerHTML = history.map((msg) => {
+    dom.assistantLogEl.innerHTML = history.map((msg, idx) => {
       const roleClass = msg.role === 'user' ? 'assistant-msg--user' : 'assistant-msg--bot';
-      const meta = msg.role === 'assistant' && msg.usedModel
-        ? `<div class="assistant-msg__meta">${escapeHTML(msg.fallback ? '本地规则顾问' : msg.usedModel)}</div>`
-        : '';
       return (
-        `<div class="assistant-msg ${roleClass}">` +
+        `<div class="assistant-msg ${roleClass}" data-msg-idx="${idx}">` +
           `<div class="assistant-msg__bubble">${formatBubbleText(msg.content)}</div>` +
           renderRefsHTML(msg.refs) +
-          meta +
+          renderMsgMeta(msg) +
         `</div>`
       );
     }).join('');
     dom.assistantLogEl.scrollTop = dom.assistantLogEl.scrollHeight;
+  }
+
+  function updateStreamingBubble(idx, content) {
+    if (!dom.assistantLogEl) return;
+    const bubble = dom.assistantLogEl.querySelector(`[data-msg-idx="${idx}"] .assistant-msg__bubble`);
+    if (!bubble) {
+      renderHistory();
+      return;
+    }
+    const nearBottom =
+      dom.assistantLogEl.scrollHeight - dom.assistantLogEl.scrollTop - dom.assistantLogEl.clientHeight < 36;
+    bubble.innerHTML = formatBubbleText(content);
+    if (nearBottom) {
+      dom.assistantLogEl.scrollTop = dom.assistantLogEl.scrollHeight;
+    }
   }
 
   function setBusy(nextBusy) {
@@ -78,8 +100,8 @@ export function initAssistant(ctx = {}) {
 
     const priorHistory = history.slice(-6).map((m) => ({ role: m.role, content: m.content }));
     history.push({ role: 'user', content: text });
-    const botMsg = { role: 'assistant', content: '', refs: [], usedModel: '', fallback: false };
-    history.push(botMsg);
+    const botMsg = { role: 'assistant', content: '', refs: [], usedModel: '', fallback: false, fallbackReason: '' };
+    const botIdx = history.push(botMsg) - 1;
     renderHistory();
 
     setBusy(true);
@@ -118,49 +140,25 @@ export function initAssistant(ctx = {}) {
 
       const contentType = String(resp.headers.get('content-type') || '');
       if (contentType.includes('text/event-stream') && resp.body) {
-        const reader = resp.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = '';
-        let currentEvent = 'message';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const lines = buf.split(/\r?\n/);
-          buf = lines.pop() || '';
-
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line) {
-              currentEvent = 'message';
-              continue;
-            }
-            if (line.startsWith('event:')) {
-              currentEvent = line.slice(6).trim();
-              continue;
-            }
-            if (!line.startsWith('data:')) continue;
-            const rawData = line.slice(5).trim();
-            if (!rawData) continue;
-            try {
-              const data = JSON.parse(rawData);
-              if (currentEvent === 'delta' && data.delta) {
-                botMsg.content += data.delta;
-                renderHistory();
-              } else if (currentEvent === 'refs' && Array.isArray(data.refs)) {
-                botMsg.refs = data.refs;
-                renderHistory();
-              } else if (currentEvent === 'done') {
-                if (!botMsg.content && data.reply) botMsg.content = data.reply;
-                if (Array.isArray(data.refs)) botMsg.refs = data.refs;
-                botMsg.usedModel = data.usedModel || '';
-                botMsg.fallback = Boolean(data.fallback);
-                renderHistory();
-              }
-            } catch { /* 忽略非 JSON SSE 帧 */ }
+        await consumeSSEStream(resp, (event, data) => {
+          if (event === 'delta' && data?.delta) {
+            botMsg.content += data.delta;
+            // 流式期间只增量更新当前气泡文本，避免整棵 DOM 树重建打断划词与滚动
+            updateStreamingBubble(botIdx, botMsg.content);
+          } else if (event === 'fallback' && data?.reason) {
+            botMsg.fallback = true;
+            botMsg.fallbackReason = String(data.reason);
+          } else if (event === 'refs' && Array.isArray(data?.refs)) {
+            botMsg.refs = data.refs;
+          } else if (event === 'done' && data && typeof data === 'object') {
+            if (!botMsg.content && data.reply) botMsg.content = data.reply;
+            if (Array.isArray(data.refs)) botMsg.refs = data.refs;
+            botMsg.usedModel = data.usedModel || '';
+            botMsg.fallback = Boolean(data.fallback);
+            if (data.fallbackReason) botMsg.fallbackReason = String(data.fallbackReason);
           }
-        }
+        });
+        renderHistory();
       } else {
         const json = await resp.json();
         botMsg.content = json.reply || '（暂无回答）';
@@ -238,6 +236,8 @@ export function initAssistant(ctx = {}) {
     if (!refBtn) return;
     const id = refBtn.getAttribute('data-ref-id');
     if (id && typeof selectItem === 'function') {
+      // 收起抽屉再定位解析面板，防止抽屉遮挡右侧解析内容
+      close();
       selectItem(id);
     }
   });

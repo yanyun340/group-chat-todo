@@ -75,6 +75,10 @@ export function initDetail(ctx) {
     ];
     if (item.deadline) meta.push(chipHTML('截止 ' + item.deadline, 'chip--deadline'));
     if (item.relevant) meta.push(chipHTML('与你相关', 'chip--me'));
+    if (item.origin === 'ai-vision') meta.push(chipHTML('AI 识图', 'chip--ai chip--vision'));
+    else if (item.origin === 'ingest') meta.push(chipHTML('Webhook 推送', 'chip--ingest'));
+    else if (item.origin === 'mcp') meta.push(chipHTML('MCP 写入', 'chip--ingest'));
+    else if (item.aiExtracted) meta.push(chipHTML('AI 提取', 'chip--ai'));
     if (state.groups.length > 1) {
       const grp = getGroupById(state, item.groupId || 'default');
       if (grp) meta.push(chipHTML(grp.name, 'chip--group'));
@@ -90,6 +94,12 @@ export function initDetail(ctx) {
 
     const reasons = (item.reasons && item.reasons.length) ? item.reasons : ['未命中特定规则，按时间或相关性保留'];
     dom.detailReasonsEl.innerHTML = reasons.map((r) => '<li>' + escapeHTML(r) + '</li>').join('');
+
+    if (dom.detailReasoningBlockEl && dom.detailReasoningEl) {
+      const reasoningText = typeof item.reasoning === 'string' ? item.reasoning.trim() : '';
+      dom.detailReasoningBlockEl.hidden = !reasoningText;
+      dom.detailReasoningEl.textContent = reasoningText;
+    }
 
     const conds = item.conditions || extractConditions(item.text);
     dom.detailCondBlockEl.hidden = !conds || !conds.length;
@@ -168,6 +178,7 @@ export function initDetail(ctx) {
   function setItemDueDate(item, key) {
     item.dueDate = key || null;
     item.dueDateSource = 'manual';
+    item.manualDue = Boolean(key);
     item.dueDateInferred = false;
     if (key && state.view === 'calendar') {
       const d = keyToDate(key);

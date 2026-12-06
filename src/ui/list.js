@@ -14,6 +14,7 @@ export function initList(ctx) {
     state,
     dom,
     save,
+    markDeleted,
     renderAll,
     renderGroups,
     renderCalendar,
@@ -64,18 +65,22 @@ export function initList(ctx) {
       ? '<input type="checkbox" class="pick"' + (isPicked ? ' checked' : '') + ' aria-label="选中这条待办">'
       : '<input type="checkbox" class="done-toggle"' + (item.done ? ' checked' : '') + ' aria-label="标记完成">';
     const more = state.selectMode ? '' : '<span class="item__more">' + (isSelected ? '收起 ⌃' : '解析 ›') + '</span>';
-    const aiChip = item.aiExtracted ? '<span class="chip chip--ai">AI 提取</span>' : '';
+    let originChip = '';
+    if (item.origin === 'ai-vision') originChip = '<span class="chip chip--ai chip--vision">AI 识图</span>';
+    else if (item.origin === 'ingest') originChip = '<span class="chip chip--ingest">Webhook</span>';
+    else if (item.origin === 'mcp') originChip = '<span class="chip chip--ingest">MCP</span>';
+    else if (item.aiExtracted) originChip = '<span class="chip chip--ai">AI 提取</span>';
     const rowCls = 'item item--' + cls
       + (isSelected ? ' item--selected' : '')
       + (isPicked ? ' item--picked' : '')
       + (state.selectMode ? ' item--select' : '');
     return '' +
-      '<li class="' + rowCls + '" data-id="' + item.id + '">' +
+      '<li class="' + rowCls + '" data-id="' + escapeHTML(item.id) + '">' +
         '<span class="drag" role="button" tabindex="0" aria-label="拖动排序" title="拖动排序"></span>' +
         toggle +
         '<div class="body">' +
           '<div class="text">' + escapeHTML(displayText(item)) + '</div>' +
-          '<div class="meta">' + type + deadline + me + aiChip + groupChip + source + imported + more + '</div>' +
+          '<div class="meta">' + type + deadline + me + originChip + groupChip + source + imported + more + '</div>' +
         '</div>' +
         '<button type="button" class="del" title="删除">删除</button>' +
       '</li>';
@@ -129,9 +134,13 @@ export function initList(ctx) {
     dom.summaryEl.textContent = base;
   }
 
+  function findRowById(id) {
+    return dom.listEl.querySelector('.item[data-id="' + CSS.escape(String(id)) + '"]');
+  }
+
   function setPicked(id, on, silent) {
     if (on) state.picked.add(id); else state.picked.delete(id);
-    const el = dom.listEl.querySelector('.item[data-id="' + id + '"]');
+    const el = findRowById(id);
     if (el) {
       el.classList.toggle('item--picked', on);
       const cb = el.querySelector('.pick');
@@ -205,6 +214,7 @@ export function initList(ctx) {
     state.items = next;
     ids.forEach((id) => { state.picked.delete(id); });
     if (state.selectedId && set.has(state.selectedId)) resetSelection();
+    markDeleted?.(ids);
     save();
     renderGroups();
     renderAll();
@@ -317,7 +327,7 @@ export function initList(ctx) {
     lastDelBtn = null;
     closeDeleteDialog();
     const reduce = prefersReduce();
-    const els = ids.map((id) => dom.listEl.querySelector('.item[data-id="' + id + '"]')).filter(Boolean);
+    const els = ids.map((id) => findRowById(id)).filter(Boolean);
     if (!els.length) { removeItems(ids); return; }
 
     const step = reduce ? 0 : Math.min(40, Math.round(240 / els.length));
@@ -476,7 +486,8 @@ export function initList(ctx) {
     } else {
       renderList();
     }
-    const h = dom.listEl.querySelector('.item[data-id="' + id + '"] .drag') || old;
+    const row = findRowById(id);
+    const h = (row && row.querySelector('.drag')) || old;
     if (h) h.focus();
   }
 
@@ -534,7 +545,7 @@ export function initList(ctx) {
     const ids = Array.from(state.picked);
     if (!ids.length) return;
     const reduce = prefersReduce();
-    const els = ids.map((id) => dom.listEl.querySelector('.item[data-id="' + id + '"]')).filter(Boolean);
+    const els = ids.map((id) => findRowById(id)).filter(Boolean);
     const step = reduce ? 0 : Math.min(30, Math.round(240 / els.length));
     els.forEach((el, i) => {
       window.setTimeout(() => { el.classList.add('item--leaving-done'); }, i * step);
