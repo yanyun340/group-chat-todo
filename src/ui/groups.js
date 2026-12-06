@@ -79,6 +79,9 @@ export function initGroups(ctx) {
       if (it.groupId === id) it.groupId = 'default';
     });
     state.groups = state.groups.filter((x) => x.id !== id);
+    const delSet = new Set(state.deletedGroupIds || []);
+    delSet.add(String(id));
+    state.deletedGroupIds = Array.from(delSet).slice(-50);
     if (state.activeGroupId === id) {
       state.activeGroupId = 'default';
       syncChatFromActiveGroup(state, dom.chatEl);

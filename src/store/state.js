@@ -45,7 +45,8 @@ export function createAppState() {
     serverRevision: 0,
     lastSyncedAt: 0,
     localDirty: false,
-    deletedIds: []
+    deletedIds: [],
+    deletedGroupIds: []
   };
 }
 
@@ -151,9 +152,10 @@ export function normalizeLegacyData(data) {
 }
 
 function mergeRemoteIntoState(state, norm) {
+  const deletedGroupSet = new Set(state.deletedGroupIds || []);
   const existingGroupIds = new Set(state.groups.map((g) => g.id));
   for (const g of norm.groups) {
-    if (!existingGroupIds.has(g.id)) {
+    if (!existingGroupIds.has(g.id) && !deletedGroupSet.has(String(g.id))) {
       existingGroupIds.add(g.id);
       state.groups.push(g);
     }
@@ -229,7 +231,8 @@ export function createPersistence(state, chatEl, options = {}) {
         ...payload,
         baseRevision: state.serverRevision,
         syncedAt: state.lastSyncedAt,
-        deletedIds: state.deletedIds
+        deletedIds: state.deletedIds,
+        deletedGroupIds: state.deletedGroupIds
       };
       const res = await fetch('/api/workspaces', {
         method: 'PUT',
@@ -241,6 +244,7 @@ export function createPersistence(state, chatEl, options = {}) {
       state.serverOnline = true;
       state.localDirty = false;
       state.deletedIds = [];
+      state.deletedGroupIds = [];
       if (json?.data) {
         state.serverRevision = json.data.revision || state.serverRevision;
         state.lastSyncedAt = json.data.updatedAt || Date.now();

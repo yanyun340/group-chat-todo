@@ -119,10 +119,11 @@ function resolveStaticPath(rootDir, pathname) {
  */
 function mergeWorkspaceWithServer(current, payload) {
   const clientGroups = Array.isArray(payload.groups) ? payload.groups.slice() : [];
+  const deletedGroupSet = new Set(Array.isArray(payload.deletedGroupIds) ? payload.deletedGroupIds.map(String) : []);
   const clientGroupIds = new Set(clientGroups.map((g) => g && g.id).filter(Boolean));
   const mergedGroups = clientGroups.slice();
   for (const g of current.groups || []) {
-    if (g && g.id && !clientGroupIds.has(g.id)) {
+    if (g && g.id && !clientGroupIds.has(g.id) && !deletedGroupSet.has(String(g.id))) {
       clientGroupIds.add(g.id);
       mergedGroups.push(g);
     }
@@ -534,6 +535,8 @@ export function createAppServer(options = {}) {
           if (aBuf.length !== eBuf.length || !crypto.timingSafeEqual(aBuf, eBuf)) {
             return sendJSON(res, 401, { ok: false, error: '未授权：缺少或无效的 Bearer Token' });
           }
+        } else if (!allowLoopback) {
+          return sendJSON(res, 403, { ok: false, error: '公网调用 /api/ingest 必须先在服务端配置 INGEST_TOKEN' });
         }
 
         const raw = await readBody(req, 512 * 1024);
