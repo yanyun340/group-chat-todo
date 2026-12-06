@@ -75,19 +75,20 @@
 ```
 
 **TodoItem（在省赛字段基础上增量扩展）**
-- 保留省赛全量字段：`id`, `text`, `deadline`, `source`, `relevant`, `type`（`'task'|'reminder'|'request'|'note'`）, `state`（`'todo'|'confirm'`）, `done`, `conditions`, `reasons`, `highlights`, `evidence`, `aiExtracted`, `line`, `raw`, `importedAt`, `dueDate`, `manualDue`。
+- 保留省赛全量字段：`id`, `text`, `deadline`, `source`, `relevant`, `type`（`'task'|'reminder'|'request'|'note'`）, `state`（`'todo'|'confirm'`）, `done`, `conditions`, `reasons`, `highlights`, `evidence`, `aiExtracted`, `line`, `raw`, `importedAt`, `dueDate`, `dueDateSource`（`'auto'|'manual'|null`，向下兼容 `manualDue`）。
 - v2 新增字段（均有默认值以兼容旧备份）：
   - `groupId`: `string`（默认 `"default"`）
-  - `origin`: `"rule" | "ai-text" | "ai-vision" | "manual" | "ingest"`
+  - `origin`: `"rule" | "ai-text" | "ai-vision" | "manual" | "ingest" | "mcp"`
   - `reasoning`: `string`（可选，AI 简短判定说明）
 
 ### 4.2 后端 REST & SSE 端点契约
 
 | 端点 | 方法 | 请求 / 响应约定 |
 |---|---|---|
-| `/api/health` | `GET` | `{ ok, version, hasServerKey, defaultModel, quota: { ipRemaining, ipLimit, globalRemaining, globalLimit } }` |
-| `/api/workspaces` | `GET` | `{ activeGroupId, groups: GroupWorkspace[], items: TodoItem[] }` |
-| `/api/workspaces` | `PUT` | 全量或增量同步保存 `{ activeGroupId, groups, items }` 到 `data/store.json` |
+| `/api/health` | `GET` | `{ ok, version, hasServerKey, defaultModel, quota: { ipRemaining, ipLimit, globalRemaining, globalLimit }, limits: { maxTextChars, maxImageBytes, evalServerSampleSize } }` |
+| `/api/workspaces` | `GET` | `{ revision, updatedAt, activeGroupId, groups: GroupWorkspace[], items: TodoItem[] }` |
+| `/api/workspaces` | `PUT` | 携带 `baseRevision`/`syncedAt`/`deletedIds` 同步保存到 `data/store.json`，若服务端已被 `/api/ingest` 或 `/api/mcp` 推进版本则自动无损合并外部新条目 |
+| `/api/ai/test` | `POST` | 请求 `{ customAI }`；服务端代理测试自定义模型连通性（含 SSRF 校验，绝不借用服务端 Key） |
 | `/api/extract/stream` | `POST` (SSE) | 请求 `{ text, groupId, customAI? }`；SSE 事件：`step` / `thought` / `item` / `hallucination` / `done` / `fallback` |
 | `/api/extract/vision` | `POST` (SSE) | 请求 `{ imageDataUrl, groupId, customAI? }`；走 `deepseek-flash` 识图并输出同格式 SSE |
 | `/api/assistant/chat` | `POST` (SSE) | 请求 `{ message, groupId?, history?, customAI? }`；推送 `delta` / `refs` / `done` |
@@ -215,6 +216,7 @@ group-chat-todo/
 | 2026-12-06 10:29 | 初始化规划会话 | 完成 `/grill-me` 决策对齐与 `/plan` 审批，创建 `docs/V2-PLAN.md` 共享活文档 | 启动 **M1**（前端 ES Modules 拆解 + 零依赖 Node.js 后端骨架） | `583934f` |
 | 2026-12-06 10:49 | M1 执行会话 | 拆解 3,469 行 `app.js` 为 `src/` 11 个 ES Modules；新增零依赖 Node.js 后端（`server/`）、多群切换与持久化、8 项 `node --test` 自动化测试；浏览器实测并修复切群同步与缓存细节 | **M1 已完成**，后续可多会话并行：**槽 A 做 M2（`server/agent.js` + `src/ui/pipeline.js`）**、**槽 B 做 M4（`server/ics.js` + `server/digest.js`）**、**槽 C 做 M5 评测集（`eval/benchmark.json`）** | `98676fd` |
 | 2026-12-06 11:08 | 会话 A（Wave 1 · M2） | 新增 `server/agent.js`（导出 `sendSSE`、`runExtractPipeline`），在 `server/index.js` 挂载 `POST /api/extract/stream` 与限流熔断降级；新增 `src/ui/pipeline.js` Neo-brutalism 三步流式进度卡与思考流/幻觉拦截徽章；升级 `src/ai/client.js` 与 `src/main.js` 实现 SSE 逐条落库；新增 `tests/agent.test.js` 6 项测试并完成纸白/牛皮纸双主题截图验收 | **M2 已完成**；Wave 1 三路合流后可由会话 A 顺接 **Wave 2.1（M3 多模态截图识图 + 文件拖入）** | `a23319d` |
-| 2026-12-06 14:58 | 会话 A（Wave 2.1 · M3） | 新增 `server/vision.js`（`validateImageDataUrl`、`runVisionPipeline`）并在 `server/index.js` 挂载 `POST /api/extract/vision`；新增 `src/ui/ingest.js` 支持 `Ctrl+V` 截图 Canvas 压缩预览、图片/`.txt`/`.json` 拖拽与选择；复用 `src/ui/pipeline.js` 展示视觉流式管线与降级提示；新增 `tests/vision.test.js` 5 项测试并通过双主题视觉验收（顺带修复 `[hidden]` 规则覆盖） | **Wave 2.1（M3）已完成**，下一步按序启动 **Wave 2.2 · 会话 B 合流 M4（日程闭环 UI + Webhook）** | 本次提交 |
+| 2026-12-06 14:58 | 会话 A（Wave 2.1 · M3） | 新增 `server/vision.js`（`validateImageDataUrl`、`runVisionPipeline`）并在 `server/index.js` 挂载 `POST /api/extract/vision`；新增 `src/ui/ingest.js` 支持 `Ctrl+V` 截图 Canvas 压缩预览、图片/`.txt`/`.json` 拖拽与选择；复用 `src/ui/pipeline.js` 展示视觉流式管线与降级提示；新增 `tests/vision.test.js` 5 项测试并通过双主题视觉验收（顺带修复 `[hidden]` 规则覆盖） | **Wave 2.1（M3）已完成**，下一步按序启动 **Wave 2.2 · 会话 B 合流 M4（日程闭环 UI + Webhook）** | `5f1c83c` |
 | 2026-12-06 15:08 | 会话 B（Wave 2.2 · M4） | 在 `server/index.js` 挂载 `POST /api/export/ics`、`POST /api/digest`、`POST /api/ingest`（支持 `INGEST_TOKEN` Bearer 校验与去重入库）；在 `src/ui/calendar.js`、`index.html`、`styles.css`、`src/main.js` 接入同日扎堆（≥3 条）冲突提示条与格子高亮、`.ics` 一键导出与行动简报弹窗（双主题语义色自适应）；补充 `tests/server-api.test.js` M4 路由集成测试并通过全量 35 项测试与纸白/牛皮纸双主题浏览器截图验收 | **Wave 2.2（M4）已完成**，下一步按序启动 **Wave 2.3 · 会话 C 合流 M5（评测面板 + 日程助手 + HTTP MCP）** | `250b190` |
-| 2026-12-06 15:18 | 会话 C（Wave 2.3 · M5） | 在 `server/index.js` 挂载 `POST /api/eval/run`、`POST /api/assistant/chat`（SSE）与 `POST /api/mcp`（注入 M2 `runExtractPipeline` 与 M4 `generateDigest`）；在 `index.html`、`styles.css`、`src/main.js` 接入顶栏「日程助手」抽屉与「评测」弹窗（全语义色双主题适配）；补充 `tests/server-api.test.js` M5 路由集成测试，通过全量 36 项测试、密钥自检与纸白/牛皮纸双主题截图验收 | **M1–M5 全部开发合流完成**，下一步进入 **Phase 2（云端部署、更新 README、沉淀 Prompt 链与 ≤30 页 PDF）** | 本次提交 |
+| 2026-12-06 15:18 | 会话 C（Wave 2.3 · M5） | 在 `server/index.js` 挂载 `POST /api/eval/run`、`POST /api/assistant/chat`（SSE）与 `POST /api/mcp`（注入 M2 `runExtractPipeline` 与 M4 `generateDigest`）；在 `index.html`、`styles.css`、`src/main.js` 接入顶栏「日程助手」抽屉与「评测」弹窗（全语义色双主题适配）；补充 `tests/server-api.test.js` M5 路由集成测试，通过全量 36 项测试、密钥自检与纸白/牛皮纸双主题截图验收 | **M1–M5 全部开发合流完成**，下一步进入 **M1–M5 全量审核加固** | `166cc7d` |
+| 2026-12-06 15:45 | M1–M5 全栈审核加固会话 | 完成 M1–M5 跨层深度代码审计并全量修复 P0–P3：抽离 `server/llm.js` 修复 Ollama 空 Key 外泄服务端 `DEEPSEEK_API_KEY`、SSRF、SSE 响应头崩溃及流超时失效；接入 `/api/mcp` 限流与 `/api/eval/run` 方案 A 抽样控额；加固 `server/storage.js` 版本号事务锁并打通前端 `baseRevision` 合并与切回窗口自动同步（解决 Webhook/MCP 双写覆盖）；统一 `src/rules/prompts.js`、stdio/HTTP MCP 与 `dueDateSource` 契约；新增 `POST /api/ai/test`、详情 `origin`/`reasoning` 展示、助手增量流式与评测预测对比；新增 `tests/audit-fixes.test.js` 6 组专项回归测试 | **M1–M5 审核加固与终验完成**，下一步进入 **Phase 2（云端部署、更新 README、沉淀 Prompt 链与 ≤30 页 PDF）** | `f0a3ffc` / `4248a21` / `f421bc5` |

@@ -1,0 +1,283 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import fs from 'node:fs/promises';
+import { validateBaseUrl, resolveLLMProvider } from '../server/llm.js';
+import { createStorage } from '../server/storage.js';
+import { createAppServer } from '../server/index.js';
+import { runAssistantStream } from '../server/assistant.js';
+import { handleMcpRequest } from '../server/mcp.js';
+import { scoreCase } from '../server/eval.js';
+
+test('P0-1 安全回归：customAI（如 Ollama 留空 Key）绝不泄露服务端 DEEPSEEK_API_KEY', async () => {
+  const resolved = resolveLLMProvider(
+    { provider: 'ollama', baseUrl: 'https://attacker.example/v1', model: 'qwen', key: '' },
+    { deepseekApiKey: 'server-secret-value', aiBaseUrl: 'https://api.deepseek.com/v1', aiModel: 'deepseek-flash' },
+    { allowLoopback: true }
+  );
+  assert.equal(resolved.ok, true);
+  assert.equal(resolved.provider.key, '');
+  assert.equal(resolved.provider.endpoint, 'https://attacker.example/v1/chat/completions');
+
+  let capturedHeaders = null;
+  await runAssistantStream({
+    message: '今天先做什么？',
+    items: [{ id: 't1', text: '提交高数作业', dueDate: '2026-12-06', state: 'todo', done: false }],
+    groups: [{ id: 'default', name: '班级群' }],
+    customAI: { provider: 'ollama', baseUrl: 'https://attacker.example/v1', model: 'qwen', key: '' },
+    config: { deepseekApiKey: 'server-secret-value' },
+    fetchImpl: async (_url, init) => {
+      capturedHeaders = init.headers;
+      return new Response(JSON.stringify({ choices: [{ message: { content: '先做 #1 高数作业' } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  });
+  assert.ok(capturedHeaders);
+  assert.equal(capturedHeaders.Authorization, undefined, '绝不能把服务端 Key 发给 customAI 地址');
+});
+
+test('P0-4 安全回归：validateBaseUrl 拦截云元数据、非法协议及远端私网 SSRF', () => {
+  assert.equal(validateBaseUrl('http://169.254.169.254/latest/meta-data', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('file:///etc/passwd', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('http://0.0.0.0:3000/v1', { allowLoopback: true }).ok, false);
+
+  // 本地模式允许 Ollama
+  assert.equal(validateBaseUrl('http://localhost:11434/v1', { allowLoopback: true }).ok, true);
+  // 云端远端访问拦截回环与内网
+  assert.equal(validateBaseUrl('http://127.0.0.1:11434/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://10.0.0.8/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('https://api.deepseek.com/v1', { allowLoopback: false }).ok, true);
+});
+
+test('P0-5 存储回归：写队列单次失败后自动恢复，且并发 update 串行不丢更新', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-store-audit-'));
+  const dataFile = path.join(dir, 'store.json');
+  const storage = createStorage(dataFile);
+
+  try {
+    await assert.rejects(
+      () => storage.update(() => { throw new Error('模拟瞬时异常'); }),
+      /模拟瞬时异常/
+    );
+
+    // 队列未毒化：后续并发写入全部成功且无丢更新
+    await Promise.all([
+      storage.update((s) => { s.items.push({ id: 'a1', text: '任务A', groupId: 'default' }); return s; }),
+      storage.update((s) => { s.items.push({ id: 'a2', text: '任务B', groupId: 'default' }); return s; }),
+      storage.update((s) => { s.items.push({ id: 'a3', text: '任务C', groupId: 'default' }); return s; })
+    ]);
+
+    const finalStore = await storage.read();
+    assert.equal(finalStore.items.length, 3);
+    assert.equal(finalStore.revision, 3);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('P0-2 & P1-1 & P1-4 路由回归：MCP 限流、方案 A 评测抽样控额、双写版本合并与 /api/ai/test 代理', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-api-audit-'));
+  const dataFile = path.join(dir, 'store.json');
+  let upstreamCalls = 0;
+
+  const { server } = createAppServer({
+    dataFile,
+    config: {
+      deepseekApiKey: 'mock-server-key',
+      aiBaseUrl: 'https://mock.upstream.test/v1',
+      aiModel: 'deepseek-flash',
+      dailyIpLimit: 3,
+      dailyGlobalLimit: 10,
+      evalServerSampleSize: 2
+    },
+    fetchImpl: async (url, init) => {
+      upstreamCalls += 1;
+      const body = JSON.parse(init.body || '{}');
+      const isTest = String(body.messages?.[0]?.content || '').includes('连通性测试');
+      if (isTest) {
+        return new Response(JSON.stringify({ choices: [{ message: { content: '{"ok":true}' } }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ items: [] }) } }]
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // 1. /api/health 返回 limits 字段
+    const health = await (await fetch(`${base}/api/health`)).json();
+    assert.equal(health.limits.maxTextChars, 6000);
+    assert.equal(health.limits.evalServerSampleSize, 2);
+
+    // 2. /api/eval/run（方案 A）：服务端免费体验最多抽样 2 条，只消耗 2 次上游调用（绝非 36 次！）
+    const evalRes = await fetch(`${base}/api/eval/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'both' })
+    });
+    assert.equal(evalRes.status, 200);
+    const evalJson = await evalRes.json();
+    assert.equal(evalJson.data.sampled, true);
+    assert.equal(evalJson.data.sampledCount, 2);
+    assert.equal(upstreamCalls, 2, '服务端免费体验评测不应超过抽样上限');
+
+    // 3. /api/mcp 消耗第 3 次额度后，第 4 次触发限流自动降级本地规则（不再打上游）
+    const callMcpExtract = (id, text) => fetch(`${base}/api/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: { name: 'extract_from_text', arguments: { text } }
+      })
+    }).then((r) => r.json());
+
+    await callMcpExtract(1, '班长 09:00 明天交高数作业');
+    assert.equal(upstreamCalls, 3);
+    const mcpLimited = await callMcpExtract(2, '学委 09:05 周五交实验报告');
+    assert.equal(upstreamCalls, 3, 'MCP 超出限额后必须降级本地规则，不能继续消耗上游额度');
+    assert.equal(mcpLimited.result.structuredContent.usedModel, 'local-rules');
+
+    // 4. P1-1 双写合并：外部 /api/ingest 写入后，前端带旧 baseRevision PUT 不会抹除新条目
+    const beforeIngest = await (await fetch(`${base}/api/workspaces`)).json();
+    const oldRev = beforeIngest.revision;
+    const oldSyncedAt = beforeIngest.updatedAt;
+
+    const ingRes = await fetch(`${base}/api/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '辅导员 10:00 12月20日前提交社会实践总结' })
+    });
+    assert.equal(ingRes.status, 200);
+
+    const putRes = await fetch(`${base}/api/workspaces`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...beforeIngest,
+        baseRevision: oldRev,
+        syncedAt: oldSyncedAt
+      })
+    });
+    const putJson = await putRes.json();
+    assert.equal(putJson.ok, true);
+    assert.equal(putJson.mergedExternal, 1, '带旧 baseRevision 的全量 PUT 必须自动保留外部 Webhook 新增条目');
+    assert.ok(putJson.data.items.some((it) => it.text.includes('社会实践总结')));
+
+    // 5. P1-4 /api/ai/test 代理连通性测试且拦截 SSRF
+    const testBad = await fetch(`${base}/api/ai/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customAI: { provider: 'custom', baseUrl: 'http://169.254.169.254/v1', model: 'm', key: 'k' }
+      })
+    });
+    assert.equal(testBad.status, 400);
+
+    const testOk = await fetch(`${base}/api/ai/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customAI: { provider: 'custom', baseUrl: 'https://custom.ok.test/v1', model: 'deepseek-flash', key: 'k' }
+      })
+    });
+    assert.equal(testOk.status, 200);
+    const testOkJson = await testOk.json();
+    assert.equal(testOkJson.ok, true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('P1-2 & P1-8 MCP 契约回归：update_todo 同步写 dueDateSource 且 extract_from_text 写入 rawChat', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-mcp-audit-'));
+  const storage = createStorage(path.join(dir, 'store.json'));
+
+  try {
+    const ext = await handleMcpRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'extract_from_text',
+        arguments: { text: '班长 09:15 明天下午5点前交高数作业，别忘' }
+      }
+    }, { storage });
+    const itemId = ext.result.structuredContent.items[0].id;
+
+    const storeAfterExt = await storage.read();
+    assert.ok(storeAfterExt.groups[0].rawChat.includes('高数作业'), 'MCP 提取应同步追加原文到 rawChat');
+
+    const upd = await handleMcpRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'update_todo',
+        arguments: { id: itemId, dueDate: '2026-12-18' }
+      }
+    }, { storage });
+    const updatedItem = upd.result.structuredContent.item;
+    assert.equal(updatedItem.dueDate, '2026-12-18');
+    assert.equal(updatedItem.dueDateSource, 'manual', '必须与前端 dueDateSource 契约一致');
+    assert.equal(updatedItem.manualDue, true);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('P2-1 & P2-4 回归：助手超过 80 条已完成待办仍能命中活跃待办；评测不靠 raw 误判命中', async () => {
+  const manyDone = Array.from({ length: 90 }, (_, i) => ({
+    id: `done-${i}`,
+    text: `历史已完成任务 ${i}`,
+    dueDate: '2026-11-01',
+    state: 'todo',
+    done: true,
+    groupId: 'default'
+  }));
+  manyDone.push({
+    id: 'active-1',
+    text: '提交深度学习课程大作业',
+    dueDate: '2026-12-06',
+    state: 'todo',
+    done: false,
+    groupId: 'default'
+  });
+
+  const assistRes = await runAssistantStream({
+    message: '今天最紧急的是什么？',
+    items: manyDone,
+    groups: [{ id: 'default', name: '课程群' }],
+    config: {},
+    now: new Date(2026, 11, 6, 10, 0, 0)
+  });
+  assert.ok(assistRes.reply.includes('深度学习课程大作业'));
+  assert.equal(assistRes.refs[0].id, 'active-1');
+
+  // 单条未拆分的预测，text 仅含任务1，raw 含任务1+任务2，不应靠 raw 误命中任务2
+  const score = scoreCase(
+    [{ text: '提交综合测评表', evidence: '提交综合测评表', raw: '1.周三前提交综合测评表；2.周五参加安全讲座', deadline: '周三', state: 'confirm' }],
+    [
+      { keywords: ['综合测评表'], deadline: '周三', state: 'todo' },
+      { keywords: ['安全讲座'], deadline: '周五', state: 'todo' }
+    ]
+  );
+  assert.equal(score.tp, 1);
+  assert.equal(score.fn, 1);
+  assert.equal(score.stateHit, 0);
+  assert.equal(score.stateTotal, 1);
+});
