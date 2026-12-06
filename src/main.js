@@ -181,7 +181,18 @@ const dom = {
 };
 
 const state = createAppState();
-const persistence = createPersistence(state, dom.chatEl);
+const persistence = createPersistence(state, dom.chatEl, {
+  onExternalSync(added) {
+    ctx.renderGroups();
+    ctx.renderAll();
+    setActiveTab();
+    if (added > 0) {
+      const msg = `已自动合并外部推送的 ${added} 条新待办。`;
+      setHint(msg, 'ok');
+      announce(msg);
+    }
+  }
+});
 
 function announce(msg) {
   const el = document.getElementById('list-status');
@@ -203,6 +214,7 @@ const ctx = {
   state,
   dom,
   save: persistence.save,
+  markDeleted: persistence.markDeleted,
   announce,
   setHint,
   setActiveTab,
@@ -383,6 +395,18 @@ initAssistant({
   dom,
   getCustomAI,
   selectItem: (id) => {
+    const item = state.items.find((i) => i.id === id);
+    if (!item) return;
+    // 若引用待办位于其他群或当前筛选 Tab 之外，自动切换确保高亮可见
+    const itemGroupId = item.groupId || 'default';
+    if (state.activeGroupId !== 'all' && state.activeGroupId !== itemGroupId) {
+      groupCtrl.switchGroup(itemGroupId);
+    }
+    const targetFilter = item.done ? 'done' : (item.state === 'confirm' ? 'confirm' : 'todo');
+    if (state.filter !== targetFilter) {
+      state.filter = targetFilter;
+      setActiveTab();
+    }
     if (state.view === 'calendar') ctx.setView('list');
     ctx.selectItem(id);
   },
@@ -405,6 +429,7 @@ impl.doExtract = async function doExtract() {
     return;
   }
   aiCtrl.setAINote('');
+  await aiCtrl.waitForServerHealth(1200);
   if (aiCtrl.canUseAI()) {
     await aiCtrl.aiExtract(text);
     return;
@@ -453,3 +478,21 @@ persistence.hydrateFromServer(() => {
   ctx.renderAll();
   setActiveTab();
 });
+
+// 切回页面或窗口聚焦时自动同步外部 /api/ingest 与 /api/mcp 写入的新待办
+const pullExternal = () => {
+  persistence.syncFromServer((added) => {
+    ctx.renderGroups();
+    ctx.renderAll();
+    setActiveTab();
+    if (added > 0) {
+      const msg = `已自动同步外部推送的 ${added} 条新待办。`;
+      setHint(msg, 'ok');
+      announce(msg);
+    }
+  });
+};
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') pullExternal();
+});
+window.addEventListener('focus', pullExternal);

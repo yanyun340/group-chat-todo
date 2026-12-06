@@ -2,9 +2,12 @@
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { loadDotEnv, getConfig } from './env.js';
 import { createStorage } from './storage.js';
+import { generateDigest } from './digest.js';
+import { runExtractPipeline } from './agent.js';
 import { extractAll, normalize } from '../src/rules/extractor.js';
-import { ensureDueDates, todayKey, addDays, dayKey } from '../src/rules/dates.js';
+import { ensureDueDates } from '../src/rules/dates.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -95,84 +98,8 @@ function defaultExtractFn(text) {
     items: res.items,
     dupes: res.deduped || 0,
     dropped: 0,
-    usedModel: 'local-rule',
+    usedModel: 'local-rules',
     fallback: true
-  };
-}
-
-function defaultDigestFn(items, { scope = 'week', groupId = 'all', groups = [], now = new Date() } = {}) {
-  const today = todayKey();
-  const weekEnd = dayKey(addDays(now, 7));
-  const groupMap = new Map(groups.map((g) => [g.id, g.name]));
-  const open = (items || []).filter((it) => !it.done && (groupId === 'all' || (it.groupId || 'default') === groupId));
-
-  const urgent = [];
-  const todayList = [];
-  const weekList = [];
-  const confirmList = [];
-  const dayCounts = new Map();
-
-  for (const it of open) {
-    if (it.dueDate) {
-      dayCounts.set(it.dueDate, (dayCounts.get(it.dueDate) || 0) + 1);
-    }
-    if (it.state === 'confirm') {
-      confirmList.push(it);
-      continue;
-    }
-    if (it.dueDate && it.dueDate < today) {
-      urgent.push(it);
-    } else if (it.dueDate === today) {
-      todayList.push(it);
-    } else if (!it.dueDate || it.dueDate <= weekEnd || scope === 'all') {
-      weekList.push(it);
-    }
-  }
-
-  const conflicts = Array.from(dayCounts.entries())
-    .filter(([, count]) => count >= 3)
-    .map(([date, count]) => ({ date, count }));
-
-  const fmtLine = (it) => {
-    const gName = groupMap.get(it.groupId || 'default');
-    const due = it.dueDate || it.deadline || '未排期';
-    return `- [ ] ${it.text}（${due}${gName ? ' · ' + gName : ''}）`;
-  };
-
-  const lines = [`# 话里有事 · 行动简报（${today}）`, ''];
-  if (urgent.length) {
-    lines.push(`## 已过期紧急（${urgent.length}）`, ...urgent.map(fmtLine), '');
-  }
-  if (todayList.length) {
-    lines.push(`## 今日待办（${todayList.length}）`, ...todayList.map(fmtLine), '');
-  }
-  if (scope !== 'today' && weekList.length) {
-    lines.push(`## 近期/本周待办（${weekList.length}）`, ...weekList.map(fmtLine), '');
-  }
-  if (confirmList.length) {
-    lines.push(`## 待确认事项（${confirmList.length}）`, ...confirmList.map(fmtLine), '');
-  }
-  if (conflicts.length) {
-    lines.push(
-      '## 同日扎堆提醒',
-      ...conflicts.map((c) => `- ${c.date} 共有 ${c.count} 项待办扎堆，建议提前错峰安排`),
-      ''
-    );
-  }
-  if (!urgent.length && !todayList.length && !weekList.length && !confirmList.length) {
-    lines.push('当前没有未完成待办。');
-  }
-
-  return {
-    markdown: lines.join('\n').trim(),
-    stats: {
-      total: open.length,
-      urgent: urgent.length,
-      today: todayList.length,
-      week: weekList.length,
-      confirm: confirmList.length,
-      conflicts: conflicts.length
-    }
   };
 }
 
@@ -187,7 +114,8 @@ function toolResult(payload, isError = false) {
 async function execTool(name, args = {}, deps = {}) {
   const storage = deps.storage;
   const extractFn = typeof deps.extractFn === 'function' ? deps.extractFn : defaultExtractFn;
-  const digestFn = typeof deps.digestFn === 'function' ? deps.digestFn : defaultDigestFn;
+  // 统一默认复用 M4 server/digest.js，消除 stdio 与 HTTP MCP 简报行为分裂
+  const digestFn = typeof deps.digestFn === 'function' ? deps.digestFn : generateDigest;
 
   if (name === 'list_todos') {
     const store = await storage.read();
@@ -220,46 +148,69 @@ async function execTool(name, args = {}, deps = {}) {
     if (!text) {
       return { invalidParams: 'text 参数必须为非空字符串' };
     }
-    const store = await storage.read();
     const requestedGroup = args.groupId ? String(args.groupId).trim() : '';
-    const targetGroupId = store.groups.some((g) => g.id === requestedGroup)
+    const initialStore = await storage.read();
+    const previewGroupId = initialStore.groups.some((g) => g.id === requestedGroup)
       ? requestedGroup
-      : store.groups[0].id;
+      : initialStore.groups[0].id;
 
-    const extracted = await extractFn(text, { groupId: targetGroupId });
+    // 先完成可能耗时的提取调用，再进入串行事务写盘，避免阻塞并发写队列
+    const extracted = await extractFn(text, { groupId: previewGroupId });
     const now = Date.now();
-    const incoming = ensureDueDates(
-      (extracted?.items || []).map((it) => ({
-        ...it,
-        groupId: targetGroupId,
-        importedAt: it.importedAt || now,
-        origin: it.origin || 'rule'
-      })),
-      now
-    );
 
-    const existingKeys = new Set(
-      store.items
-        .filter((it) => (it.groupId || 'default') === targetGroupId)
-        .map((it) => normalize(it.text))
-    );
-
-    const added = [];
+    let targetGroupId = previewGroupId;
+    let added = [];
     let mergedDupes = Number(extracted?.dupes) || 0;
-    for (const it of incoming) {
-      const key = normalize(it.text);
-      if (existingKeys.has(key)) {
-        mergedDupes++;
-        continue;
-      }
-      existingKeys.add(key);
-      added.push(it);
-    }
 
-    if (added.length) {
+    const applyUpdate = async (store) => {
+      const targetGroup = store.groups.find((g) => g.id === requestedGroup) || store.groups[0];
+      targetGroupId = targetGroup ? targetGroup.id : 'default';
+
+      const incoming = ensureDueDates(
+        (extracted?.items || []).map((it) => ({
+          ...it,
+          groupId: targetGroupId,
+          importedAt: it.importedAt || now,
+          origin: it.origin && it.origin !== 'rule' ? it.origin : 'mcp'
+        })),
+        now
+      );
+
+      const existingKeys = new Set(
+        store.items
+          .filter((it) => (it.groupId || 'default') === targetGroupId)
+          .map((it) => normalize(it.text))
+      );
+
+      added = [];
+      mergedDupes = Number(extracted?.dupes) || 0;
+      for (const it of incoming) {
+        const key = normalize(it.text);
+        if (existingKeys.has(key)) {
+          mergedDupes++;
+          continue;
+        }
+        existingKeys.add(key);
+        added.push(it);
+      }
+
+      if (!added.length) return null;
+
       store.items = [...added, ...store.items];
       store.importedAt = now;
-      await storage.write(store);
+      if (targetGroup) {
+        const existingRaw = (targetGroup.rawChat || '').trim();
+        targetGroup.rawChat = existingRaw ? `${existingRaw}\n${text}` : text;
+        targetGroup.updatedAt = now;
+      }
+      return store;
+    };
+
+    if (typeof storage.update === 'function') {
+      await storage.update(applyUpdate);
+    } else {
+      const next = await applyUpdate(await storage.read());
+      if (next) await storage.write(next);
     }
 
     return toolResult({
@@ -267,7 +218,7 @@ async function execTool(name, args = {}, deps = {}) {
       addedCount: added.length,
       dedupedCount: mergedDupes,
       droppedHallucinations: Number(extracted?.dropped) || 0,
-      usedModel: extracted?.usedModel || 'local-rule',
+      usedModel: extracted?.usedModel || 'local-rules',
       items: added
     });
   }
@@ -283,27 +234,41 @@ async function execTool(name, args = {}, deps = {}) {
       }
     }
 
-    const store = await storage.read();
-    const target = store.items.find((it) => it.id === id);
-    if (!target) {
+    let updatedTarget = null;
+    const applyUpdate = (store) => {
+      const target = store.items.find((it) => it.id === id);
+      if (!target) return null;
+      if (typeof args.done === 'boolean') {
+        target.done = args.done;
+      }
+      if (args.dueDate !== undefined) {
+        if (args.dueDate === null || args.dueDate === '') {
+          target.dueDate = null;
+          target.manualDue = false;
+          target.dueDateSource = 'manual';
+          target.dueDateInferred = false;
+        } else {
+          target.dueDate = String(args.dueDate);
+          target.manualDue = true;
+          target.dueDateSource = 'manual';
+          target.dueDateInferred = false;
+        }
+      }
+      updatedTarget = { ...target };
+      return store;
+    };
+
+    if (typeof storage.update === 'function') {
+      await storage.update(applyUpdate);
+    } else {
+      const next = applyUpdate(await storage.read());
+      if (next) await storage.write(next);
+    }
+
+    if (!updatedTarget) {
       return toolResult({ ok: false, error: `未找到 ID 为 ${id} 的待办条目` }, true);
     }
-
-    if (typeof args.done === 'boolean') {
-      target.done = args.done;
-    }
-    if (args.dueDate !== undefined) {
-      if (args.dueDate === null || args.dueDate === '') {
-        target.dueDate = null;
-        target.manualDue = false;
-      } else {
-        target.dueDate = String(args.dueDate);
-        target.manualDue = true;
-      }
-    }
-
-    await storage.write(store);
-    return toolResult({ ok: true, item: target });
+    return toolResult({ ok: true, item: updatedTarget });
   }
 
   if (name === 'generate_digest') {
@@ -329,8 +294,6 @@ async function execTool(name, args = {}, deps = {}) {
 
 /**
  * 处理单条 JSON-RPC 2.0 MCP 请求（stdio 与 HTTP POST /api/mcp 共用）。
- * 契约: export async function handleMcpRequest(rpcPayload, { storage, extractFn, digestFn })
- * 返回: JSON-RPC 2.0 response object（通知消息返回 null）
  */
 export async function handleMcpRequest(rpcPayload, { storage, extractFn, digestFn } = {}) {
   if (!rpcPayload || typeof rpcPayload !== 'object' || Array.isArray(rpcPayload)) {
@@ -342,7 +305,6 @@ export async function handleMcpRequest(rpcPayload, { storage, extractFn, digestF
     return rpcErr(id ?? null, -32600, 'Invalid Request: 缺少 jsonrpc 2.0 或 method');
   }
 
-  // JSON-RPC 通知（无 id）无需返回响应
   const isNotification = id === undefined;
 
   if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
@@ -401,16 +363,29 @@ export async function handleMcpRequest(rpcPayload, { storage, extractFn, digestF
 
 /**
  * 作为独立 stdio MCP Server 运行：node server/mcp.js
+ * 自动加载 .env 并与 HTTP /api/mcp 共享相同的提取管线与 M4 行动简报引擎。
  */
 export function startStdioMcpServer(options = {}) {
+  loadDotEnv(path.join(DEFAULT_ROOT, '.env'));
+  const config = getConfig(options.config);
   const dataFile = options.dataFile
     || process.env.MCP_DATA_FILE
     || path.join(DEFAULT_ROOT, 'data', 'store.json');
   const storage = options.storage || createStorage(dataFile);
+  const extractFn = options.extractFn || (async (text, opts = {}) => {
+    if (config.deepseekApiKey) {
+      return runExtractPipeline({
+        text,
+        groupId: opts.groupId || 'default',
+        config
+      });
+    }
+    return defaultExtractFn(text);
+  });
   const deps = {
     storage,
-    extractFn: options.extractFn,
-    digestFn: options.digestFn
+    extractFn,
+    digestFn: options.digestFn || generateDigest
   };
 
   const rl = readline.createInterface({

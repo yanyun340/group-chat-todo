@@ -1,4 +1,4 @@
-// 应用集中状态管理、多群空间、服务端同步与本地兜底、备份/恢复
+// 应用集中状态管理、多群空间、服务端版本号协同与本地兜底、备份/恢复
 import { STORAGE_KEY } from '../rules/constants.js';
 import { ensureDueDates, pad2 } from '../rules/dates.js';
 import { normalize } from '../rules/extractor.js';
@@ -41,7 +41,11 @@ export function createAppState() {
     undoBatches: [],
     undoTimer: null,
     serverOnline: false,
-    serverHealth: null
+    serverHealth: null,
+    serverRevision: 0,
+    lastSyncedAt: 0,
+    localDirty: false,
+    deletedIds: []
   };
 }
 
@@ -84,7 +88,14 @@ export function syncChatToActiveGroup(state, chatEl) {
 export function normalizeLegacyData(data) {
   const now = Date.now();
   if (!data || typeof data !== 'object') {
-    return { groups: [createDefaultGroup(now)], activeGroupId: 'default', items: [], importedAt: null };
+    return {
+      groups: [createDefaultGroup(now)],
+      activeGroupId: 'default',
+      items: [],
+      importedAt: null,
+      revision: 0,
+      updatedAt: now
+    };
   }
 
   let groups = [];
@@ -120,16 +131,76 @@ export function normalizeLegacyData(data) {
       const next = { ...it };
       if (next.importedAt == null && importedAt != null) next.importedAt = importedAt;
       if (!next.groupId || !groupIds.has(next.groupId)) next.groupId = groups[0].id;
+      // 向下兼容 MCP / v2 manualDue 字段映射
+      if (next.manualDue === true && next.dueDateSource !== 'manual') {
+        next.dueDateSource = 'manual';
+      }
       return next;
     })
     : [];
 
   ensureDueDates(items, importedAt);
-  return { groups, activeGroupId, items, importedAt };
+  return {
+    groups,
+    activeGroupId,
+    items,
+    importedAt,
+    revision: Number.isInteger(data.revision) && data.revision >= 0 ? data.revision : 0,
+    updatedAt: typeof data.updatedAt === 'number' && isFinite(data.updatedAt) ? data.updatedAt : now
+  };
 }
 
-export function createPersistence(state, chatEl) {
+function mergeRemoteIntoState(state, norm) {
+  const existingGroupIds = new Set(state.groups.map((g) => g.id));
+  for (const g of norm.groups) {
+    if (!existingGroupIds.has(g.id)) {
+      existingGroupIds.add(g.id);
+      state.groups.push(g);
+    }
+  }
+
+  const deletedSet = new Set(state.deletedIds || []);
+  const knownIds = new Set(state.items.map((it) => String(it.id)));
+  const knownKeys = new Set(
+    state.items.map((it) => (it.groupId || 'default') + '::' + normalize(it.text || ''))
+  );
+
+  let added = 0;
+  for (const it of norm.items) {
+    if (!it || !it.id) continue;
+    const idStr = String(it.id);
+    if (knownIds.has(idStr) || deletedSet.has(idStr)) continue;
+    const key = (it.groupId || 'default') + '::' + normalize(it.text || '');
+    if (knownKeys.has(key)) continue;
+    knownIds.add(idStr);
+    knownKeys.add(key);
+    state.items.unshift(it);
+    added += 1;
+  }
+
+  // 对已有条目同步外部 MCP update_todo 的状态变更（仅当本地未处于脏状态）
+  if (!state.localDirty) {
+    const remoteById = new Map(norm.items.map((it) => [String(it.id), it]));
+    for (const local of state.items) {
+      const rem = remoteById.get(String(local.id));
+      if (!rem) continue;
+      if (typeof rem.done === 'boolean') local.done = rem.done;
+      if (rem.dueDate !== undefined) {
+        local.dueDate = rem.dueDate;
+        local.dueDateSource = rem.dueDateSource || (rem.manualDue ? 'manual' : local.dueDateSource);
+        local.dueDateInferred = rem.dueDateInferred === true;
+      }
+    }
+  }
+
+  ensureDueDates(state.items, state.importedAt);
+  return added;
+}
+
+export function createPersistence(state, chatEl, options = {}) {
+  const onExternalSync = typeof options.onExternalSync === 'function' ? options.onExternalSync : null;
   let syncTimer = null;
+  let lastPullAt = 0;
 
   function snapshot() {
     syncChatToActiveGroup(state, chatEl);
@@ -144,21 +215,51 @@ export function createPersistence(state, chatEl) {
     };
   }
 
+  function markDeleted(ids) {
+    if (!Array.isArray(ids) || !ids.length) return;
+    const set = new Set(state.deletedIds || []);
+    ids.forEach((id) => { if (id) set.add(String(id)); });
+    state.deletedIds = Array.from(set).slice(-200);
+  }
+
   async function pushToServer(payload) {
     if (location.protocol === 'file:') return;
     try {
+      const body = {
+        ...payload,
+        baseRevision: state.serverRevision,
+        syncedAt: state.lastSyncedAt,
+        deletedIds: state.deletedIds
+      };
       const res = await fetch('/api/workspaces', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(body)
       });
-      if (res.ok) state.serverOnline = true;
+      if (!res.ok) return;
+      const json = await res.json();
+      state.serverOnline = true;
+      state.localDirty = false;
+      state.deletedIds = [];
+      if (json?.data) {
+        state.serverRevision = json.data.revision || state.serverRevision;
+        state.lastSyncedAt = json.data.updatedAt || Date.now();
+        if (json.mergedExternal > 0) {
+          const norm = normalizeLegacyData(json.data);
+          state.groups = norm.groups;
+          state.items = norm.items;
+          state.importedAt = norm.importedAt;
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* 忽略 */ }
+          onExternalSync?.(json.mergedExternal);
+        }
+      }
     } catch {
       // 离线或静态托管时静默降级到 localStorage
     }
   }
 
   function save() {
+    state.localDirty = true;
     const payload = snapshot();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -198,8 +299,19 @@ export function createPersistence(state, chatEl) {
       const remote = await res.json();
       state.serverOnline = true;
       const norm = normalizeLegacyData(remote);
+      state.serverRevision = norm.revision;
+      state.lastSyncedAt = norm.updatedAt || Date.now();
+
       const remoteHasData = norm.items.length > 0 || norm.groups.length > 1 || norm.groups.some((g) => g.rawChat.trim());
       const localHasData = state.items.length > 0 || state.groups.length > 1 || state.groups.some((g) => g.rawChat.trim());
+
+      // 若用户在首次 hydrate 返回前已经动手编辑/提取，改为无损合并而非覆盖用户刚产生的更改
+      if (state.localDirty) {
+        const added = remoteHasData ? mergeRemoteIntoState(state, norm) : 0;
+        await pushToServer(snapshot());
+        if (added > 0 && onHydrated) onHydrated(added);
+        return added > 0;
+      }
 
       if (remoteHasData) {
         state.groups = norm.groups;
@@ -212,7 +324,6 @@ export function createPersistence(state, chatEl) {
         return true;
       }
       if (localHasData) {
-        // 首次从旧版浏览器迁移到后端：把本地数据同步落盘到服务端
         await pushToServer(snapshot());
       }
       return false;
@@ -221,7 +332,34 @@ export function createPersistence(state, chatEl) {
     }
   }
 
-  return { save, loadLocal, hydrateFromServer };
+  /**
+   * 窗口重新聚焦或切回标签页时拉取服务端 revision，自动感知 /api/ingest 与 /api/mcp 的外部写入。
+   */
+  async function syncFromServer(onSynced) {
+    if (location.protocol === 'file:') return 0;
+    const now = Date.now();
+    if (now - lastPullAt < 3000) return 0;
+    lastPullAt = now;
+    try {
+      const res = await fetch('/api/workspaces', { cache: 'no-store' });
+      if (!res.ok) return 0;
+      const remote = await res.json();
+      state.serverOnline = true;
+      const norm = normalizeLegacyData(remote);
+      if (norm.revision <= state.serverRevision) return 0;
+
+      const added = mergeRemoteIntoState(state, norm);
+      state.serverRevision = norm.revision;
+      state.lastSyncedAt = norm.updatedAt || Date.now();
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* 忽略 */ }
+      if (onSynced) onSynced(added);
+      return added;
+    } catch {
+      return 0;
+    }
+  }
+
+  return { save, markDeleted, loadLocal, hydrateFromServer, syncFromServer };
 }
 
 function cleanTextList(v, max, each) {
@@ -269,14 +407,16 @@ export function sanitizeBackupItem(raw, fallbackGroupId = 'default') {
   if (raw.manual === true) item.manual = true;
   if (typeof raw.origin === 'string') item.origin = raw.origin.slice(0, 24);
   if (typeof raw.reasoning === 'string') item.reasoning = raw.reasoning.slice(0, 200);
+  const isManualDue = raw.dueDateSource === 'manual' || raw.manualDue === true;
   if (raw.dueDate === null) {
     item.dueDate = null;
-    item.dueDateSource = null;
+    item.dueDateSource = isManualDue ? 'manual' : null;
   } else if (typeof raw.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dueDate)) {
     item.dueDate = raw.dueDate;
-    item.dueDateSource = raw.dueDateSource === 'manual' ? 'manual' : 'auto';
+    item.dueDateSource = isManualDue ? 'manual' : 'auto';
     item.dueDateInferred = raw.dueDateInferred === true;
   }
+  if (isManualDue) item.manualDue = true;
   return item;
 }
 
@@ -384,7 +524,6 @@ export function initBackup(ctx) {
       return;
     }
 
-    // 合并 v2 多群空间
     const existingGroupIds = new Set(state.groups.map((g) => g.id));
     if (Array.isArray(data.groups)) {
       for (const g of data.groups.slice(0, 50)) {
@@ -417,17 +556,18 @@ export function initBackup(ctx) {
       return;
     }
 
+    // 统一按 groupId + 正文去重，保留不同群的同名待办
     const known = new Set();
     const ids = new Set();
     state.items.forEach((it) => {
-      known.add(normalize(String(it.text || '')));
+      known.add((it.groupId || 'default') + '::' + normalize(String(it.text || '')));
       if (it.id) ids.add(it.id);
     });
 
     let added = 0;
     let skipped = 0;
     incoming.forEach((it) => {
-      const key = normalize(it.text);
+      const key = (it.groupId || 'default') + '::' + normalize(it.text);
       if (known.has(key)) { skipped++; return; }
       while (ids.has(it.id)) it.id = freshItemId();
       ids.add(it.id);
