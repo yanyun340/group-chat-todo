@@ -5,7 +5,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadDotEnv, getConfig } from './env.js';
-import { createStorage } from './storage.js';
+import { createStorage, createDefaultStore } from './storage.js';
 import { createRateLimiter } from './ratelimit.js';
 import { isLoopbackIp, resolveLLMProvider, createTimedAbort } from './llm.js';
 import { sendSSE, runExtractPipeline } from './agent.js';
@@ -173,27 +173,73 @@ export function createAppServer(options = {}) {
   const config = getConfig(options.config);
   const dataFile = options.dataFile || path.join(rootDir, 'data', 'store.json');
   const storage = createStorage(dataFile);
+  const workspaceDir = path.join(path.dirname(dataFile), 'workspaces');
   const workspaceStorages = new Map();
   const WORKSPACE_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
-  const MAX_WORKSPACE_CACHE = 200;
+  const MAX_WORKSPACE_FILES = Number.isInteger(options.maxWorkspaces) && options.maxWorkspaces > 0
+    ? options.maxWorkspaces
+    : 200;
 
-  function resolveWorkspaceStorage(req) {
+  async function pruneWorkspaceFilesIfNeeded(keepId) {
+    try {
+      const names = (await fs.readdir(workspaceDir)).filter((n) => n.endsWith('.json'));
+      if (names.length < MAX_WORKSPACE_FILES) return;
+      const entries = [];
+      for (const name of names) {
+        const id = name.slice(0, -5);
+        if (id === keepId) continue;
+        const full = path.join(workspaceDir, name);
+        try {
+          const st = await fs.stat(full);
+          entries.push({ id, full, mtimeMs: st.mtimeMs });
+        } catch { /* ignore */ }
+      }
+      entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+      const excess = names.length - MAX_WORKSPACE_FILES + 1;
+      for (const old of entries.slice(0, Math.max(0, excess))) {
+        workspaceStorages.delete(old.id);
+        await fs.unlink(old.full).catch(() => {});
+      }
+    } catch { /* 目录尚未创建时忽略 */ }
+  }
+
+  async function resolveWorkspaceStorage(req, { createIfMissing = false } = {}) {
     const rawId = String(req.headers['x-workspace-id'] || '').trim();
     if (!rawId || rawId === 'default') return { ok: true, storage };
     if (!WORKSPACE_ID_RE.test(rawId)) {
       return { ok: false, error: '无效的 X-Workspace-Id 格式' };
     }
     let wsStorage = workspaceStorages.get(rawId);
-    if (!wsStorage) {
-      if (workspaceStorages.size >= MAX_WORKSPACE_CACHE) {
-        const oldestKey = workspaceStorages.keys().next().value;
-        if (oldestKey) workspaceStorages.delete(oldestKey);
-      }
-      const wsFile = path.join(path.dirname(dataFile), 'workspaces', `${rawId}.json`);
-      wsStorage = createStorage(wsFile);
+    if (wsStorage) {
+      // 刷新 LRU 顺序
+      workspaceStorages.delete(rawId);
       workspaceStorages.set(rawId, wsStorage);
+      return { ok: true, storage: wsStorage };
     }
+
+    const wsFile = path.join(workspaceDir, `${rawId}.json`);
+    const exists = await fs.access(wsFile).then(() => true, () => false);
+    if (!exists && !createIfMissing) {
+      // 只读请求命中不存在的访客空间时直接返回空态，不占缓存也不建文件
+      return { ok: true, storage: null };
+    }
+    if (!exists && createIfMissing) {
+      await pruneWorkspaceFilesIfNeeded(rawId);
+    }
+    if (workspaceStorages.size >= MAX_WORKSPACE_FILES) {
+      const oldestKey = workspaceStorages.keys().next().value;
+      if (oldestKey) workspaceStorages.delete(oldestKey);
+    }
+    wsStorage = createStorage(wsFile);
+    workspaceStorages.set(rawId, wsStorage);
     return { ok: true, storage: wsStorage };
+  }
+
+  async function readWorkspaceForRequest(req) {
+    const ws = await resolveWorkspaceStorage(req, { createIfMissing: false });
+    if (!ws.ok) return ws;
+    const data = ws.storage ? await ws.storage.read() : createDefaultStore();
+    return { ok: true, data };
   }
   const limiter = createRateLimiter({
     dailyIpLimit: config.dailyIpLimit,
@@ -226,14 +272,13 @@ export function createAppServer(options = {}) {
       }
 
       if (pathname === '/api/workspaces' && method === 'GET') {
-        const ws = resolveWorkspaceStorage(req);
+        const ws = await readWorkspaceForRequest(req);
         if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
-        const data = await ws.storage.read();
-        return sendJSON(res, 200, data);
+        return sendJSON(res, 200, ws.data);
       }
 
       if (pathname === '/api/workspaces' && method === 'PUT') {
-        const ws = resolveWorkspaceStorage(req);
+        const ws = await resolveWorkspaceStorage(req, { createIfMissing: true });
         if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
         const raw = await readBody(req, 2 * 1024 * 1024);
         let payload;
@@ -493,7 +538,9 @@ export function createAppServer(options = {}) {
           return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
         }
 
-        const store = await storage.read();
+        const ws = await readWorkspaceForRequest(req);
+        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
+        const store = ws.data;
         let items = Array.isArray(payload.items) ? payload.items : store.items;
         const groupId = typeof payload.groupId === 'string' && payload.groupId.trim()
           ? payload.groupId.trim()
@@ -535,7 +582,9 @@ export function createAppServer(options = {}) {
           return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
         }
 
-        const store = await storage.read();
+        const ws = await readWorkspaceForRequest(req);
+        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
+        const store = ws.data;
         const items = Array.isArray(payload.items) ? payload.items : store.items;
         const groups = Array.isArray(payload.groups) ? payload.groups : store.groups;
         const scope = typeof payload.scope === 'string' ? payload.scope : 'week';
@@ -767,7 +816,9 @@ export function createAppServer(options = {}) {
           return sendJSON(res, 400, { ok: false, error: '提问内容不能为空' });
         }
 
-        const store = await storage.read();
+        const ws = await readWorkspaceForRequest(req);
+        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
+        const store = ws.data;
         const groupId = typeof payload.groupId === 'string' && payload.groupId.trim()
           ? payload.groupId.trim()
           : 'all';

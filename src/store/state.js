@@ -200,27 +200,39 @@ function mergeRemoteIntoState(state, norm) {
 }
 
 const WORKSPACE_ID_KEY = 'group-chat-todo:workspace-id';
+const WORKSPACE_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+let memoryWorkspaceId = '';
+
+function generateWorkspaceId() {
+  const rand = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+    ? crypto.randomUUID().replace(/-/g, '')
+    : (Math.random().toString(36).slice(2) + Date.now().toString(36) + Math.random().toString(36).slice(2));
+  return `ws_${rand.slice(0, 28)}`;
+}
 
 function getWorkspaceHeaders() {
-  try {
-    if (location.protocol === 'file:') return {};
-    // 本机 localhost 继续使用默认空间，保持与本地 MCP / Webhook 联动；
-    // 公网部署时按浏览器独立隔离工作空间，防止多访客互相串待办。
-    if (/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/i.test(location.hostname)) {
-      return {};
-    }
-    let wsId = localStorage.getItem(WORKSPACE_ID_KEY);
-    if (!wsId || !/^[a-zA-Z0-9_-]{8,64}$/.test(wsId)) {
-      const rand = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
-        ? crypto.randomUUID().replace(/-/g, '')
-        : (Math.random().toString(36).slice(2) + Date.now().toString(36) + Math.random().toString(36).slice(2));
-      wsId = `ws_${rand.slice(0, 28)}`;
-      localStorage.setItem(WORKSPACE_ID_KEY, wsId);
-    }
-    return { 'X-Workspace-Id': wsId };
-  } catch {
+  if (location.protocol === 'file:') return {};
+  // 本机 localhost 继续使用默认空间，保持与本地 MCP / Webhook 联动；
+  // 公网部署时按浏览器独立隔离工作空间，防止多访客互相串待办。
+  if (/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/i.test(location.hostname)) {
     return {};
   }
+  let wsId = '';
+  try {
+    wsId = localStorage.getItem(WORKSPACE_ID_KEY) || '';
+  } catch {
+    wsId = '';
+  }
+  if (!WORKSPACE_ID_RE.test(wsId)) {
+    wsId = WORKSPACE_ID_RE.test(memoryWorkspaceId) ? memoryWorkspaceId : generateWorkspaceId();
+    try {
+      localStorage.setItem(WORKSPACE_ID_KEY, wsId);
+    } catch {
+      // 隐私模式禁用 localStorage 时保留在内存，绝不静默回落公共默认空间
+    }
+  }
+  memoryWorkspaceId = wsId;
+  return { 'X-Workspace-Id': wsId };
 }
 
 export function createPersistence(state, chatEl, options = {}) {

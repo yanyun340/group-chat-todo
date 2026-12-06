@@ -307,6 +307,64 @@ test('公网多访客隔离：不同 X-Workspace-Id 互不可见且拦截非法�
       headers: { 'X-Workspace-Id': '../etc/passwd' }
     });
     assert.equal(badRes.status, 400);
+
+    // /api/digest 不带 items 时按 X-Workspace-Id 隔离读取
+    const digA = await fetch(`${base}/api/digest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': 'ws_visitor_alpha_001' },
+      body: JSON.stringify({ scope: 'all' })
+    });
+    const digAJson = await digA.json();
+    assert.ok(digAJson.markdown.includes('访客 A 专属待办'));
+
+    const digB = await fetch(`${base}/api/digest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': 'ws_visitor_beta_002' },
+      body: JSON.stringify({ scope: 'all' })
+    });
+    const digBJson = await digB.json();
+    assert.ok(!digBJson.markdown.includes('访客 A 专属待办'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('公网多访客磁盘上限防护：GET 不建文件且 PUT 超限时淘汰最旧访客文件', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hlgs-ws-cap-'));
+  const dataFile = path.join(tmpDir, 'store.json');
+  const { server } = createAppServer({ dataFile, maxWorkspaces: 2, config: { deepseekApiKey: '' } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // GET 不存在的访客 ID 不应创建磁盘文件
+    const g = await fetch(`${base}/api/workspaces`, {
+      headers: { 'X-Workspace-Id': 'ws_ghost_visitor_001' }
+    });
+    assert.equal(g.status, 200);
+    const wsDir = path.join(tmpDir, 'workspaces');
+    const dirExists = await fs.access(wsDir).then(() => true, () => false);
+    assert.equal(dirExists, false);
+
+    // 连续写入 3 个不同访客空间，磁盘上限 maxWorkspaces=2，最旧的应被淘汰
+    for (const id of ['ws_cap_user_0001', 'ws_cap_user_0002', 'ws_cap_user_0003']) {
+      const r = await fetch(`${base}/api/workspaces`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': id },
+        body: JSON.stringify({
+          groups: [{ id: 'default', name: '默认群聊', tag: '班级群', rawChat: '' }],
+          activeGroupId: 'default',
+          items: [{ id: `item_${id}`, groupId: 'default', text: `待办 ${id}`, state: 'todo', done: false }]
+        })
+      });
+      assert.equal(r.status, 200);
+      await new Promise((res) => setTimeout(res, 20));
+    }
+    const files = (await fs.readdir(wsDir)).filter((f) => f.endsWith('.json'));
+    assert.equal(files.length, 2);
+    assert.ok(!files.includes('ws_cap_user_0001.json'));
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fs.rm(tmpDir, { recursive: true, force: true });
