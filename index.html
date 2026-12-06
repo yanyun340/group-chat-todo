@@ -124,6 +124,53 @@
           <button type="button" id="group-add" class="btn btn--ghost btn--sm groupbar__add" title="新建群聊空间">＋ 新建群</button>
         </div>
 
+        <!-- M2：三步流式 Agent 进度与思考可视化卡片 -->
+        <section class="box pipeline" id="pipeline" hidden aria-label="AI 提取管线进度" aria-live="polite">
+          <div class="pipeline__head">
+            <div class="pipeline__title-wrap">
+              <span class="pipeline__title">提取管线</span>
+              <span class="tag mono pipeline__model" id="pipeline-model">deepseek-flash</span>
+              <span class="pipeline__quota mono" id="pipeline-quota" hidden></span>
+            </div>
+            <button type="button" id="pipeline-close" class="btn btn--ghost btn--sm pipeline__close" aria-label="收起提取管线">收起</button>
+          </div>
+
+          <ol class="pipeline__steps">
+            <li class="pipeline__step" id="pipeline-step-prefilter" data-state="pending">
+              <span class="pipeline__step-head">
+                <span class="pipeline__dot" aria-hidden="true"></span>
+                <span class="pipeline__step-num mono">01</span>
+                <span class="pipeline__step-name">规则预筛</span>
+              </span>
+              <span class="pipeline__step-desc">等待扫描消息…</span>
+            </li>
+            <li class="pipeline__step" id="pipeline-step-llm" data-state="pending">
+              <span class="pipeline__step-head">
+                <span class="pipeline__dot" aria-hidden="true"></span>
+                <span class="pipeline__step-num mono">02</span>
+                <span class="pipeline__step-name">流式推理</span>
+              </span>
+              <span class="pipeline__step-desc">等待大模型推理…</span>
+            </li>
+            <li class="pipeline__step" id="pipeline-step-verify" data-state="pending">
+              <span class="pipeline__step-head">
+                <span class="pipeline__dot" aria-hidden="true"></span>
+                <span class="pipeline__step-num mono">03</span>
+                <span class="pipeline__step-name">证据校验</span>
+              </span>
+              <span class="pipeline__step-desc">等待逐字核对原文…</span>
+            </li>
+          </ol>
+
+          <div class="pipeline__thought" id="pipeline-thought" hidden>
+            <span class="pipeline__thought-label mono">思考流</span>
+            <p class="pipeline__thought-body" id="pipeline-thought-body"></p>
+          </div>
+
+          <div class="pipeline__hallucination" id="pipeline-hallucination" hidden role="status"></div>
+          <p class="pipeline__fallback" id="pipeline-fallback" hidden role="status"></p>
+        </section>
+
         <div id="placeholder" class="box placeholder">
           <p class="placeholder__title">还没贴内容？先看个示例</p>
           <p class="placeholder__sub">它能从一段群聊里，抽出「截止时间」「@你」「面向全班」的待办。</p>

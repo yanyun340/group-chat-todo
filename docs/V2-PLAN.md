@@ -11,7 +11,7 @@
 |---|---|---|---|---|---|
 | **阶段 0** | 落盘 `docs/V2-PLAN.md`，更新 `PRD.md` / `AGENTS.md` | 12/06 | `docs/V2-PLAN.md`, `PRD.md`, `AGENTS.md` | `done` | 初始化会话 |
 | **M1** | 前端 ES Modules 拆解（拆 `app.js`）+ 零依赖 Node.js 后端骨架 + 多群持久化 + 回归测试 | 12/06 – 12/07 | `package.json`, `.env.example`, `src/**`, `server/index.js`, `server/storage.js`, `server/ratelimit.js`, `tests/rules.test.js` | `done` | M1 执行会话 |
-| **M2** | 三步流式 Agent 管线（规则预筛 → SSE 思考流 → 逐字证据校验与幻觉拦截）+ 前端流式管线 UI | 12/08 – 12/10 | `server/agent.js`, `src/rules/evidence.js`, `src/ui/pipeline.js`, `tests/evidence.test.js` | `pending` | — |
+| **M2** | 三步流式 Agent 管线（规则预筛 → SSE 思考流 → 逐字证据校验与幻觉拦截）+ 前端流式管线 UI | 12/08 – 12/10 | `server/agent.js`, `src/rules/evidence.js`, `src/ui/pipeline.js`, `tests/agent.test.js` | `done` | 会话 A |
 | **M3** | 多模态群聊截图识别（`deepseek-flash` Vision `Ctrl+V`/拖拽）+ `.txt`/`.json` 文件拖入 | 12/11 – 12/12 | `server/vision.js`, `src/ui/ingest.js` | `pending` | — |
 | **M4** | 日程闭环：`.ics` 导出 + 冲突扎堆提醒 + 一键行动简报 Markdown + `POST /api/ingest` Webhook | 12/13 – 12/14 | `server/ics.js`, `server/digest.js`, `src/ui/calendar.js`, `tests/server-api.test.js` | `pending` | — |
 | **M5** | 自然语言日程助手 + 轻量 MCP Server（`server/mcp.js`）+ 规则 vs AI 自动化评测面板 | 12/15 – 12/17 | `server/assistant.js`, `server/mcp.js`, `server/eval.js`, `eval/benchmark.json`, `src/ui/assistant.js`, `src/ui/eval.js`, `tests/mcp.test.js` | `pending` | — |
@@ -23,6 +23,8 @@
 ---
 
 ## 2. 多会话协作与防冲突协议（Multi-Session Protocol）
+
+> **并行派单专用手册**：A / B / C 三槽位文件白名单、函数导出契约与直接可复制的开场派单指令，见 [docs/PARALLEL-PLAN.md](PARALLEL-PLAN.md)。
 
 1. **接单先占坑**：开始执行某个里程碑前，先将 §1 看板对应行状态改为 `in_progress`，避免其他会话重复修改同一模块。
 2. **目录所有权隔离**：
@@ -198,7 +200,7 @@ group-chat-todo/
 
 - [ ] **省赛 10 条核心回归**：正常提取与依据、重复合并、标记完成与筛选、刷新保留、空输入、无待办、追加提取、日历落点、手动排期、备份恢复。
 - [x] **M1**：`npm start` 零 `npm install` 启动；`app.js` 拆解完毕且 `npm test` 通过；多群切换与服务端持久化生效。
-- [ ] **M2**：三步流式 SSE 思考过程实时可见；造假幻觉被确定性拦截并计数；断网/无 Key/超限自动平滑降级本地规则。
+- [x] **M2**：三步流式 SSE 思考过程实时可见；造假幻觉被确定性拦截并计数；断网/无 Key/超限自动平滑降级本地规则。
 - [ ] **M3**：`Ctrl+V` 粘贴合成群聊截图可识别提取并校验原文证据；拖入 `.txt`/`.json` 正常解析。
 - [ ] **M4**：`.ics` 文件可导入系统日历；同日扎堆冲突高亮；一键生成行动简报 Markdown 可复制；`/api/ingest` Webhook 实测可用。
 - [ ] **M5**：日程助手基于当前待办流式回答；`server/mcp.js` 通过 JSON-RPC 2.0 工具调用测试；评测面板输出规则 vs AI 量化指标。
@@ -211,4 +213,5 @@ group-chat-todo/
 | 日期时间 | 会话摘要 | 完成内容 | 下一步接力点 | Commit |
 |---|---|---|---|---|
 | 2026-12-06 10:29 | 初始化规划会话 | 完成 `/grill-me` 决策对齐与 `/plan` 审批，创建 `docs/V2-PLAN.md` 共享活文档 | 启动 **M1**（前端 ES Modules 拆解 + 零依赖 Node.js 后端骨架） | `583934f` |
-| 2026-12-06 10:49 | M1 执行会话 | 拆解 3,469 行 `app.js` 为 `src/` 11 个 ES Modules；新增零依赖 Node.js 后端（`server/`）、多群切换与持久化、8 项 `node --test` 自动化测试；浏览器实测并修复切群同步与缓存细节 | **M1 已完成**，后续可多会话并行：**槽 A 做 M2（`server/agent.js` + `src/ui/pipeline.js`）**、**槽 B 做 M4（`server/ics.js` + `server/digest.js`）**、**槽 C 做 M5 评测集（`eval/benchmark.json`）** | 待写入 |
+| 2026-12-06 10:49 | M1 执行会话 | 拆解 3,469 行 `app.js` 为 `src/` 11 个 ES Modules；新增零依赖 Node.js 后端（`server/`）、多群切换与持久化、8 项 `node --test` 自动化测试；浏览器实测并修复切群同步与缓存细节 | **M1 已完成**，后续可多会话并行：**槽 A 做 M2（`server/agent.js` + `src/ui/pipeline.js`）**、**槽 B 做 M4（`server/ics.js` + `server/digest.js`）**、**槽 C 做 M5 评测集（`eval/benchmark.json`）** | `98676fd` |
+| 2026-12-06 11:08 | 会话 A（Wave 1 · M2） | 新增 `server/agent.js`（导出 `sendSSE`、`runExtractPipeline`），在 `server/index.js` 挂载 `POST /api/extract/stream` 与限流熔断降级；新增 `src/ui/pipeline.js` Neo-brutalism 三步流式进度卡与思考流/幻觉拦截徽章；升级 `src/ai/client.js` 与 `src/main.js` 实现 SSE 逐条落库；新增 `tests/agent.test.js` 6 项测试并完成纸白/牛皮纸双主题截图验收 | **M2 已完成**；Wave 1 三路合流后可由会话 A 顺接 **Wave 2.1（M3 多模态截图识图 + 文件拖入）** | 本次提交 |

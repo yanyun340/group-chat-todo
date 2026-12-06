@@ -8,6 +8,60 @@ import {
 } from '../rules/constants.js';
 import { extractAll } from '../rules/extractor.js';
 import { parseAndVerifyAIItems } from '../rules/evidence.js';
+import { getTargetGroupId, scopedItems } from '../store/state.js';
+
+/**
+ * 逐帧解析 Fetch SSE 响应流（兼容跨 chunk 拆包与 CRLF）。
+ */
+export async function consumeSSEStream(response, onEvent) {
+  if (!response || !response.body) return;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const dispatchBlock = (block) => {
+    const lines = block.split(/\r?\n/);
+    let eventName = 'message';
+    const dataLines = [];
+    for (const line of lines) {
+      if (!line || line.startsWith(':')) continue;
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim() || 'message';
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (!dataLines.length) return;
+    const raw = dataLines.join('\n');
+    let parsed = raw;
+    try {
+      parsed = JSON.parse(raw);
+    } catch { /* 纯文本透传 */ }
+    onEvent(eventName, parsed);
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        if (block.trim()) dispatchBlock(block);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    for (const block of buffer.split(/\r?\n\r?\n/)) {
+      if (block.trim()) dispatchBlock(block);
+    }
+  }
+}
 
 export function hashStr(s) {
   let h = 5381;
@@ -56,7 +110,7 @@ export function buildAIExtractPrompt(chat) {
 }
 
 export function initAI(ctx) {
-  const { state, dom, setHint, announce, applyExtractResult, doExtract } = ctx;
+  const { state, dom, save, setHint, announce, applyExtractResult, appendStreamItem, doExtract, pipeline } = ctx;
 
   let aiConfig = {
     provider: 'deepseek',
@@ -68,6 +122,7 @@ export function initAI(ctx) {
   let aiCache = {};
   let aiSeq = 0;
   let aiPendingText = null;
+  let activeStreamCtrl = null;
 
   function loadAIConfig() {
     try {
@@ -88,6 +143,14 @@ export function initAI(ctx) {
 
   function aiReady() {
     return !!(aiConfig.baseUrl && aiConfig.model && (aiConfig.key || aiConfig.provider === 'ollama'));
+  }
+
+  function canUseAI() {
+    return aiReady() || Boolean(state.serverOnline && state.serverHealth && state.serverHealth.hasServerKey);
+  }
+
+  function useServerStream() {
+    return Boolean(state.serverOnline && location.protocol !== 'file:');
   }
 
   function loadAICache() {
@@ -217,6 +280,148 @@ export function initAI(ctx) {
   function cancelPending() {
     aiSeq++;
     aiPendingText = null;
+    if (activeStreamCtrl) {
+      try { activeStreamCtrl.abort(); } catch { /* 忽略 */ }
+      activeStreamCtrl = null;
+    }
+  }
+
+  async function streamExtractViaServer(chat, rawText, seq, truncated) {
+    const customAI = aiReady() ? { ...aiConfig } : null;
+    const modelLabel = customAI
+      ? customAI.model
+      : (state.serverHealth?.defaultModel || 'deepseek-flash');
+
+    pipeline?.start({ modelLabel });
+    setAINote('三步流式管线运行中…');
+    setHint('正在通过三步流式管线提取待办…');
+
+    const ctrl = new AbortController();
+    activeStreamCtrl = ctrl;
+
+    let received = 0;
+    let added = 0;
+    let upgraded = 0;
+    let skipped = 0;
+    let dropped = 0;
+    let dupes = 0;
+    let fallback = false;
+    let fallbackReason = '';
+    let usedModel = modelLabel;
+    let quotaRemaining = null;
+
+    try {
+      const res = await fetch('/api/extract/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: chat,
+          groupId: getTargetGroupId(state),
+          customAI
+        }),
+        signal: ctrl.signal
+      });
+
+      if (!res.ok) {
+        let errMsg = `HTTP ${res.status}`;
+        try {
+          const j = await res.json();
+          if (j && j.error) errMsg = j.error;
+        } catch { /* 非 JSON */ }
+        throw new Error(errMsg);
+      }
+
+      await consumeSSEStream(res, (event, data) => {
+        if (seq !== aiSeq) return;
+        if (event === 'step') {
+          pipeline?.onStep(data);
+        } else if (event === 'thought') {
+          pipeline?.onThought(data?.delta || '');
+        } else if (event === 'hallucination') {
+          dropped = Number(data?.dropped) || dropped;
+          pipeline?.onHallucination(data);
+        } else if (event === 'fallback') {
+          fallback = true;
+          fallbackReason = data?.reason || '已自动切回本地规则引擎';
+          pipeline?.onFallback(data);
+        } else if (event === 'item' && data?.item) {
+          received += 1;
+          const r = appendStreamItem ? appendStreamItem(data.item) : { added: 0, upgraded: 0, skipped: 0 };
+          added += r.added;
+          upgraded += r.upgraded;
+          skipped += r.skipped;
+        } else if (event === 'done') {
+          if (data?.usedModel) usedModel = data.usedModel;
+          if (typeof data?.dropped === 'number') dropped = data.dropped;
+          if (typeof data?.dupes === 'number') dupes = data.dupes;
+          if (typeof data?.fallback === 'boolean') fallback = data.fallback;
+          if (typeof data?.quotaRemaining === 'number') quotaRemaining = data.quotaRemaining;
+        }
+      });
+
+      if (seq !== aiSeq) return;
+
+      pipeline?.onDone({
+        total: received,
+        dropped,
+        usedModel,
+        fallback,
+        quotaRemaining,
+        isCustomAI: Boolean(customAI)
+      });
+
+      if (state.serverHealth?.quota && typeof quotaRemaining === 'number' && !customAI) {
+        state.serverHealth.quota.ipRemaining = quotaRemaining;
+      }
+
+      const scopedCount = scopedItems(state).length;
+      if (added === 0 && upgraded === 0) {
+        if (scopedCount === 0) {
+          setHint(fallback ? '本地规则没识别到待办。' : 'AI 没从这段记录里找到待办。', 'warn');
+        } else if (received > 0) {
+          setHint(`这段文字里的 ${received} 条待办清单里都有，没有重复添加；原有 ${scopedCount} 条都保留着。`, 'warn');
+        } else {
+          setHint(`没识别到新待办；原有 ${scopedCount} 条都保留着。`, 'warn');
+        }
+      } else {
+        const prefix = fallback ? '已通过本地规则提取 ' : 'AI 流式提取完成，共识别 ';
+        let hint = `${prefix}${received} 件待办`;
+        if (upgraded > 0) hint += `，${upgraded} 条由待确认转为待办`;
+        if (skipped > 0) hint += `，${skipped} 条清单里已有`;
+        hint += `；当前清单共 ${scopedCount} 条。`;
+        setHint(hint, fallback ? 'warn' : 'ok');
+      }
+
+      const notes = [];
+      if (fallback) notes.push(fallbackReason || '已自动降级为本地规则');
+      if (truncated) notes.push(`内容超过 ${AI_MAX_CHAT} 字，只整理了前 ${AI_MAX_CHAT} 字`);
+      if (dupes) notes.push(`${dupes} 条重复已合并`);
+      if (dropped) notes.push(`已拦截 ${dropped} 条无依据幻觉`);
+      setAINote(
+        notes.length ? notes.join('；') + '。' : '',
+        (fallback || dropped) ? 'warn' : 'ok'
+      );
+      announce(fallback ? `已降级本地规则提取 ${received} 件待办` : `AI 已流式整理出 ${received} 件待办`);
+      save?.();
+    } catch (e) {
+      if (seq !== aiSeq || e?.name === 'AbortError') return;
+      const local = extractAll(rawText);
+      const reason = `流式服务连接失败（${e.message}），已自动切回本地规则引擎`;
+      pipeline?.onStep({ stage: 'prefilter', status: 'done', summary: `本地规则命中 ${local.items.length} 条候选` });
+      pipeline?.onStep({ stage: 'llm', status: 'skipped', summary: '已切换本地规则引擎' });
+      pipeline?.onFallback({ reason });
+      pipeline?.onStep({ stage: 'verify', status: 'done', summary: `本地规则直接提取 ${local.items.length} 条待办` });
+      pipeline?.onDone({ total: local.items.length, dropped: 0, usedModel: 'local-rules', fallback: true });
+      applyExtractResult(local.items, {
+        hint: 'AI 流式提取失败，已改用本地规则提取 ' + local.items.length + ' 件待办。',
+        emptyHint: 'AI 流式提取失败，本地规则也没识别到待办。',
+        kind: 'warn'
+      });
+      setAINote(reason + '，数据没有丢。', 'warn');
+      announce('AI 提取失败，已改用本地规则');
+    } finally {
+      if (activeStreamCtrl === ctrl) activeStreamCtrl = null;
+    }
   }
 
   async function aiExtract(text) {
@@ -235,10 +440,15 @@ export function initAI(ctx) {
       truncated = true;
     }
 
-    setAINote('正在请 AI 整理这段群聊…');
-    setHint('AI 正在整理待办…');
-
     try {
+      if (useServerStream()) {
+        await streamExtractViaServer(chat, text, seq, truncated);
+        return;
+      }
+
+      setAINote('正在请 AI 整理这段群聊…');
+      setHint('AI 正在整理待办…');
+
       const built = buildAIExtractPrompt(chat);
       const cacheKey = hashStr(AI_PROMPT_VERSION + '|' + aiConfig.baseUrl + '|' + aiConfig.model + '|' + chat);
       let content = null;
@@ -371,6 +581,7 @@ export function initAI(ctx) {
     loadAIConfig,
     loadAICache,
     aiReady,
+    canUseAI,
     updateAIUI,
     setAINote,
     cancelPending,

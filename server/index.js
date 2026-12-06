@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { loadDotEnv, getConfig } from './env.js';
 import { createStorage } from './storage.js';
 import { createRateLimiter } from './ratelimit.js';
+import { sendSSE, runExtractPipeline } from './agent.js';
+import { extractAll } from '../src/rules/extractor.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -97,6 +99,7 @@ export function createAppServer(options = {}) {
     dailyIpLimit: config.dailyIpLimit,
     dailyGlobalLimit: config.dailyGlobalLimit
   });
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -131,6 +134,98 @@ export function createAppServer(options = {}) {
         }
         const saved = await storage.write(payload);
         return sendJSON(res, 200, { ok: true, data: saved });
+      }
+
+      if (pathname === '/api/extract/stream' && method === 'POST') {
+        const raw = await readBody(req, 512 * 1024);
+        let payload;
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
+        }
+        const text = String(payload.text || '');
+        if (!text.trim()) {
+          return sendJSON(res, 400, { ok: false, error: '群聊内容不能为空' });
+        }
+        const groupId = String(payload.groupId || 'default').trim() || 'default';
+        const customAI = payload.customAI && typeof payload.customAI === 'object' ? payload.customAI : null;
+        const hasValidCustomAI = Boolean(
+          customAI && customAI.baseUrl && customAI.model && (customAI.key || customAI.provider === 'ollama')
+        );
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no'
+        });
+
+        const ip = getClientIp(req);
+        let quotaRemaining = limiter.getQuota(ip).ipRemaining;
+
+        // 仅在使用服务端 Key 时消耗免费体验额度；用户自填 Key 不受服务端限流
+        if (!hasValidCustomAI && config.deepseekApiKey) {
+          const check = limiter.consume(ip);
+          quotaRemaining = check.quota.ipRemaining;
+          if (!check.allowed) {
+            const local = extractAll(text);
+            const items = local.items.map((it) => ({ ...it, groupId, origin: it.origin || 'rule' }));
+            sendSSE(res, 'step', {
+              stage: 'prefilter',
+              status: 'done',
+              summary: `本地规则预筛命中 ${items.length} 条候选`
+            });
+            sendSSE(res, 'step', {
+              stage: 'llm',
+              status: 'skipped',
+              summary: '今日免费体验额度已用完，自动切回本地规则'
+            });
+            sendSSE(res, 'fallback', { reason: check.reason, quota: check.quota });
+            for (const item of items) {
+              sendSSE(res, 'item', { item });
+            }
+            sendSSE(res, 'step', {
+              stage: 'verify',
+              status: 'done',
+              summary: `本地规则直接提取 ${items.length} 条待办`
+            });
+            sendSSE(res, 'done', {
+              total: items.length,
+              dropped: 0,
+              dupes: local.deduped,
+              usedModel: 'local-rules',
+              fallback: true,
+              quotaRemaining: 0
+            });
+            res.end();
+            return;
+          }
+        }
+
+        const abortCtrl = new AbortController();
+        req.on('close', () => abortCtrl.abort());
+
+        const result = await runExtractPipeline({
+          text,
+          groupId,
+          customAI: hasValidCustomAI ? customAI : null,
+          config,
+          fetchImpl,
+          signal: abortCtrl.signal,
+          onEvent: (event, data) => sendSSE(res, event, data)
+        });
+
+        sendSSE(res, 'done', {
+          total: result.items.length,
+          dropped: result.dropped,
+          dupes: result.dupes,
+          usedModel: result.usedModel,
+          fallback: result.fallback,
+          quotaRemaining
+        });
+        res.end();
+        return;
       }
 
       if (pathname.startsWith('/api/')) {

@@ -14,6 +14,7 @@ import { initDetail } from './ui/detail.js';
 import { initList } from './ui/list.js';
 import { initCalendar } from './ui/calendar.js';
 import { initGroups } from './ui/groups.js';
+import { initPipeline } from './ui/pipeline.js';
 import { initTheme, initIntro, reserveScrollbarGutter } from './ui/theme.js';
 
 const dom = {
@@ -127,7 +128,18 @@ const dom = {
   groupTagEl: document.getElementById('group-tag'),
   groupStatusEl: document.getElementById('group-status'),
   groupCancelBtn: document.getElementById('group-cancel'),
-  groupConfirmBtn: document.getElementById('group-confirm')
+  groupConfirmBtn: document.getElementById('group-confirm'),
+  pipelineEl: document.getElementById('pipeline'),
+  pipelineModelEl: document.getElementById('pipeline-model'),
+  pipelineQuotaEl: document.getElementById('pipeline-quota'),
+  pipelineCloseBtn: document.getElementById('pipeline-close'),
+  pipelineStepPrefilterEl: document.getElementById('pipeline-step-prefilter'),
+  pipelineStepLlmEl: document.getElementById('pipeline-step-llm'),
+  pipelineStepVerifyEl: document.getElementById('pipeline-step-verify'),
+  pipelineThoughtEl: document.getElementById('pipeline-thought'),
+  pipelineThoughtBodyEl: document.getElementById('pipeline-thought-body'),
+  pipelineHallucinationEl: document.getElementById('pipeline-hallucination'),
+  pipelineFallbackEl: document.getElementById('pipeline-fallback')
 };
 
 const state = createAppState();
@@ -169,7 +181,9 @@ const ctx = {
   hideUndo: (...a) => impl.hideUndo?.(...a),
   setView: (...a) => impl.setView?.(...a),
   applyExtractResult: (...a) => impl.applyExtractResult?.(...a),
-  doExtract: (...a) => impl.doExtract?.(...a)
+  appendStreamItem: (...a) => impl.appendStreamItem?.(...a),
+  doExtract: (...a) => impl.doExtract?.(...a),
+  pipeline: null
 };
 
 const detailCtrl = initDetail(ctx);
@@ -190,6 +204,9 @@ impl.setView = calCtrl.setView;
 
 const groupCtrl = initGroups(ctx);
 impl.renderGroups = groupCtrl.renderGroups;
+
+const pipelineCtrl = initPipeline(ctx);
+ctx.pipeline = pipelineCtrl;
 
 impl.renderAll = function renderAll() {
   const scoped = scopedItems(state);
@@ -274,6 +291,45 @@ impl.applyExtractResult = function applyExtractResult(list, opts = {}) {
   persistence.save();
 };
 
+impl.appendStreamItem = function appendStreamItem(item) {
+  if (!item || !item.text) return { added: 0, upgraded: 0, skipped: 0 };
+  const now = Date.now();
+  const targetGroupId = item.groupId || getTargetGroupId(state);
+  const key = targetGroupId + '::' + normalize(item.text);
+
+  const old = state.items.find(
+    (it) => ((it.groupId || 'default') + '::' + normalize(it.text || '')) === key
+  );
+  if (old) {
+    if (old.state === 'confirm' && !old.done && item.state === 'todo') {
+      old.state = 'todo';
+      old.reasons = (old.reasons || []).concat('重新提取时判定为待办');
+      ctx.renderAll();
+      return { added: 0, upgraded: 1, skipped: 0 };
+    }
+    return { added: 0, upgraded: 0, skipped: 1 };
+  }
+
+  item.groupId = targetGroupId;
+  item.importedAt = now;
+  state.items.push(item);
+  state.importedAt = now;
+  state.filter = item.state === 'confirm' && scopedItems(state).every((i) => i.state === 'confirm')
+    ? 'confirm'
+    : 'todo';
+  ensureDueDates([item], now);
+  ctx.renderGroups();
+  ctx.renderAll();
+  setActiveTab();
+
+  const row = dom.listEl?.querySelector(`.item[data-id="${CSS.escape(String(item.id))}"]`);
+  if (row) {
+    row.classList.add('item--stream-in');
+    window.setTimeout(() => row.classList.remove('item--stream-in'), 260);
+  }
+  return { added: 1, upgraded: 0, skipped: 0 };
+};
+
 const aiCtrl = initAI(ctx);
 
 impl.doExtract = async function doExtract() {
@@ -283,6 +339,7 @@ impl.doExtract = async function doExtract() {
   const text = dom.chatEl.value;
   if (!text.trim()) {
     aiCtrl.setAINote('');
+    pipelineCtrl.hide();
     const n = scopedItems(state).length;
     setHint(n
       ? '先把群聊记录贴进来，再点提取；清单里原有的 ' + n + ' 条都还在。'
@@ -291,10 +348,11 @@ impl.doExtract = async function doExtract() {
     return;
   }
   aiCtrl.setAINote('');
-  if (aiCtrl.aiReady()) {
+  if (aiCtrl.canUseAI()) {
     await aiCtrl.aiExtract(text);
     return;
   }
+  pipelineCtrl.hide();
   const r = extractAll(text);
   ctx.applyExtractResult(r.items, {
     hint: '已提取 ' + r.items.length + ' 件待办' + (r.deduped ? '，' + r.deduped + ' 条重复已合并' : '') + '。'
