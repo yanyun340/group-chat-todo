@@ -4,3 +4,7 @@
 submission/_preview/
 submission/*.zip
 submission/*.bundle
+
+# 本地密钥与服务端运行时持久化数据
+.env
+data/

@@ -1,0 +1,725 @@
+// 待办列表视图、统计条、多选模式、删除弹窗、拖拽排序/拖进垃圾桶、6 秒累加撤销、批量完成
+import { displayText, escapeHTML } from '../rules/extractor.js';
+import { getGroupById, scopedItems } from '../store/state.js';
+import { TYPE_LABEL } from './detail.js';
+
+function fmtDate(ts) {
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+export function initList(ctx) {
+  const {
+    state,
+    dom,
+    save,
+    renderAll,
+    renderGroups,
+    renderCalendar,
+    renderDetail,
+    selectItem,
+    closeDetail,
+    resetSelection,
+    setActiveTab,
+    announce
+  } = ctx;
+
+  const reduceMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const prefersReduce = () => reduceMQ.matches;
+  const ITEM_OUT_MS = 400;
+  const BULK_STEP_MS = 70;
+
+  let pendingDeleteIds = null;
+  let lastDelBtn = null;
+  let suppressClick = false;
+  let drag = null;
+  let kbDrag = null;
+  let flipTokenCounter = 0;
+
+  function visibleItems() {
+    return scopedItems(state).filter((i) => {
+      if (state.filter === 'done') return i.done;
+      return !i.done && i.state === state.filter;
+    });
+  }
+
+  function itemHTML(item) {
+    const cls = item.done ? 'done' : item.state;
+    const isSelected = item.id === state.selectedId;
+    const isPicked = state.picked.has(item.id);
+    const typeKey = item.type || 'task';
+    const type = '<span class="chip chip--type chip--type-' + typeKey + '">' + TYPE_LABEL[typeKey] + '</span>';
+    const deadline = item.deadline ? '<span class="chip chip--deadline">' + escapeHTML(item.deadline) + '</span>' : '';
+    const source = item.source ? '<span class="source">' + escapeHTML(item.source) + '</span>' : '';
+    const me = item.relevant ? '<span class="chip chip--me">与你相关</span>' : '';
+    let groupChip = '';
+    if (state.activeGroupId === 'all' && state.groups.length > 1) {
+      const grp = getGroupById(state, item.groupId || 'default');
+      if (grp) groupChip = '<span class="chip chip--group">' + escapeHTML(grp.name) + '</span>';
+    }
+    const stamp = item.importedAt != null ? item.importedAt : state.importedAt;
+    const imported = stamp ? '<span class="imported">导入于 ' + fmtDate(stamp) + '</span>' : '';
+    const toggle = state.selectMode
+      ? '<input type="checkbox" class="pick"' + (isPicked ? ' checked' : '') + ' aria-label="选中这条待办">'
+      : '<input type="checkbox" class="done-toggle"' + (item.done ? ' checked' : '') + ' aria-label="标记完成">';
+    const more = state.selectMode ? '' : '<span class="item__more">' + (isSelected ? '收起 ⌃' : '解析 ›') + '</span>';
+    const aiChip = item.aiExtracted ? '<span class="chip chip--ai">AI 提取</span>' : '';
+    const rowCls = 'item item--' + cls
+      + (isSelected ? ' item--selected' : '')
+      + (isPicked ? ' item--picked' : '')
+      + (state.selectMode ? ' item--select' : '');
+    return '' +
+      '<li class="' + rowCls + '" data-id="' + item.id + '">' +
+        '<span class="drag" role="button" tabindex="0" aria-label="拖动排序" title="拖动排序"></span>' +
+        toggle +
+        '<div class="body">' +
+          '<div class="text">' + escapeHTML(displayText(item)) + '</div>' +
+          '<div class="meta">' + type + deadline + me + aiChip + groupChip + source + imported + more + '</div>' +
+        '</div>' +
+        '<button type="button" class="del" title="删除">删除</button>' +
+      '</li>';
+  }
+
+  function updateBatchBar() {
+    if (!dom.batchbarEl) return;
+    const n = state.picked.size;
+    dom.batchCountEl.textContent = '已选 ' + n + ' 条';
+    dom.batchDoneBtn.hidden = state.filter === 'done';
+    dom.batchDoneBtn.disabled = n === 0;
+    dom.batchDeleteBtn.disabled = n === 0;
+    const vis = visibleItems();
+    const all = vis.length > 0 && vis.every((i) => state.picked.has(i.id));
+    dom.batchAllBtn.textContent = all ? '取消全选' : '全选';
+    dom.batchAllBtn.disabled = vis.length === 0;
+  }
+
+  function renderList() {
+    const visible = visibleItems();
+    if (dom.doneAllBtn) {
+      dom.doneAllBtn.disabled = !visible.some((i) => !i.done);
+    }
+    if (dom.trashEl) dom.trashEl.hidden = visible.length === 0;
+    if (visible.length === 0) {
+      const empty = state.filter === 'done'
+        ? '还没有已完成的待办'
+        : (state.filter === 'confirm' ? '没有待确认的条目' : '没有待办');
+      dom.listEl.innerHTML = '<li class="empty">' + empty + '</li>';
+      updateBatchBar();
+      return;
+    }
+    dom.listEl.innerHTML = visible.map(itemHTML).join('');
+    updateBatchBar();
+  }
+
+  function renderSummary() {
+    const scoped = scopedItems(state);
+    const open = scoped.filter((i) => !i.done);
+    const todo = open.filter((i) => i.state === 'todo').length;
+    const confirm = open.filter((i) => i.state === 'confirm').length;
+    const relevant = open.filter((i) => i.relevant).length;
+    const done = scoped.filter((i) => i.done).length;
+    dom.statOpenEl.textContent = todo;
+    dom.statRelevantEl.textContent = relevant;
+    dom.statConfirmEl.textContent = confirm;
+    dom.statDoneEl.textContent = done;
+    const base = open.length === 0
+      ? '都清完了。'
+      : (confirm > 0 ? '有 ' + confirm + ' 条拿不准，已单独放进「待确认」' : '全部条目都可以直接执行');
+    dom.summaryEl.textContent = base;
+  }
+
+  function setPicked(id, on, silent) {
+    if (on) state.picked.add(id); else state.picked.delete(id);
+    const el = dom.listEl.querySelector('.item[data-id="' + id + '"]');
+    if (el) {
+      el.classList.toggle('item--picked', on);
+      const cb = el.querySelector('.pick');
+      if (cb) cb.checked = on;
+    }
+    if (!silent) updateBatchBar();
+  }
+
+  function enterSelectMode() {
+    state.selectMode = true;
+    state.picked.clear();
+    state.lastPickId = null;
+    if (state.selectedId) resetSelection();
+    dom.selectModeBtn.classList.add('is-on');
+    dom.selectModeBtn.setAttribute('aria-pressed', 'true');
+    dom.selectModeBtn.textContent = '退出多选';
+    dom.batchbarEl.hidden = false;
+    renderList();
+    announce('多选已开启，点条目即可选中，Shift 点击可连选');
+  }
+
+  function exitSelectMode() {
+    state.selectMode = false;
+    state.picked.clear();
+    state.lastPickId = null;
+    dom.selectModeBtn.classList.remove('is-on');
+    dom.selectModeBtn.setAttribute('aria-pressed', 'false');
+    dom.selectModeBtn.textContent = '多选';
+    dom.batchbarEl.hidden = true;
+    renderList();
+  }
+
+  function batchSelectAll() {
+    const vis = visibleItems();
+    if (!vis.length) return;
+    const all = vis.every((i) => state.picked.has(i.id));
+    vis.forEach((i) => { setPicked(i.id, !all, true); });
+    updateBatchBar();
+    announce(all ? '已取消全选' : '已选中全部 ' + vis.length + ' 条');
+  }
+
+  function openDeleteDialog(ids) {
+    if (!ids || !ids.length) return;
+    pendingDeleteIds = ids.slice();
+    const n = ids.length;
+    dom.deleteTitleEl.textContent = n === 1 ? '删除这条待办？' : '删除选中的 ' + n + ' 条待办？';
+    const texts = ids.slice(0, 3).map((id) => {
+      const it = state.items.find((i) => i.id === id);
+      return it ? it.text : '';
+    }).filter(Boolean);
+    dom.deletePreviewEl.textContent = texts.join(' ／ ') + (n > 3 ? ' …等 ' + n + ' 条' : '');
+    dom.deleteDialogEl.hidden = false;
+    dom.deleteCancelBtn.focus();
+  }
+
+  function closeDeleteDialog() {
+    dom.deleteDialogEl.hidden = true;
+    pendingDeleteIds = null;
+    if (lastDelBtn) { lastDelBtn.focus(); lastDelBtn = null; }
+  }
+
+  function removeItems(ids) {
+    const set = new Set(ids);
+    const removed = [];
+    const next = [];
+    state.items.forEach((it, idx) => {
+      if (set.has(it.id)) removed.push({ item: it, index: idx });
+      else next.push(it);
+    });
+    if (!removed.length) return [];
+    state.items = next;
+    ids.forEach((id) => { state.picked.delete(id); });
+    if (state.selectedId && set.has(state.selectedId)) resetSelection();
+    save();
+    renderGroups();
+    renderAll();
+    return removed;
+  }
+
+  function pulseUndoCount() {
+    if (prefersReduce() || !dom.undoTextEl.animate) return;
+    dom.undoTextEl.animate(
+      [{ transform: 'scale(1.14)' }, { transform: 'scale(1)' }],
+      { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' }
+    );
+  }
+
+  function showUndo(removed) {
+    if (!removed.length) return;
+    const wasOn = dom.undoEl.classList.contains('undo--on');
+    state.undoBatches.push(removed);
+    const total = state.undoBatches.reduce((n, b) => n + b.length, 0);
+    dom.undoTextEl.textContent = '已删除 ' + total + ' 条';
+    dom.undoEl.hidden = false;
+    if (wasOn) {
+      pulseUndoCount();
+    } else {
+      requestAnimationFrame(() => { dom.undoEl.classList.add('undo--on'); });
+    }
+    window.clearTimeout(state.undoTimer);
+    state.undoTimer = window.setTimeout(hideUndo, 6000);
+  }
+
+  function hideUndo() {
+    window.clearTimeout(state.undoTimer);
+    state.undoBatches = [];
+    dom.undoEl.classList.remove('undo--on');
+    window.setTimeout(() => {
+      if (!dom.undoEl.classList.contains('undo--on')) dom.undoEl.hidden = true;
+    }, 220);
+  }
+
+  function undoDelete() {
+    if (!state.undoBatches.length) return;
+    const total = state.undoBatches.reduce((n, b) => n + b.length, 0);
+    const next = state.items.slice();
+    state.undoBatches.slice().reverse().forEach((batch) => {
+      batch.forEach((r) => {
+        next.splice(Math.min(r.index, next.length), 0, r.item);
+      });
+    });
+    state.items = next;
+    save();
+    renderGroups();
+    renderAll();
+    setActiveTab();
+    announce('已撤销，恢复了 ' + total + ' 条');
+    hideUndo();
+  }
+
+  function captureTops() {
+    const map = new Map();
+    dom.listEl.querySelectorAll('.item').forEach((el) => {
+      map.set(el.dataset.id, el.getBoundingClientRect().top);
+    });
+    return map;
+  }
+
+  function flipItems(before, opts = {}) {
+    const skip = opts.skip || null;
+    const ms = opts.ms || 340;
+    const els = Array.from(dom.listEl.querySelectorAll('.item'));
+    const moved = [];
+    els.forEach((el) => {
+      if (el === skip) return;
+      const prev = before.get(el.dataset.id);
+      if (prev == null) return;
+      const r = el.getBoundingClientRect();
+      if (!r.height) return;
+      const dy = prev - r.top;
+      if (Math.abs(dy) >= 1) moved.push({ el, dy });
+    });
+    if (!moved.length) return;
+    const token = ++flipTokenCounter;
+    moved.forEach((m) => {
+      m.el.__flipToken = token;
+      m.el.style.transition = 'none';
+      m.el.style.transform = 'translateY(' + m.dy + 'px)';
+    });
+    void dom.listEl.offsetHeight;
+    requestAnimationFrame(() => {
+      moved.forEach((m) => {
+        m.el.style.transition = 'transform ' + ms + 'ms cubic-bezier(0.23, 1, 0.32, 1)';
+        m.el.style.transform = '';
+      });
+      window.setTimeout(() => {
+        moved.forEach((m) => {
+          if (m.el.__flipToken !== token) return;
+          m.el.style.transition = '';
+          m.el.style.transform = '';
+        });
+      }, ms + 40);
+    });
+  }
+
+  function animateLetWay(before) {
+    flipItems(before, { ms: 340 });
+  }
+
+  function confirmDelete() {
+    const ids = pendingDeleteIds;
+    if (!ids || !ids.length) return;
+    lastDelBtn = null;
+    closeDeleteDialog();
+    const reduce = prefersReduce();
+    const els = ids.map((id) => dom.listEl.querySelector('.item[data-id="' + id + '"]')).filter(Boolean);
+    if (!els.length) { removeItems(ids); return; }
+
+    const step = reduce ? 0 : Math.min(40, Math.round(240 / els.length));
+    els.forEach((el, i) => {
+      window.setTimeout(() => { el.classList.add('item--leaving'); }, i * step);
+    });
+    window.setTimeout(() => {
+      const before = reduce ? null : captureTops();
+      removeItems(ids);
+      if (before) animateLetWay(before);
+    }, reduce ? 0 : (els.length - 1) * step + ITEM_OUT_MS);
+  }
+
+  function visibleIds() {
+    return Array.from(dom.listEl.querySelectorAll('.item')).map((el) => el.dataset.id);
+  }
+
+  function moveBefore(el, ref) {
+    dom.listEl.insertBefore(el, ref);
+  }
+
+  function reorderVisible(orderedIds) {
+    const byId = new Map(state.items.map((i) => [i.id, i]));
+    const visibleSet = new Set(orderedIds);
+    const slots = [];
+    state.items.forEach((it, idx) => { if (visibleSet.has(it.id)) slots.push(idx); });
+    const next = state.items.slice();
+    slots.forEach((slot, k) => { next[slot] = byId.get(orderedIds[k]); });
+    state.items = next;
+  }
+
+  function dragFrame(clientX, clientY) {
+    const el = drag.el;
+    const visualTop = clientY - drag.grabOffset;
+    const visualLeft = clientX - drag.grabOffsetX;
+
+    const rect = el.getBoundingClientRect();
+    const sibs = [];
+    Array.from(dom.listEl.children).forEach((c) => {
+      if (c === el || !c.classList.contains('item')) return;
+      const r = c.getBoundingClientRect();
+      sibs.push({ el: c, center: r.top + r.height / 2 });
+    });
+    const trashRect = (dom.trashEl && !dom.trashEl.hidden) ? dom.trashEl.getBoundingClientRect() : null;
+
+    drag.tx += visualLeft - rect.left;
+    drag.ty += visualTop - rect.top;
+    el.style.transform = 'translate(' + drag.tx + 'px, ' + drag.ty + 'px)';
+
+    let overTrash = false;
+    if (trashRect) {
+      const pad = 10;
+      overTrash = clientX >= trashRect.left - pad && clientX <= trashRect.right + pad &&
+                  clientY >= trashRect.top - pad && clientY <= trashRect.bottom + pad;
+    }
+    if (overTrash !== drag.overTrash) {
+      drag.overTrash = overTrash;
+      if (dom.trashEl) dom.trashEl.classList.toggle('trash--over', overTrash);
+    }
+    if (overTrash) return;
+
+    const centerY = visualTop + rect.height / 2;
+    let hit = null;
+    for (let i = 0; i < sibs.length; i++) {
+      const s = sibs[i];
+      const elIsBefore = !!(el.compareDocumentPosition(s.el) & Node.DOCUMENT_POSITION_FOLLOWING);
+      if (elIsBefore && centerY > s.center) { hit = { ref: s.el, after: true }; break; }
+      if (!elIsBefore && centerY < s.center) { hit = { ref: s.el, after: false }; break; }
+    }
+    if (!hit) return;
+
+    const before = captureTops();
+    if (hit.after) moveBefore(el, hit.ref.nextSibling);
+    else moveBefore(el, hit.ref);
+    flipItems(before, { skip: el, ms: 200 });
+
+    drag.ty += visualTop - el.getBoundingClientRect().top;
+    drag.tx += visualLeft - el.getBoundingClientRect().left;
+    el.style.transform = 'translate(' + drag.tx + 'px, ' + drag.ty + 'px)';
+  }
+
+  function dropIntoTrash(el, id) {
+    const reduce = prefersReduce();
+    const finish = () => {
+      document.body.classList.remove('is-dropping');
+      const before = reduce ? null : captureTops();
+      const removed = removeItems([id]);
+      if (before) animateLetWay(before);
+      el.classList.remove('item--dragging');
+      if (removed.length) showUndo(removed);
+      announce('已删除 1 条，可以撤销');
+    };
+
+    if (reduce || !dom.trashEl || !el.isConnected) { finish(); return; }
+
+    const r = el.getBoundingClientRect();
+    const t = dom.trashEl.getBoundingClientRect();
+    const dx = (t.left + t.width / 2) - (r.left + r.width / 2);
+    const dy = (t.top + t.height / 2) - (r.top + r.height / 2);
+    let nx = dx;
+    let ny = dy;
+    try {
+      const m = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+      nx = m.m41 + dx;
+      ny = m.m42 + dy;
+    } catch { /* 忽略 */ }
+
+    document.body.classList.add('is-dropping');
+    el.style.transition = 'transform 300ms var(--ease-in-out), opacity 180ms linear 120ms';
+    el.style.transform = 'translate(' + nx + 'px, ' + ny + 'px) scale(0.2) rotate(-6deg)';
+    el.style.opacity = '0';
+    window.setTimeout(finish, 300);
+  }
+
+  function endDrag(commit) {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    try { d.handle.releasePointerCapture(d.pointerId); } catch { /* 忽略 */ }
+    if (dom.trashEl) dom.trashEl.classList.remove('trash--over');
+
+    if (d.moved && d.overTrash) {
+      document.body.classList.remove('is-dragging');
+      suppressClick = true;
+      window.setTimeout(() => { suppressClick = false; }, 250);
+      dropIntoTrash(d.el, d.id);
+      return;
+    }
+
+    d.el.style.transition = '';
+    d.el.style.transform = '';
+    d.el.classList.remove('item--dragging');
+    document.body.classList.remove('is-dragging');
+    if (!d.moved) return;
+    if (commit) {
+      reorderVisible(visibleIds());
+      save();
+      announce('顺序已更新');
+    }
+    suppressClick = true;
+    window.setTimeout(() => { suppressClick = false; }, 250);
+  }
+
+  function endKbDrag(commit) {
+    if (!kbDrag) return;
+    const id = kbDrag.dataset.id;
+    const el = kbDrag;
+    kbDrag = null;
+    el.classList.remove('item--dragging');
+    const old = el.querySelector('.drag');
+    if (old) old.setAttribute('aria-pressed', 'false');
+    if (commit) {
+      reorderVisible(visibleIds());
+      save();
+      announce('顺序已更新');
+    } else {
+      renderList();
+    }
+    const h = dom.listEl.querySelector('.item[data-id="' + id + '"] .drag') || old;
+    if (h) h.focus();
+  }
+
+  function markAllDone() {
+    if (dom.doneAllBtn.disabled) return;
+    const targets = Array.from(dom.listEl.querySelectorAll('.item')).filter((el) => {
+      const it = state.items.find((i) => i.id === el.dataset.id);
+      return it && !it.done;
+    });
+    const n = targets.length;
+    if (!n) return;
+
+    const reduce = prefersReduce();
+    const step = reduce ? 0 : Math.max(24, Math.min(BULK_STEP_MS, Math.round(520 / n)));
+    const exitStep = reduce ? 0 : Math.max(20, Math.round(320 / n));
+    const OUT_MS = 200;
+
+    dom.doneAllBtn.disabled = true;
+    targets.forEach((el, i) => {
+      window.setTimeout(() => {
+        const it = state.items.find((x) => x.id === el.dataset.id);
+        if (!it) return;
+        it.done = true;
+        const cb = el.querySelector('.done-toggle');
+        if (cb) cb.checked = true;
+        el.classList.add('item--done', 'item--checking');
+      }, reduce ? 0 : i * step);
+    });
+
+    window.setTimeout(() => {
+      save();
+      targets.forEach((el, i) => {
+        window.setTimeout(() => {
+          el.classList.remove('item--checking');
+          el.classList.add('item--leaving-done');
+          window.setTimeout(() => {
+            if (!el.isConnected) return;
+            const before = captureTops();
+            el.style.display = 'none';
+            flipItems(before, { ms: 200 });
+          }, reduce ? 0 : OUT_MS);
+        }, reduce ? 0 : i * exitStep);
+      });
+      window.setTimeout(() => {
+        renderGroups();
+        renderAll();
+        setActiveTab();
+      }, reduce ? 0 : (n - 1) * exitStep + OUT_MS + 260);
+    }, (reduce ? 0 : (n - 1) * step) + (reduce ? 0 : 120));
+
+    announce('正在把 ' + n + ' 条标为已完成');
+  }
+
+  function batchComplete() {
+    const ids = Array.from(state.picked);
+    if (!ids.length) return;
+    const reduce = prefersReduce();
+    const els = ids.map((id) => dom.listEl.querySelector('.item[data-id="' + id + '"]')).filter(Boolean);
+    const step = reduce ? 0 : Math.min(30, Math.round(240 / els.length));
+    els.forEach((el, i) => {
+      window.setTimeout(() => { el.classList.add('item--leaving-done'); }, i * step);
+    });
+    window.setTimeout(() => {
+      ids.forEach((id) => {
+        const it = state.items.find((i) => i.id === id);
+        if (it) it.done = true;
+      });
+      state.picked.clear();
+      state.lastPickId = null;
+      save();
+      renderGroups();
+      renderAll();
+      setActiveTab();
+    }, els.length ? (els.length - 1) * step + 200 : 0);
+    announce('已把 ' + ids.length + ' 条标为已完成');
+  }
+
+  function batchDelete() {
+    if (!state.picked.size) return;
+    openDeleteDialog(Array.from(state.picked));
+  }
+
+  // ---- 事件绑定 ----
+  dom.listEl.addEventListener('click', (e) => {
+    if (suppressClick) { suppressClick = false; return; }
+    if (e.target.closest('.drag')) return;
+    const itemEl = e.target.closest('.item');
+    if (!itemEl) return;
+    const id = itemEl.dataset.id;
+    const item = state.items.find((i) => i.id === id);
+    if (!item) return;
+
+    if (e.target.classList.contains('del')) {
+      lastDelBtn = e.target;
+      openDeleteDialog([id]);
+      return;
+    }
+
+    if (state.selectMode) {
+      const on = e.target.classList.contains('pick') ? e.target.checked : !state.picked.has(id);
+      if (e.shiftKey && state.lastPickId && state.lastPickId !== id) {
+        const vis = visibleItems();
+        const a = vis.findIndex((i) => i.id === state.lastPickId);
+        const b = vis.findIndex((i) => i.id === id);
+        if (a >= 0 && b >= 0) {
+          const lo = Math.min(a, b);
+          const hi = Math.max(a, b);
+          for (let k = lo; k <= hi; k++) setPicked(vis[k].id, on, true);
+          updateBatchBar();
+          state.lastPickId = id;
+          return;
+        }
+      }
+      setPicked(id, on);
+      state.lastPickId = id;
+      return;
+    }
+
+    if (e.target.classList.contains('done-toggle')) {
+      item.done = e.target.checked;
+      save();
+      renderGroups();
+      renderSummary();
+      if (state.selectedId === id) renderDetail(item);
+      renderList();
+      if (state.view === 'calendar') renderCalendar();
+      return;
+    }
+    if (state.selectedId === id) closeDetail();
+    else selectItem(id);
+  });
+
+  dom.listEl.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const handle = e.target.closest && e.target.closest('.drag');
+    if (!handle) return;
+    const itemEl = handle.closest('.item');
+    if (!itemEl || drag) return;
+    const r = itemEl.getBoundingClientRect();
+    drag = {
+      el: itemEl,
+      id: itemEl.dataset.id,
+      pointerId: e.pointerId,
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      grabOffsetX: e.clientX - r.left,
+      grabOffset: e.clientY - r.top,
+      tx: 0,
+      ty: 0,
+      overTrash: false,
+      moved: false
+    };
+    try { handle.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+  });
+
+  dom.listEl.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (!drag.moved) {
+      if (Math.abs(e.clientY - drag.startY) < 4 && Math.abs(e.clientX - drag.startX) < 4) return;
+      drag.moved = true;
+      const cur = getComputedStyle(drag.el).transform;
+      if (cur && cur !== 'none') {
+        try {
+          const m = new DOMMatrixReadOnly(cur);
+          drag.tx = m.m41;
+          drag.ty = m.m42;
+        } catch { /* 忽略 */ }
+      }
+      drag.el.classList.add('item--dragging');
+      drag.el.style.transition = 'none';
+      document.body.classList.add('is-dragging');
+      dom.listEl.classList.remove('list--enter');
+    }
+    e.preventDefault();
+    dragFrame(e.clientX, e.clientY);
+  });
+
+  dom.listEl.addEventListener('pointerup', (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    endDrag(true);
+  });
+  dom.listEl.addEventListener('pointercancel', (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    endDrag(false);
+  });
+
+  dom.listEl.addEventListener('keydown', (e) => {
+    const handle = e.target.closest && e.target.closest('.drag');
+    if (!handle) return;
+    const itemEl = handle.closest('.item');
+    if (!itemEl) return;
+    const pick = e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar';
+
+    if (pick && kbDrag === itemEl) { e.preventDefault(); endKbDrag(true); return; }
+    if (pick && !kbDrag) {
+      e.preventDefault();
+      kbDrag = itemEl;
+      itemEl.classList.add('item--dragging');
+      handle.setAttribute('aria-pressed', 'true');
+      announce('已拾起，用上下方向键移动，回车放下，Esc 取消');
+      return;
+    }
+    if (e.key === 'Escape' && kbDrag) { e.preventDefault(); endKbDrag(false); return; }
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && kbDrag) {
+      e.preventDefault();
+      const up = e.key === 'ArrowUp';
+      let sib = up ? kbDrag.previousElementSibling : kbDrag.nextElementSibling;
+      while (sib && !sib.classList.contains('item')) sib = up ? sib.previousElementSibling : sib.nextElementSibling;
+      if (!sib) return;
+      const before = captureTops();
+      if (up) moveBefore(kbDrag, sib); else moveBefore(kbDrag, sib.nextSibling);
+      flipItems(before, { ms: 200 });
+      handle.focus();
+      announce('已移动到第 ' + (Array.from(dom.listEl.children).indexOf(kbDrag) + 1) + ' 位');
+    }
+  });
+
+  dom.deleteCancelBtn.addEventListener('click', closeDeleteDialog);
+  dom.deleteConfirmBtn.addEventListener('click', confirmDelete);
+  dom.deleteDialogEl.addEventListener('click', (e) => {
+    if (e.target.hasAttribute('data-close')) closeDeleteDialog();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!dom.deleteDialogEl.hidden && e.key === 'Escape') closeDeleteDialog();
+  });
+
+  if (dom.doneAllBtn) dom.doneAllBtn.addEventListener('click', markAllDone);
+  dom.selectModeBtn.addEventListener('click', () => {
+    if (state.selectMode) exitSelectMode(); else enterSelectMode();
+  });
+  dom.batchAllBtn.addEventListener('click', batchSelectAll);
+  dom.batchDoneBtn.addEventListener('click', batchComplete);
+  dom.batchDeleteBtn.addEventListener('click', batchDelete);
+  dom.batchExitBtn.addEventListener('click', exitSelectMode);
+  dom.undoBtn.addEventListener('click', undoDelete);
+
+  return {
+    visibleItems,
+    renderList,
+    renderSummary,
+    enterSelectMode,
+    exitSelectMode,
+    hideUndo
+  };
+}

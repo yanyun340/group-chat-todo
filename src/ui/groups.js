@@ -1,0 +1,180 @@
+// 多群空间切换栏与新建群弹窗
+import { escapeHTML } from '../rules/extractor.js';
+import {
+  freshItemId,
+  getActiveGroup,
+  syncChatFromActiveGroup,
+  syncChatToActiveGroup
+} from '../store/state.js';
+
+export function initGroups(ctx) {
+  const { state, dom, save, renderAll, resetSelection, exitSelectMode, announce } = ctx;
+  let returnFocus = null;
+
+  function countOpen(groupId) {
+    return state.items.filter((it) => !it.done && (groupId === 'all' || (it.groupId || 'default') === groupId)).length;
+  }
+
+  function renderGroups() {
+    if (!dom.groupListEl) return;
+    const allCount = countOpen('all');
+    const chips = [];
+
+    chips.push(
+      `<button type="button" class="group-pill${state.activeGroupId === 'all' ? ' is-active' : ''}" data-group="all" aria-pressed="${state.activeGroupId === 'all'}">` +
+        `<span>全部群</span>` +
+        `<span class="group-pill__count">${allCount}</span>` +
+      `</button>`
+    );
+
+    for (const g of state.groups) {
+      const active = state.activeGroupId === g.id;
+      const n = countOpen(g.id);
+      const canDel = state.groups.length > 1 && g.id !== 'default';
+      chips.push(
+        `<span class="group-pill-wrap">` +
+          `<button type="button" class="group-pill${active ? ' is-active' : ''}" data-group="${escapeHTML(g.id)}" aria-pressed="${active}">` +
+            `<span class="group-pill__name">${escapeHTML(g.name)}</span>` +
+            `<span class="group-pill__count">${n}</span>` +
+          `</button>` +
+          (canDel
+            ? `<button type="button" class="group-pill__del" data-del-group="${escapeHTML(g.id)}" title="删除群聊空间「${escapeHTML(g.name)}」" aria-label="删除群聊空间 ${escapeHTML(g.name)}">×</button>`
+            : '') +
+        `</span>`
+      );
+    }
+
+    dom.groupListEl.innerHTML = chips.join('');
+
+    if (dom.consoleGroupTagEl) {
+      const active = getActiveGroup(state);
+      dom.consoleGroupTagEl.textContent = state.activeGroupId === 'all'
+        ? `写入：${active ? active.name : '默认群聊'}`
+        : (active ? active.name : '群聊记录');
+    }
+  }
+
+  function switchGroup(nextId) {
+    if (nextId === state.activeGroupId) return;
+    syncChatToActiveGroup(state, dom.chatEl);
+    state.activeGroupId = nextId;
+    if (state.selectMode) exitSelectMode();
+    if (state.selectedId) resetSelection();
+    syncChatFromActiveGroup(state, dom.chatEl);
+    save();
+    renderGroups();
+    renderAll();
+    const label = nextId === 'all'
+      ? '全部群'
+      : (state.groups.find((g) => g.id === nextId)?.name || '默认群聊');
+    announce(`已切换到「${label}」`);
+  }
+
+  function deleteGroup(id) {
+    if (id === 'default' || state.groups.length <= 1) return;
+    const g = state.groups.find((x) => x.id === id);
+    if (!g) return;
+    // 该群里的条目归入默认群，不丢用户数据
+    state.items.forEach((it) => {
+      if (it.groupId === id) it.groupId = 'default';
+    });
+    state.groups = state.groups.filter((x) => x.id !== id);
+    if (state.activeGroupId === id) {
+      state.activeGroupId = 'default';
+      syncChatFromActiveGroup(state, dom.chatEl);
+    }
+    save();
+    renderGroups();
+    renderAll();
+    announce(`已删除「${g.name}」，原有待办已并入默认群聊`);
+  }
+
+  function setGroupStatus(msg, kind) {
+    if (!dom.groupStatusEl) return;
+    dom.groupStatusEl.textContent = msg || '';
+    dom.groupStatusEl.className = 'ai-why' + (kind === 'ok' ? ' ai-note--ok' : kind === 'warn' ? ' ai-note--warn' : '');
+  }
+
+  function openGroupDialog() {
+    if (!dom.groupDialogEl) return;
+    returnFocus = document.activeElement;
+    dom.groupNameEl.value = '';
+    dom.groupTagEl.value = '课程群';
+    setGroupStatus('');
+    dom.groupDialogEl.hidden = false;
+    dom.groupNameEl.focus();
+  }
+
+  function closeGroupDialog() {
+    if (!dom.groupDialogEl) return;
+    dom.groupDialogEl.hidden = true;
+    if (returnFocus && returnFocus.focus) returnFocus.focus();
+    returnFocus = null;
+  }
+
+  function confirmAddGroup() {
+    const name = dom.groupNameEl.value.trim();
+    if (!name) {
+      setGroupStatus('先给群聊起个名字，比如「高数作业群」或「社团干事群」。', 'warn');
+      dom.groupNameEl.focus();
+      return;
+    }
+    if (state.groups.some((g) => g.name === name)) {
+      setGroupStatus('已经有同名群聊了，换一个更好区分。', 'warn');
+      dom.groupNameEl.focus();
+      return;
+    }
+    syncChatToActiveGroup(state, dom.chatEl);
+    const now = Date.now();
+    const g = {
+      id: 'grp_' + freshItemId(),
+      name: name.slice(0, 30),
+      tag: (dom.groupTagEl.value || '群聊').slice(0, 16),
+      rawChat: '',
+      createdAt: now,
+      updatedAt: now
+    };
+    state.groups.push(g);
+    state.activeGroupId = g.id;
+    if (state.selectMode) exitSelectMode();
+    if (state.selectedId) resetSelection();
+    syncChatFromActiveGroup(state, dom.chatEl);
+    closeGroupDialog();
+    save();
+    renderGroups();
+    renderAll();
+    announce(`已新建群聊「${g.name}」`);
+  }
+
+  if (dom.groupListEl) {
+    dom.groupListEl.addEventListener('click', (e) => {
+      const delBtn = e.target.closest('[data-del-group]');
+      if (delBtn) {
+        deleteGroup(delBtn.dataset.delGroup);
+        return;
+      }
+      const pill = e.target.closest('[data-group]');
+      if (!pill) return;
+      switchGroup(pill.dataset.group);
+    });
+  }
+  if (dom.groupAddBtn) dom.groupAddBtn.addEventListener('click', openGroupDialog);
+  if (dom.groupCancelBtn) dom.groupCancelBtn.addEventListener('click', closeGroupDialog);
+  if (dom.groupConfirmBtn) dom.groupConfirmBtn.addEventListener('click', confirmAddGroup);
+  if (dom.groupDialogEl) {
+    dom.groupDialogEl.addEventListener('click', (e) => {
+      if (e.target.hasAttribute && e.target.hasAttribute('data-group-close')) closeGroupDialog();
+    });
+    dom.groupDialogEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.target === dom.groupNameEl) {
+        e.preventDefault();
+        confirmAddGroup();
+      }
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (dom.groupDialogEl && !dom.groupDialogEl.hidden && e.key === 'Escape') closeGroupDialog();
+  });
+
+  return { renderGroups, switchGroup };
+}

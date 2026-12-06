@@ -1,0 +1,215 @@
+// 右侧「解析」详情面板：提取依据、条件骨架、原文高亮、打开原文、手动排期与转正
+import { fmtDayCN, keyToDate } from '../rules/dates.js';
+import { displayText, escapeHTML, extractConditions } from '../rules/extractor.js';
+import { getGroupById } from '../store/state.js';
+
+export const TYPE_LABEL = { task: '任务', reminder: '提醒', request: '请求', note: '说明' };
+
+export function chipHTML(label, cls) {
+  return '<span class="chip ' + cls + '">' + escapeHTML(label) + '</span>';
+}
+
+export function highlightedSource(item) {
+  let html = escapeHTML(item.text);
+  (item.highlights || []).forEach((h) => {
+    if (!h) return;
+    const esc = escapeHTML(h);
+    html = html.replace(esc, '<mark>' + esc + '</mark>');
+  });
+  return html;
+}
+
+export function markSegment(text, seg) {
+  const html = escapeHTML(text);
+  const esc = escapeHTML(seg);
+  if (!esc) return html;
+  const i = html.indexOf(esc);
+  if (i < 0) return html;
+  return html.slice(0, i) + '<mark>' + esc + '</mark>' + html.slice(i + esc.length);
+}
+
+export function dateNote(item) {
+  if (item.dueDateSource === 'manual') {
+    if (item.dueDate) {
+      return (item.manual ? '手动添加，排在 ' : '已手动排期到 ') + fmtDayCN(item.dueDate)
+        + (item.manual ? '，可随时改。' : '，原文截止说法不变。');
+    }
+    return item.manual ? '手动添加的条目，还没排期。' : '已清除日历排期，原文截止说法不变。';
+  }
+  if (item.dueDate) {
+    const from = item.deadline ? '「' + item.deadline + '」' : '原文';
+    return item.dueDateInferred
+      ? '按导入时间从' + from + '推算为 ' + fmtDayCN(item.dueDate) + '，可手动改。'
+      : '按原文' + from + '识别为 ' + fmtDayCN(item.dueDate) + '，可手动改。';
+  }
+  if (item.deadline) {
+    return '原文「' + item.deadline + '」没能识别成具体日期，可手动排期。';
+  }
+  return '原文没有截止时间，可手动排期。';
+}
+
+export function initDetail(ctx) {
+  const { state, dom, save, renderAll, renderList, renderCalendar, announce } = ctx;
+  let rawTimer = null;
+
+  function closeRaw(instant) {
+    window.clearTimeout(rawTimer);
+    dom.detailRawEl.classList.remove('raw--on');
+    dom.detailRawBtn.classList.remove('is-on');
+    dom.detailRawBtn.setAttribute('aria-expanded', 'false');
+    if (instant) { dom.detailRawEl.hidden = true; return; }
+    rawTimer = window.setTimeout(() => {
+      if (!dom.detailRawEl.classList.contains('raw--on')) dom.detailRawEl.hidden = true;
+    }, 200);
+  }
+
+  function renderDetail(item) {
+    const typeKey = item.type || 'task';
+    const stateLabel = item.done ? '已完成' : (item.state === 'todo' ? '待办' : '待确认');
+
+    dom.detailTextEl.textContent = displayText(item);
+
+    const meta = [
+      chipHTML(TYPE_LABEL[typeKey], 'chip--type chip--type-' + typeKey),
+      chipHTML(stateLabel, 'chip--state' + (item.done ? ' chip--state-done' : ''))
+    ];
+    if (item.deadline) meta.push(chipHTML('截止 ' + item.deadline, 'chip--deadline'));
+    if (item.relevant) meta.push(chipHTML('与你相关', 'chip--me'));
+    if (state.groups.length > 1) {
+      const grp = getGroupById(state, item.groupId || 'default');
+      if (grp) meta.push(chipHTML(grp.name, 'chip--group'));
+    }
+    if (item.source) meta.push('<span class="source">' + escapeHTML(item.source) + '</span>');
+    dom.detailMetaEl.innerHTML = meta.join('');
+
+    dom.detailDateEl.value = item.dueDate || '';
+    dom.detailDateClearBtn.disabled = !item.dueDate;
+    dom.detailDateNoteEl.textContent = dateNote(item);
+
+    dom.detailPromoteBlockEl.hidden = !(item.state === 'confirm' && !item.done);
+
+    const reasons = (item.reasons && item.reasons.length) ? item.reasons : ['未命中特定规则，按时间或相关性保留'];
+    dom.detailReasonsEl.innerHTML = reasons.map((r) => '<li>' + escapeHTML(r) + '</li>').join('');
+
+    const conds = item.conditions || extractConditions(item.text);
+    dom.detailCondBlockEl.hidden = !conds || !conds.length;
+    dom.detailCondsEl.innerHTML = (conds || []).map((c) =>
+      '<li><span class="cond__when">' + escapeHTML(c.when) + '</span>'
+      + '<span class="cond__arrow" aria-hidden="true">→</span>'
+      + '<span class="cond__then">' + escapeHTML(c.then) + '</span></li>'
+    ).join('');
+
+    dom.detailSourceEl.innerHTML = item.aiExtracted && item.evidence
+      ? '<mark>' + escapeHTML(item.evidence) + '</mark>'
+      : highlightedSource(item);
+
+    const normRaw = (s) => String(s || '').replace(/^[\s，,。.、；;：:]+|[\s，,。.、；;：:]+$/g, '');
+    const hasRaw = !!item.raw && normRaw(item.raw) !== normRaw(item.text);
+    closeRaw(true);
+    dom.detailRawBtn.hidden = !hasRaw;
+    if (hasRaw) {
+      dom.detailRawBtn.textContent = '打开原文 · 第 ' + item.line + ' 行';
+      dom.detailRawLabelEl.textContent = '粘贴的第 ' + item.line + ' 行';
+      dom.detailRawTextEl.innerHTML = markSegment(item.raw, item.evidence || item.text);
+    } else {
+      dom.detailRawLabelEl.textContent = '';
+      dom.detailRawTextEl.textContent = '';
+    }
+  }
+
+  function toggleRaw() {
+    const item = state.items.find((i) => i.id === state.selectedId);
+    if (!item || !item.raw) return;
+    if (dom.detailRawEl.classList.contains('raw--on')) {
+      closeRaw(false);
+      dom.detailRawBtn.textContent = '打开原文 · 第 ' + item.line + ' 行';
+      return;
+    }
+    dom.detailRawBtn.textContent = '收起原文';
+    dom.detailRawBtn.classList.add('is-on');
+    dom.detailRawBtn.setAttribute('aria-expanded', 'true');
+    dom.detailRawEl.hidden = false;
+    requestAnimationFrame(() => { dom.detailRawEl.classList.add('raw--on'); });
+  }
+
+  function revealSide() {
+    if (!window.matchMedia('(max-width: 919px)').matches) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    dom.sideEl.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  }
+
+  function selectItem(id) {
+    const item = state.items.find((i) => i.id === id);
+    if (!item) return;
+    state.selectedId = id;
+    renderDetail(item);
+    dom.consoleEl.hidden = true;
+    dom.detailEl.hidden = false;
+    renderList();
+    if (state.view === 'calendar') renderCalendar();
+    revealSide();
+  }
+
+  function closeDetail() {
+    state.selectedId = null;
+    dom.detailEl.hidden = true;
+    dom.consoleEl.hidden = false;
+    renderList();
+    if (state.view === 'calendar') renderCalendar();
+    revealSide();
+  }
+
+  function resetSelection() {
+    state.selectedId = null;
+    dom.detailEl.hidden = true;
+    dom.consoleEl.hidden = false;
+  }
+
+  function setItemDueDate(item, key) {
+    item.dueDate = key || null;
+    item.dueDateSource = 'manual';
+    item.dueDateInferred = false;
+    if (key && state.view === 'calendar') {
+      const d = keyToDate(key);
+      if (d) {
+        state.calYear = d.getFullYear();
+        state.calMonth = d.getMonth();
+        state.calSelected = key;
+      }
+    }
+    save();
+    renderAll();
+    if (state.selectedId === item.id) renderDetail(item);
+    if (state.view === 'calendar') renderCalendar();
+    announce(key ? '已排期到 ' + fmtDayCN(key) : '已清除日历排期');
+  }
+
+  function promoteToTodo() {
+    const item = state.items.find((i) => i.id === state.selectedId);
+    if (!item || item.state !== 'confirm' || item.done) return;
+    item.state = 'todo';
+    item.reasons = (item.reasons || []).concat('由你手动确认为待办');
+    save();
+    renderAll();
+    renderDetail(item);
+    announce('已确认为待办');
+  }
+
+  dom.detailCloseBtn.addEventListener('click', closeDetail);
+  dom.detailRawBtn.addEventListener('click', toggleRaw);
+  if (dom.detailDateEl) {
+    dom.detailDateEl.addEventListener('change', () => {
+      const item = state.items.find((i) => i.id === state.selectedId);
+      if (item) setItemDueDate(item, dom.detailDateEl.value || null);
+    });
+  }
+  if (dom.detailDateClearBtn) {
+    dom.detailDateClearBtn.addEventListener('click', () => {
+      const item = state.items.find((i) => i.id === state.selectedId);
+      if (item) setItemDueDate(item, null);
+    });
+  }
+  if (dom.detailPromoteBtn) dom.detailPromoteBtn.addEventListener('click', promoteToTodo);
+
+  return { renderDetail, selectItem, closeDetail, resetSelection };
+}

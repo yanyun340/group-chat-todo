@@ -10,7 +10,7 @@
 | 里程碑 | 目标范围 | 计划周期 | 归属目录/主要文件 | 当前状态 | 负责会话 / Commit |
 |---|---|---|---|---|---|
 | **阶段 0** | 落盘 `docs/V2-PLAN.md`，更新 `PRD.md` / `AGENTS.md` | 12/06 | `docs/V2-PLAN.md`, `PRD.md`, `AGENTS.md` | `done` | 初始化会话 |
-| **M1** | 前端 ES Modules 拆解（拆 `app.js`）+ 零依赖 Node.js 后端骨架 + 多群持久化 + 回归测试 | 12/06 – 12/07 | `package.json`, `.env.example`, `src/**`, `server/index.js`, `server/storage.js`, `server/ratelimit.js`, `tests/rules.test.js` | `pending` | — |
+| **M1** | 前端 ES Modules 拆解（拆 `app.js`）+ 零依赖 Node.js 后端骨架 + 多群持久化 + 回归测试 | 12/06 – 12/07 | `package.json`, `.env.example`, `src/**`, `server/index.js`, `server/storage.js`, `server/ratelimit.js`, `tests/rules.test.js` | `done` | M1 执行会话 |
 | **M2** | 三步流式 Agent 管线（规则预筛 → SSE 思考流 → 逐字证据校验与幻觉拦截）+ 前端流式管线 UI | 12/08 – 12/10 | `server/agent.js`, `src/rules/evidence.js`, `src/ui/pipeline.js`, `tests/evidence.test.js` | `pending` | — |
 | **M3** | 多模态群聊截图识别（`deepseek-flash` Vision `Ctrl+V`/拖拽）+ `.txt`/`.json` 文件拖入 | 12/11 – 12/12 | `server/vision.js`, `src/ui/ingest.js` | `pending` | — |
 | **M4** | 日程闭环：`.ics` 导出 + 冲突扎堆提醒 + 一键行动简报 Markdown + `POST /api/ingest` Webhook | 12/13 – 12/14 | `server/ics.js`, `server/digest.js`, `src/ui/calendar.js`, `tests/server-api.test.js` | `pending` | — |
@@ -73,7 +73,7 @@
 ```
 
 **TodoItem（在省赛字段基础上增量扩展）**
-- 保留省赛全量字段：`id`, `text`, `cleanText`, `source`, `rawLine`, `lineNo`, `deadline`, `dueDate`, `manualDue`, `status`, `kind`, `related`, `reasons`, `highlights`, `conditions`, `done`, `createdAt`, `ai`, `evidence`。
+- 保留省赛全量字段：`id`, `text`, `deadline`, `source`, `relevant`, `type`（`'task'|'reminder'|'request'|'note'`）, `state`（`'todo'|'confirm'`）, `done`, `conditions`, `reasons`, `highlights`, `evidence`, `aiExtracted`, `line`, `raw`, `importedAt`, `dueDate`, `manualDue`。
 - v2 新增字段（均有默认值以兼容旧备份）：
   - `groupId`: `string`（默认 `"default"`）
   - `origin`: `"rule" | "ai-text" | "ai-vision" | "manual" | "ingest"`
@@ -197,7 +197,7 @@ group-chat-todo/
 ## 6. 验收清单（每里程碑核验）
 
 - [ ] **省赛 10 条核心回归**：正常提取与依据、重复合并、标记完成与筛选、刷新保留、空输入、无待办、追加提取、日历落点、手动排期、备份恢复。
-- [ ] **M1**：`npm start` 零 `npm install` 启动；`app.js` 拆解完毕且 `npm test` 通过；多群切换与服务端持久化生效。
+- [x] **M1**：`npm start` 零 `npm install` 启动；`app.js` 拆解完毕且 `npm test` 通过；多群切换与服务端持久化生效。
 - [ ] **M2**：三步流式 SSE 思考过程实时可见；造假幻觉被确定性拦截并计数；断网/无 Key/超限自动平滑降级本地规则。
 - [ ] **M3**：`Ctrl+V` 粘贴合成群聊截图可识别提取并校验原文证据；拖入 `.txt`/`.json` 正常解析。
 - [ ] **M4**：`.ics` 文件可导入系统日历；同日扎堆冲突高亮；一键生成行动简报 Markdown 可复制；`/api/ingest` Webhook 实测可用。
@@ -210,4 +210,5 @@ group-chat-todo/
 
 | 日期时间 | 会话摘要 | 完成内容 | 下一步接力点 | Commit |
 |---|---|---|---|---|
-| 2026-12-06 10:29 | 初始化规划会话 | 完成 `/grill-me` 决策对齐与 `/plan` 审批，创建 `docs/V2-PLAN.md` 共享活文档 | 启动 **M1**（前端 ES Modules 拆解 + 零依赖 Node.js 后端骨架） | 待提交 |
+| 2026-12-06 10:29 | 初始化规划会话 | 完成 `/grill-me` 决策对齐与 `/plan` 审批，创建 `docs/V2-PLAN.md` 共享活文档 | 启动 **M1**（前端 ES Modules 拆解 + 零依赖 Node.js 后端骨架） | `583934f` |
+| 2026-12-06 10:49 | M1 执行会话 | 拆解 3,469 行 `app.js` 为 `src/` 11 个 ES Modules；新增零依赖 Node.js 后端（`server/`）、多群切换与持久化、8 项 `node --test` 自动化测试；浏览器实测并修复切群同步与缓存细节 | **M1 已完成**，后续可多会话并行：**槽 A 做 M2（`server/agent.js` + `src/ui/pipeline.js`）**、**槽 B 做 M4（`server/ics.js` + `server/digest.js`）**、**槽 C 做 M5 评测集（`eval/benchmark.json`）** | 待写入 |

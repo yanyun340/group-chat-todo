@@ -1,0 +1,14 @@
+{
+  "name": "group-chat-todo",
+  "version": "2.0.0",
+  "description": "话里有事 · 群聊待办提取器（轻量全栈 · 零外部依赖）",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js",
+    "mcp": "node server/mcp.js"
+  }
+}

@@ -1,0 +1,340 @@
+// 话里有事 v2 前端入口：模块化装配与生命周期启动
+import { SAMPLE_CHAT } from './rules/constants.js';
+import { ensureDueDates } from './rules/dates.js';
+import { extractAll, normalize } from './rules/extractor.js';
+import {
+  createAppState,
+  createPersistence,
+  getTargetGroupId,
+  scopedItems,
+  initBackup
+} from './store/state.js';
+import { initAI } from './ai/client.js';
+import { initDetail } from './ui/detail.js';
+import { initList } from './ui/list.js';
+import { initCalendar } from './ui/calendar.js';
+import { initGroups } from './ui/groups.js';
+import { initTheme, initIntro, reserveScrollbarGutter } from './ui/theme.js';
+
+const dom = {
+  chatEl: document.getElementById('chat'),
+  extractBtn: document.getElementById('extract'),
+  sampleBtn: document.getElementById('sample'),
+  quickstartBtn: document.getElementById('quickstart'),
+  clearBtn: document.getElementById('clear'),
+  hintEl: document.getElementById('hint'),
+  resultEl: document.getElementById('result'),
+  summaryEl: document.getElementById('summary'),
+  listEl: document.getElementById('list'),
+  placeholderEl: document.getElementById('placeholder'),
+  statOpenEl: document.getElementById('stat-open'),
+  statRelevantEl: document.getElementById('stat-relevant'),
+  statConfirmEl: document.getElementById('stat-confirm'),
+  statDoneEl: document.getElementById('stat-done'),
+  sideEl: document.getElementById('side'),
+  consoleEl: document.getElementById('console'),
+  consoleGroupTagEl: document.getElementById('console-group-tag'),
+  detailEl: document.getElementById('detail'),
+  detailTextEl: document.getElementById('detail-text'),
+  detailMetaEl: document.getElementById('detail-meta'),
+  detailReasonsEl: document.getElementById('detail-reasons'),
+  detailSourceEl: document.getElementById('detail-source'),
+  detailCloseBtn: document.getElementById('detail-close'),
+  detailDateEl: document.getElementById('detail-date'),
+  detailDateClearBtn: document.getElementById('detail-date-clear'),
+  detailDateNoteEl: document.getElementById('detail-date-note'),
+  detailPromoteBlockEl: document.getElementById('detail-promote-block'),
+  detailPromoteBtn: document.getElementById('detail-promote'),
+  detailCondBlockEl: document.getElementById('detail-cond-block'),
+  detailCondsEl: document.getElementById('detail-conds'),
+  detailRawBtn: document.getElementById('detail-raw-btn'),
+  detailRawEl: document.getElementById('detail-raw'),
+  detailRawLabelEl: document.getElementById('detail-raw-label'),
+  detailRawTextEl: document.getElementById('detail-raw-text'),
+  doneAllBtn: document.getElementById('done-all'),
+  selectModeBtn: document.getElementById('select-mode'),
+  batchbarEl: document.getElementById('batchbar'),
+  batchCountEl: document.getElementById('batch-count'),
+  batchAllBtn: document.getElementById('batch-all'),
+  batchDoneBtn: document.getElementById('batch-done'),
+  batchDeleteBtn: document.getElementById('batch-delete'),
+  batchExitBtn: document.getElementById('batch-exit'),
+  trashEl: document.getElementById('trash'),
+  undoEl: document.getElementById('undo'),
+  undoTextEl: document.getElementById('undo-text'),
+  undoBtn: document.getElementById('undo-btn'),
+  deleteDialogEl: document.getElementById('delete-dialog'),
+  deleteTitleEl: document.getElementById('delete-dialog__title'),
+  deletePreviewEl: document.getElementById('delete-dialog__preview'),
+  deleteCancelBtn: document.getElementById('delete-cancel'),
+  deleteConfirmBtn: document.getElementById('delete-confirm'),
+  tabEls: Array.from(document.querySelectorAll('.tab')),
+  listboxEl: document.getElementById('listbox'),
+  calendarEl: document.getElementById('calendar'),
+  viewToggleBtn: document.getElementById('view-toggle'),
+  viewToggleIconEl: document.getElementById('view-toggle-icon'),
+  viewToggleLabelEl: document.getElementById('view-toggle-label'),
+  calLabelEl: document.getElementById('cal-label'),
+  calMetaEl: document.getElementById('cal-meta'),
+  calGridEl: document.getElementById('cal-grid'),
+  calDayLabelEl: document.getElementById('cal-day-label'),
+  calDayNumEl: document.getElementById('cal-day-num'),
+  calDayMonthEl: document.getElementById('cal-day-month'),
+  calDayWeekEl: document.getElementById('cal-day-week'),
+  calDayCountEl: document.getElementById('cal-day-count'),
+  calDayListEl: document.getElementById('cal-day-list'),
+  calUnschCountEl: document.getElementById('cal-unscheduled-count'),
+  calUnschHintEl: document.getElementById('cal-unscheduled-hint'),
+  calUnschListEl: document.getElementById('cal-unscheduled-list'),
+  calPrevBtn: document.getElementById('cal-prev'),
+  calNextBtn: document.getElementById('cal-next'),
+  calTodayBtn: document.getElementById('cal-today'),
+  calShowDoneEl: document.getElementById('cal-show-done'),
+  calAddBtn: document.getElementById('cal-add'),
+  addDialogEl: document.getElementById('add-dialog'),
+  addTextEl: document.getElementById('add-text'),
+  addDateEl: document.getElementById('add-date'),
+  addStatusEl: document.getElementById('add-status'),
+  addCancelBtn: document.getElementById('add-cancel'),
+  addConfirmBtn: document.getElementById('add-confirm'),
+  themeToggleBtn: document.getElementById('theme-toggle'),
+  backupOpenBtn: document.getElementById('backup-open'),
+  backupDialogEl: document.getElementById('backup-dialog'),
+  backupCloseBtn: document.getElementById('backup-close'),
+  backupExportBtn: document.getElementById('backup-export'),
+  backupImportBtn: document.getElementById('backup-import'),
+  backupFileEl: document.getElementById('backup-file'),
+  backupSummaryEl: document.getElementById('backup-summary'),
+  backupStatusEl: document.getElementById('backup-status'),
+  backupCopyBtn: document.getElementById('backup-copy'),
+  backupCopyFieldEl: document.getElementById('backup-copyfield'),
+  backupCopyTextEl: document.getElementById('backup-copytext'),
+  aiSettingsBtn: document.getElementById('ai-settings'),
+  aiNoteEl: document.getElementById('ai-note'),
+  aiDialogEl: document.getElementById('ai-dialog'),
+  aiProviderEl: document.getElementById('ai-provider'),
+  aiBaseEl: document.getElementById('ai-base'),
+  aiModelEl: document.getElementById('ai-model'),
+  aiKeyEl: document.getElementById('ai-key'),
+  aiDialogStatusEl: document.getElementById('ai-dialog-status'),
+  aiTestBtn: document.getElementById('ai-test'),
+  aiSaveBtn: document.getElementById('ai-save'),
+  aiCancelBtn: document.getElementById('ai-cancel'),
+  groupListEl: document.getElementById('group-list'),
+  groupAddBtn: document.getElementById('group-add'),
+  groupDialogEl: document.getElementById('group-dialog'),
+  groupNameEl: document.getElementById('group-name'),
+  groupTagEl: document.getElementById('group-tag'),
+  groupStatusEl: document.getElementById('group-status'),
+  groupCancelBtn: document.getElementById('group-cancel'),
+  groupConfirmBtn: document.getElementById('group-confirm')
+};
+
+const state = createAppState();
+const persistence = createPersistence(state, dom.chatEl);
+
+function announce(msg) {
+  const el = document.getElementById('list-status');
+  if (el) el.textContent = msg;
+}
+
+function setHint(msg, kind) {
+  dom.hintEl.textContent = msg || '';
+  dom.hintEl.className = 'hint' + (kind ? ' hint--' + kind : '');
+}
+
+function setActiveTab() {
+  dom.tabEls.forEach((t) => { t.classList.toggle('active', t.dataset.filter === state.filter); });
+}
+
+// 共享上下文（通过 impl 动态转发，避免子模块提前解构拿到占位函数）
+const impl = {};
+const ctx = {
+  state,
+  dom,
+  save: persistence.save,
+  announce,
+  setHint,
+  setActiveTab,
+  renderAll: (...a) => impl.renderAll?.(...a),
+  renderList: (...a) => impl.renderList?.(...a),
+  renderSummary: (...a) => impl.renderSummary?.(...a),
+  renderCalendar: (...a) => impl.renderCalendar?.(...a),
+  renderGroups: (...a) => impl.renderGroups?.(...a),
+  renderDetail: (...a) => impl.renderDetail?.(...a),
+  selectItem: (...a) => impl.selectItem?.(...a),
+  closeDetail: (...a) => impl.closeDetail?.(...a),
+  resetSelection: (...a) => impl.resetSelection?.(...a),
+  exitSelectMode: (...a) => impl.exitSelectMode?.(...a),
+  hideUndo: (...a) => impl.hideUndo?.(...a),
+  setView: (...a) => impl.setView?.(...a),
+  applyExtractResult: (...a) => impl.applyExtractResult?.(...a),
+  doExtract: (...a) => impl.doExtract?.(...a)
+};
+
+const detailCtrl = initDetail(ctx);
+impl.renderDetail = detailCtrl.renderDetail;
+impl.selectItem = detailCtrl.selectItem;
+impl.closeDetail = detailCtrl.closeDetail;
+impl.resetSelection = detailCtrl.resetSelection;
+
+const listCtrl = initList(ctx);
+impl.renderList = listCtrl.renderList;
+impl.renderSummary = listCtrl.renderSummary;
+impl.exitSelectMode = listCtrl.exitSelectMode;
+impl.hideUndo = listCtrl.hideUndo;
+
+const calCtrl = initCalendar(ctx);
+impl.renderCalendar = calCtrl.renderCalendar;
+impl.setView = calCtrl.setView;
+
+const groupCtrl = initGroups(ctx);
+impl.renderGroups = groupCtrl.renderGroups;
+
+impl.renderAll = function renderAll() {
+  const scoped = scopedItems(state);
+  const empty = scoped.length === 0;
+  dom.placeholderEl.hidden = !empty;
+  dom.resultEl.hidden = empty;
+  ctx.renderSummary();
+  ctx.renderList();
+  if (state.view === 'calendar') ctx.renderCalendar();
+};
+
+impl.applyExtractResult = function applyExtractResult(list, opts = {}) {
+  const fresh = list || [];
+  const now = Date.now();
+  const targetGroupId = getTargetGroupId(state);
+
+  const known = new Map();
+  state.items.forEach((it) => {
+    const key = (it.groupId || 'default') + '::' + normalize(it.text || '');
+    if (!known.has(key)) known.set(key, it);
+  });
+
+  let added = 0;
+  let upgraded = 0;
+  fresh.forEach((it) => {
+    it.groupId = it.groupId || targetGroupId;
+    const key = it.groupId + '::' + normalize(it.text || '');
+    const old = known.get(key);
+    if (old) {
+      if (old.state === 'confirm' && !old.done && it.state === 'todo') {
+        old.state = 'todo';
+        old.reasons = (old.reasons || []).concat('重新提取时判定为待办');
+        upgraded++;
+      }
+      return;
+    }
+    known.set(key, it);
+    it.importedAt = now;
+    state.items.push(it);
+    added++;
+  });
+
+  if (added) {
+    state.importedAt = now;
+    state.filter = 'todo';
+    ctx.resetSelection();
+  } else if (upgraded) {
+    ctx.resetSelection();
+  }
+
+  ensureDueDates(state.items, added ? now : state.importedAt);
+  ctx.renderGroups();
+  ctx.renderAll();
+  setActiveTab();
+
+  const scopedCount = scopedItems(state).length;
+  if (added === 0) {
+    if (scopedCount === 0) {
+      if (state.view === 'calendar') ctx.setView('list');
+      setHint(opts.emptyHint || '没识别到待办：这段文字里没有明显的待办、截止时间或 @你。', 'warn');
+    } else if (fresh.length) {
+      let msg = '这段文字里的 ' + fresh.length + ' 条待办清单里都有，没有重复添加';
+      if (upgraded > 0) msg += '，其中 ' + upgraded + ' 条由待确认转为待办';
+      msg += '；原有 ' + scopedCount + ' 条都保留着。';
+      setHint(msg, upgraded > 0 ? 'ok' : 'warn');
+    } else {
+      const base = (opts.emptyHint || '没识别到新待办').replace(/[。．.]$/, '');
+      setHint(base + '；原有 ' + scopedCount + ' 条都保留着。', 'warn');
+    }
+    persistence.save();
+    return;
+  }
+
+  dom.listEl.classList.add('list--enter');
+  window.setTimeout(() => { dom.listEl.classList.remove('list--enter'); }, 900);
+  let hint = (opts.hint || ('已提取 ' + fresh.length + ' 件待办。')).replace(/[。．.]$/, '');
+  const skipped = fresh.length - added;
+  if (upgraded > 0) hint += '，' + upgraded + ' 条由待确认转为待办';
+  if (skipped - upgraded > 0) hint += '，' + (skipped - upgraded) + ' 条清单里已有';
+  hint += '；当前清单共 ' + scopedCount + ' 条。';
+  setHint(hint, opts.kind || 'ok');
+  persistence.save();
+};
+
+const aiCtrl = initAI(ctx);
+
+impl.doExtract = async function doExtract() {
+  if (state.selectMode) ctx.exitSelectMode();
+  aiCtrl.cancelPending();
+  ctx.hideUndo();
+  const text = dom.chatEl.value;
+  if (!text.trim()) {
+    aiCtrl.setAINote('');
+    const n = scopedItems(state).length;
+    setHint(n
+      ? '先把群聊记录贴进来，再点提取；清单里原有的 ' + n + ' 条都还在。'
+      : '先把群聊记录贴进来，再点提取。', 'warn');
+    persistence.save();
+    return;
+  }
+  aiCtrl.setAINote('');
+  if (aiCtrl.aiReady()) {
+    await aiCtrl.aiExtract(text);
+    return;
+  }
+  const r = extractAll(text);
+  ctx.applyExtractResult(r.items, {
+    hint: '已提取 ' + r.items.length + ' 件待办' + (r.deduped ? '，' + r.deduped + ' 条重复已合并' : '') + '。'
+  });
+};
+
+initBackup(ctx);
+initTheme(dom.themeToggleBtn);
+initIntro();
+
+// ---- 核心事件绑定 ----
+dom.extractBtn.addEventListener('click', ctx.doExtract);
+dom.sampleBtn.addEventListener('click', () => { dom.chatEl.value = SAMPLE_CHAT; setHint(''); persistence.save(); });
+dom.quickstartBtn.addEventListener('click', () => { dom.chatEl.value = SAMPLE_CHAT; ctx.doExtract(); });
+dom.clearBtn.addEventListener('click', () => { dom.chatEl.value = ''; setHint(''); persistence.save(); });
+
+dom.tabEls.forEach((t) => {
+  t.addEventListener('click', () => {
+    state.filter = t.dataset.filter;
+    if (state.selectedId) ctx.resetSelection();
+    if (state.selectMode) { state.picked.clear(); state.lastPickId = null; }
+    setActiveTab();
+    ctx.renderList();
+  });
+});
+
+// ---- 启动 ----
+persistence.loadLocal();
+aiCtrl.loadAIConfig();
+aiCtrl.loadAICache();
+ctx.renderGroups();
+ctx.renderAll();
+setActiveTab();
+aiCtrl.updateAIUI();
+reserveScrollbarGutter();
+
+// 异步与轻量 Node.js 后端对齐（离线或静态模式自动静默忽略）
+aiCtrl.probeServerHealth();
+persistence.hydrateFromServer(() => {
+  ctx.renderGroups();
+  ctx.renderAll();
+  setActiveTab();
+});

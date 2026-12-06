@@ -89,8 +89,8 @@
     <span class="brand">话里有事<span class="brand__star" aria-hidden="true">*</span></span>
     <span class="topbar__right">
       <span class="topbar__tags">
-        <span class="tag tag--acid">本地运行</span>
-        <span class="tag">本地规则 · AI 可选</span>
+        <span class="tag tag--acid">轻量全栈</span>
+        <span class="tag">规则 + AI 可选</span>
       </span>
       <span class="topbar__actions">
         <button type="button" id="backup-open" class="topbar__btn" title="备份 / 恢复本机数据">
@@ -118,6 +118,12 @@
     <div class="layout">
       <!-- 左：结果 -->
       <section class="col col--results">
+        <!-- 多群空间切换栏（全部群 / 各具体群 / 新建群） -->
+        <div class="groupbar" id="group-bar" aria-label="群聊空间切换">
+          <div class="groupbar__list" id="group-list"></div>
+          <button type="button" id="group-add" class="btn btn--ghost btn--sm groupbar__add" title="新建群聊空间">＋ 新建群</button>
+        </div>
+
         <div id="placeholder" class="box placeholder">
           <p class="placeholder__title">还没贴内容？先看个示例</p>
           <p class="placeholder__sub">它能从一段群聊里，抽出「截止时间」「@你」「面向全班」的待办。</p>
@@ -254,7 +260,7 @@
         <section class="box console" id="console">
           <div class="console__head">
             <h2 class="boxtitle">输入台</h2>
-            <span class="tag mono">群聊记录</span>
+            <span class="tag mono" id="console-group-tag">默认群聊</span>
           </div>
           <textarea id="chat" spellcheck="false" placeholder="每行一条，格式：昵称 时间 内容&#10;班长 09:15 明天下午5点前交高数作业"></textarea>
           <div class="actions">
@@ -310,7 +316,7 @@
     </div>
 
     <footer class="foot">
-      <p>演示数据均为合成数据 · 数据只存在本浏览器 · 默认不联网；配置 AI 后，提取时会把这段群聊记录发给你填写的服务</p>
+      <p>演示数据均为合成数据 · 默认本地规则离线可用；配置 AI 后提取内容发往对应模型接口（不逆向读取微信/QQ）</p>
     </footer>
   </main>
 
@@ -406,12 +412,12 @@
 
       <label class="field">
         <span class="field__label">接口地址</span>
-        <input type="text" id="ai-base" spellcheck="false" autocomplete="off" placeholder="https://api.deepseek.com">
+        <input type="text" id="ai-base" spellcheck="false" autocomplete="off" placeholder="https://api.deepseek.com/v1">
       </label>
 
       <label class="field">
         <span class="field__label">模型</span>
-        <input type="text" id="ai-model" spellcheck="false" autocomplete="off" placeholder="deepseek-chat">
+        <input type="text" id="ai-model" spellcheck="false" autocomplete="off" placeholder="deepseek-flash">
       </label>
 
       <label class="field">
@@ -430,7 +436,35 @@
     </div>
   </div>
 
+  <!-- 新建群聊空间弹窗 -->
+  <div class="dialog" id="group-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="group-dialog__title">
+    <div class="dialog__backdrop" data-group-close aria-hidden="true"></div>
+    <div class="dialog__card" role="document">
+      <h2 class="dialog__title" id="group-dialog__title">新建群聊空间</h2>
+      <p class="dialog__body dialog__body--sm">按班级群、课程群或社团群分开放置群聊原文与待办，顶部可随时切到「全部群」统一查看。</p>
+      <label class="field">
+        <span class="field__label">群聊名称</span>
+        <input type="text" id="group-name" maxlength="30" placeholder="例如：高数作业群 / 社团干事群">
+      </label>
+      <label class="field">
+        <span class="field__label">分类标签</span>
+        <select id="group-tag">
+          <option value="班级群">班级群</option>
+          <option value="课程群" selected>课程群</option>
+          <option value="社团群">社团群</option>
+          <option value="项目群">项目群</option>
+          <option value="其他">其他</option>
+        </select>
+      </label>
+      <p class="ai-why" id="group-status" role="status" aria-live="polite"></p>
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--ghost" id="group-cancel">取消</button>
+        <button type="button" class="btn btn--primary" id="group-confirm">创建</button>
+      </div>
+    </div>
+  </div>
+
   <script src="bg-shader.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="src/main.js"></script>
 </body>
 </html>

@@ -2095,3 +2095,114 @@ html.intro-force .intro { display: grid; }
   .cal__bar--done { border-style: dotted; }
   .cal__bar--overdue { border-style: double; }
 }
+
+
+/* ============================================================
+   M1 新增：多群空间切换栏（严格使用语义色变量，纸白/牛皮纸自适应）
+   ============================================================ */
+.groupbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 8px 10px;
+  background: var(--surface-card);
+  border: 2px solid var(--border);
+  box-shadow: 3px 3px 0 var(--border);
+}
+
+.groupbar__list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.groupbar__add {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.group-pill-wrap {
+  display: inline-flex;
+  align-items: stretch;
+}
+
+.group-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--surface-sunken);
+  border: 1.5px solid var(--border);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease;
+}
+
+.group-pill:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 2px 2px 0 var(--border);
+}
+
+.group-pill.is-active {
+  background: var(--surface-strong);
+  color: var(--text-on-strong);
+}
+
+.group-pill__count {
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 11px;
+  padding: 0 5px;
+  background: var(--accent-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.group-pill.is-active .group-pill__count {
+  background: var(--accent-2);
+  color: var(--ink);
+  border-color: var(--border-on-strong);
+}
+
+.group-pill__del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  padding: 0;
+  margin-left: -1.5px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--surface-card);
+  border: 1.5px solid var(--border);
+  cursor: pointer;
+}
+
+.group-pill__del:hover {
+  background: var(--danger);
+  color: var(--text-on-strong);
+}
+
+.chip--group {
+  background: var(--surface-sunken);
+  color: var(--text);
+  border-color: var(--border);
+}
+
+@media (max-width: 640px) {
+  .groupbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .groupbar__add {
+    align-self: flex-end;
+  }
+}
