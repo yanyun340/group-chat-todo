@@ -1,0 +1,216 @@
+// 规则 vs AI 自动化评测对比面板（前端独立模块，待 Wave 2.3 挂载入口）
+import { escapeHTML } from '../rules/extractor.js';
+
+const CATEGORY_LABELS = {
+  normal_notice: '正常通知',
+  cancel_notice: '取消通知',
+  question: '疑问句/请求',
+  negation_completed: '否定/已完成',
+  multi_task_split: '多任务拆条',
+  conditional_rule: '条件规则',
+  ambiguous_confirm: '模糊待确认',
+  relative_date: '相对日期',
+  number_trap: '数字陷阱'
+};
+
+function fmtPct(v) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  return `${(v * 100).toFixed(1)}%`;
+}
+
+function fmtMs(v) {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
+  return `${v.toFixed(1)} ms`;
+}
+
+function renderMetricCard(title, metrics, badgeText) {
+  if (!metrics) return '';
+  return (
+    `<div class="eval-card">` +
+      `<div class="eval-card__head">` +
+        `<h4 class="eval-card__title">${escapeHTML(title)}</h4>` +
+        `<span class="eval-badge">${escapeHTML(badgeText)}</span>` +
+      `</div>` +
+      `<div class="eval-kpi-grid">` +
+        `<div class="eval-kpi"><span class="eval-kpi__label">Precision</span><strong class="eval-kpi__val">${fmtPct(metrics.precision)}</strong></div>` +
+        `<div class="eval-kpi"><span class="eval-kpi__label">Recall</span><strong class="eval-kpi__val">${fmtPct(metrics.recall)}</strong></div>` +
+        `<div class="eval-kpi"><span class="eval-kpi__label">F1 Score</span><strong class="eval-kpi__val">${fmtPct(metrics.f1)}</strong></div>` +
+        `<div class="eval-kpi"><span class="eval-kpi__label">全对样本</span><strong class="eval-kpi__val">${metrics.exactPassCases}/${metrics.totalCases}</strong></div>` +
+        `<div class="eval-kpi"><span class="eval-kpi__label">幻觉拦截</span><strong class="eval-kpi__val">${metrics.hallucinationBlocked} (${fmtPct(metrics.hallucinationBlockRate)})</strong></div>` +
+        `<div class="eval-kpi"><span class="eval-kpi__label">平均耗时</span><strong class="eval-kpi__val">${fmtMs(metrics.avgLatencyMs)}</strong></div>` +
+      `</div>` +
+      `<div class="eval-card__meta">TP ${metrics.tp} · FP ${metrics.fp} · FN ${metrics.fn} · 截止时间命中 ${fmtPct(metrics.deadlineAccuracy)}</div>` +
+    `</div>`
+  );
+}
+
+function renderCategoryTable(ruleMetrics, aiMetrics) {
+  const cats = Object.keys((ruleMetrics || aiMetrics)?.categoryStats || {});
+  if (!cats.length) return '';
+
+  const rows = cats.map((cat) => {
+    const label = CATEGORY_LABELS[cat] || cat;
+    const r = ruleMetrics?.categoryStats?.[cat];
+    const a = aiMetrics?.categoryStats?.[cat];
+    return (
+      `<tr>` +
+        `<td>${escapeHTML(label)}</td>` +
+        `<td>${r ? `${r.passed}/${r.cases}` : '—'}</td>` +
+        `<td>${a ? `${a.passed}/${a.cases}` : '—'}</td>` +
+      `</tr>`
+    );
+  });
+
+  return (
+    `<div class="eval-section">` +
+      `<h4 class="eval-section__title">分场景全对率</h4>` +
+      `<table class="eval-table">` +
+        `<thead><tr><th>场景类别</th><th>本地规则</th><th>AI 管线</th></tr></thead>` +
+        `<tbody>${rows.join('')}</tbody>` +
+      `</table>` +
+    `</div>`
+  );
+}
+
+function renderCasesDiff(cases) {
+  if (!Array.isArray(cases) || !cases.length) return '';
+  const rows = cases.map((c) => {
+    const rBadge = c.rule
+      ? `<span class="eval-tag ${c.rule.passed ? 'eval-tag--ok' : 'eval-tag--warn'}">规则 ${c.rule.passed ? 'PASS' : `FP:${c.rule.fp}/FN:${c.rule.fn}`}</span>`
+      : '';
+    const aBadge = c.ai
+      ? `<span class="eval-tag ${c.ai.passed ? 'eval-tag--ok' : 'eval-tag--warn'}">AI ${c.ai.passed ? 'PASS' : `FP:${c.ai.fp}/FN:${c.ai.fn}`}</span>`
+      : '';
+    const dropBadge = c.ai && c.ai.dropped > 0
+      ? `<span class="eval-tag eval-tag--block">拦截幻觉 ${c.ai.dropped}</span>`
+      : '';
+
+    return (
+      `<details class="eval-case">` +
+        `<summary class="eval-case__sum">` +
+          `<span class="eval-case__id">${escapeHTML(c.id)}</span>` +
+          `<span class="eval-case__desc">${escapeHTML(c.description || '')}</span>` +
+          `<span class="eval-case__badges">${rBadge}${aBadge}${dropBadge}</span>` +
+        `</summary>` +
+        `<div class="eval-case__body">` +
+          `<div class="eval-case__chat">${escapeHTML(c.chat)}</div>` +
+          `<div class="eval-case__exp">期望条目：${c.expected?.length ? escapeHTML(c.expected.map((e) => (e.keywords || []).join('+')).join('；')) : '（空 · 负样本）'}</div>` +
+        `</div>` +
+      `</details>`
+    );
+  });
+
+  return (
+    `<div class="eval-section">` +
+      `<h4 class="eval-section__title">逐样本明细（${cases.length} 条）</h4>` +
+      `<div class="eval-cases">${rows.join('')}</div>` +
+    `</div>`
+  );
+}
+
+export function initEval(ctx = {}) {
+  const { dom = {}, getCustomAI, announce = () => {} } = ctx;
+  let running = false;
+  let lastResult = null;
+  let returnFocus = null;
+
+  function setStatus(msg, kind = '') {
+    if (!dom.evalStatusEl) return;
+    dom.evalStatusEl.textContent = msg || '';
+    dom.evalStatusEl.className = 'eval-status' + (kind ? ` eval-status--${kind}` : '');
+  }
+
+  function renderResult(data) {
+    lastResult = data;
+    if (!dom.evalBodyEl) return;
+    if (!data) {
+      dom.evalBodyEl.innerHTML = '<div class="eval-empty">点击「运行评测」开始对比本地规则与 AI 管线在 36 条纯合成校园样本上的表现。</div>';
+      return;
+    }
+
+    const cards = [
+      renderMetricCard('本地规则引擎', data.ruleMetrics, '零成本 · 离线可用'),
+      renderMetricCard('三步 AI 管线', data.aiMetrics, data.aiMetrics?.fallbackCases ? '含降级样本' : '流式 + 证据校验')
+    ].filter(Boolean).join('');
+
+    dom.evalBodyEl.innerHTML =
+      `<div class="eval-cards">${cards}</div>` +
+      renderCategoryTable(data.ruleMetrics, data.aiMetrics) +
+      renderCasesDiff(data.cases);
+  }
+
+  async function runEval(modeOverride) {
+    if (running) return null;
+    const mode = modeOverride || dom.evalModeEl?.value || 'rule';
+    running = true;
+    if (dom.evalRunBtn) dom.evalRunBtn.disabled = true;
+    setStatus(mode === 'rule' ? '正在运行本地规则评测…' : '正在运行规则 vs AI 评测（请稍候）…', 'busy');
+
+    try {
+      const payload = { mode };
+      if (typeof getCustomAI === 'function') {
+        const customAI = getCustomAI();
+        if (customAI && (customAI.key || customAI.provider === 'ollama')) {
+          payload.customAI = customAI;
+        }
+      }
+
+      const resp = await fetch('/api/eval/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const json = await resp.json();
+      if (!resp.ok || json.ok === false) {
+        throw new Error(json.error || `评测失败（HTTP ${resp.status}）`);
+      }
+
+      const result = json.data || json;
+      renderResult(result);
+      const summary = result.ruleMetrics
+        ? `评测完成：共 ${result.totalCases} 条样本，规则 F1 = ${fmtPct(result.ruleMetrics.f1)}`
+        : `评测完成：共 ${result.totalCases} 条样本`;
+      setStatus(summary, 'ok');
+      announce(summary);
+      return result;
+    } catch (err) {
+      const msg = err?.message || '评测请求失败';
+      setStatus(msg, 'warn');
+      announce(msg);
+      return null;
+    } finally {
+      running = false;
+      if (dom.evalRunBtn) dom.evalRunBtn.disabled = false;
+    }
+  }
+
+  function open() {
+    if (!dom.evalDialogEl) return;
+    returnFocus = document.activeElement;
+    dom.evalDialogEl.hidden = false;
+    renderResult(lastResult);
+    dom.evalRunBtn?.focus();
+  }
+
+  function close() {
+    if (!dom.evalDialogEl) return;
+    dom.evalDialogEl.hidden = true;
+    if (returnFocus && typeof returnFocus.focus === 'function') {
+      returnFocus.focus();
+    }
+  }
+
+  dom.evalOpenBtn?.addEventListener('click', open);
+  dom.evalCloseBtn?.addEventListener('click', close);
+  dom.evalRunBtn?.addEventListener('click', () => { runEval(); });
+  dom.evalDialogEl?.addEventListener('click', (e) => {
+    if (e.target === dom.evalDialogEl) close();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && dom.evalDialogEl && !dom.evalDialogEl.hidden) {
+      close();
+    }
+  });
+
+  return { open, close, runEval, renderResult };
+}

@@ -1,0 +1,322 @@
+{
+  "version": "2.0.0",
+  "description": "话里有事 v2 纯合成校园群聊待办评测集（100% 合成数据，不含任何真实姓名/手机号/学号）",
+  "categories": [
+    "normal_notice",
+    "cancel_notice",
+    "question",
+    "negation_completed",
+    "multi_task_split",
+    "conditional_rule",
+    "ambiguous_confirm",
+    "relative_date",
+    "number_trap"
+  ],
+  "cases": [
+    {
+      "id": "case-01",
+      "category": "normal_notice",
+      "description": "明确截止时间与动作的作业通知",
+      "chat": "班长 09:15 明天下午5点前交高数作业，别忘",
+      "expected": [
+        { "keywords": ["高数作业"], "deadline": "明天下午5点", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-02",
+      "category": "normal_notice",
+      "description": "@全体成员的活动报名通知",
+      "chat": "文体委员 09:20 周五之前报名运动会，@全体成员",
+      "expected": [
+        { "keywords": ["报名运动会"], "deadline": "周五", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-03",
+      "category": "normal_notice",
+      "description": "带具体日期的全班心理普查通知",
+      "chat": "辅导员 09:55 我班学生须在10.21心理普查，请大家按照通知要求完成，谢谢",
+      "expected": [
+        { "keywords": ["心理普查"], "deadline": "10.21", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-04",
+      "category": "normal_notice",
+      "description": "@我 直接指派的任务",
+      "chat": "老师 09:50 @我 下课后交一下作业本",
+      "expected": [
+        { "keywords": ["作业本"], "deadline": "下课后", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-05",
+      "category": "normal_notice",
+      "description": "微信两行头格式的系统提交通知",
+      "chat": "学习委员 2026-12-06 09:30\n记得把实验报告提交到系统",
+      "expected": [
+        { "keywords": ["实验报告"], "deadline": "", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-06",
+      "category": "cancel_notice",
+      "description": "选修课取消通知（不应提取待办）",
+      "chat": "同学甲 10:00 今晚的选修课取消了",
+      "expected": []
+    },
+    {
+      "id": "case-07",
+      "category": "cancel_notice",
+      "description": "社团例会取消通知（不应提取待办）",
+      "chat": "社长 14:10 通知：原定明晚的吉他社例会取消，大家不用跑一趟了",
+      "expected": []
+    },
+    {
+      "id": "case-08",
+      "category": "cancel_notice",
+      "description": "体育测试因雨暂停（不应提取待办）",
+      "chat": "体委 16:05 今天下午的800米体测因下雨取消，具体时间另行通知",
+      "expected": []
+    },
+    {
+      "id": "case-09",
+      "category": "cancel_notice",
+      "description": "无需再提交纸质版（不应提取待办）",
+      "chat": "助教 11:20 这次作业改线上批改，纸质版不用交了，已经取消收取",
+      "expected": []
+    },
+    {
+      "id": "case-10",
+      "category": "question",
+      "description": "纯疑问句借笔记（不应提取待办）",
+      "chat": "小红 10:05 谁有上学期的高数笔记",
+      "expected": []
+    },
+    {
+      "id": "case-11",
+      "category": "question",
+      "description": "询问是否吃饭的闲聊（不应提取待办）",
+      "chat": "小明 09:33 中午一起吃饭吗",
+      "expected": []
+    },
+    {
+      "id": "case-12",
+      "category": "question",
+      "description": "询问截止时间的纯提问（不应提取待办）",
+      "chat": "同学乙 18:12 请问这次大物实验报告什么时候交呀？",
+      "expected": []
+    },
+    {
+      "id": "case-13",
+      "category": "question",
+      "description": "礼貌请求协助（应提取请求/待办）",
+      "chat": "班长 13:45 麻烦各组长今晚9点前把分组名单发我一下，谢谢",
+      "expected": [
+        { "keywords": ["分组名单"], "deadline": "今晚9点", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-14",
+      "category": "negation_completed",
+      "description": "已完成动作汇报（不应提取待办）",
+      "chat": "同学丙 15:20 我已经把实验报告提交完了",
+      "expected": []
+    },
+    {
+      "id": "case-15",
+      "category": "negation_completed",
+      "description": "否定无需报名（不应提取待办）",
+      "chat": "团支书 16:30 已经报过名的同学不用再填表了",
+      "expected": []
+    },
+    {
+      "id": "case-16",
+      "category": "negation_completed",
+      "description": "单纯收到与寒暄（不应提取待办）",
+      "chat": "班长 09:12 大家早上好，降温注意保暖\n同学甲 09:13 收到\n同学乙 09:14 好的",
+      "expected": []
+    },
+    {
+      "id": "case-17",
+      "category": "negation_completed",
+      "description": "过去已办结的报销（不应提取待办）",
+      "chat": "财务委员 17:00 上周的班费发票已经报销好了，大家放心",
+      "expected": []
+    },
+    {
+      "id": "case-18",
+      "category": "multi_task_split",
+      "description": "单条长通知包含两个明确任务",
+      "chat": "班长 20:00 @全体成员 本周有两件事：1.周三前提交综合测评表；2.周五下午2点到报告厅参加安全讲座",
+      "expected": [
+        { "keywords": ["综合测评表"], "deadline": "周三", "state": "todo" },
+        { "keywords": ["安全讲座"], "deadline": "周五下午2点", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-19",
+      "category": "multi_task_split",
+      "description": "分号隔开的实验前后两项任务",
+      "chat": "实验老师 10:15 明天上午把预习报告带到实验室；实验结束后把数据表上传到课程平台",
+      "expected": [
+        { "keywords": ["预习报告"], "deadline": "明天上午", "state": "todo" },
+        { "keywords": ["数据表"], "deadline": "", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-20",
+      "category": "multi_task_split",
+      "description": "重复发两遍的同任务合并加另一新任务",
+      "chat": "班长 09:15 明天下午5点前交高数作业，别忘\n班长 09:40 明天下午5点前交高数作业，别忘\n学委 09:42 周四前把英语听力作业打卡完成",
+      "expected": [
+        { "keywords": ["高数作业"], "deadline": "明天下午5点", "state": "todo" },
+        { "keywords": ["英语听力"], "deadline": "周四", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-21",
+      "category": "multi_task_split",
+      "description": "社团招新筹备三步拆条",
+      "chat": "社长 19:30 请宣传部周二前交海报初稿，外联部周三前确认场地申请，周四晚7点全员开筹备会",
+      "expected": [
+        { "keywords": ["海报初稿"], "deadline": "周二", "state": "todo" },
+        { "keywords": ["场地申请"], "deadline": "周三", "state": "todo" },
+        { "keywords": ["筹备会"], "deadline": "周四晚7点", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-22",
+      "category": "conditional_rule",
+      "description": "条件触发型提交任务",
+      "chat": "辅导员 11:00 凡申请助学金的同学，请在12月15日前提交家庭情况说明表",
+      "expected": [
+        { "keywords": ["家庭情况说明表"], "deadline": "12月15日", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-23",
+      "category": "conditional_rule",
+      "description": "若未选课则需补选的条件规则",
+      "chat": "教务助理 14:25 如果还没完成下学期选课，请在周日23点前登录教务系统补选",
+      "expected": [
+        { "keywords": ["补选"], "deadline": "周日23点", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-24",
+      "category": "conditional_rule",
+      "description": "带说明标签的补考报名条件",
+      "chat": "学习委员 15:40 备注：挂科需要重修的同学，下周一前到教务处登记报名",
+      "expected": [
+        { "keywords": ["登记报名"], "deadline": "下周一", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-25",
+      "category": "conditional_rule",
+      "description": "跨群参赛队伍的条件提交",
+      "chat": "竞赛队长 21:05 若已确定参加创新赛，请于本周六前提交队伍成员信息表",
+      "expected": [
+        { "keywords": ["成员信息表"], "deadline": "本周六", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-26",
+      "category": "ambiguous_confirm",
+      "description": "语气不确定的周末计划（应进待确认）",
+      "chat": "同学丁 09:41 周末可能要去实验室，到时候再说",
+      "expected": [
+        { "keywords": ["实验室"], "deadline": "周末", "state": "confirm" }
+      ]
+    },
+    {
+      "id": "case-27",
+      "category": "ambiguous_confirm",
+      "description": "个人表态报名（应进待确认或任务）",
+      "chat": "同学丙 09:21 我要报名100米",
+      "expected": [
+        { "keywords": ["报名100米"], "deadline": "", "state": "confirm" }
+      ]
+    },
+    {
+      "id": "case-28",
+      "category": "ambiguous_confirm",
+      "description": "大概/也许措辞的聚餐提议（应进待确认）",
+      "chat": "小明 20:15 也许周五晚上可以去打会儿羽毛球，看大家有没有空",
+      "expected": [
+        { "keywords": ["羽毛球"], "deadline": "周五晚上", "state": "confirm" }
+      ]
+    },
+    {
+      "id": "case-29",
+      "category": "ambiguous_confirm",
+      "description": "待定的小组讨论安排（应进待确认）",
+      "chat": "组长 16:45 明天大概需要在线上核对一下PPT分工，具体时间待定",
+      "expected": [
+        { "keywords": ["PPT"], "deadline": "明天", "state": "confirm" }
+      ]
+    },
+    {
+      "id": "case-30",
+      "category": "relative_date",
+      "description": "后天截止的作业提交",
+      "chat": "助教 13:10 后天晚上8点前把数据结构代码传到评测系统",
+      "expected": [
+        { "keywords": ["数据结构代码"], "deadline": "后天晚上8点", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-31",
+      "category": "relative_date",
+      "description": "下周三的课堂展示准备",
+      "chat": "课程代表 14:50 下周三上课前各组务必提交展示PPT",
+      "expected": [
+        { "keywords": ["展示PPT"], "deadline": "下周三", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-32",
+      "category": "relative_date",
+      "description": "月底前完成的学分核对",
+      "chat": "辅导员 17:30 @全体成员 本月底前请登录系统核对创新学分并确认签字",
+      "expected": [
+        { "keywords": ["创新学分"], "deadline": "本月底", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-33",
+      "category": "relative_date",
+      "description": "今晚截止的问卷填写",
+      "chat": "生活委员 18:40 今晚10点前填一下宿舍卫生评分问卷，别漏了",
+      "expected": [
+        { "keywords": ["评分问卷"], "deadline": "今晚10点", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-34",
+      "category": "number_trap",
+      "description": "版本号 2.5 不是日期（只抽任务，不误把 2.5 当 2月5日）",
+      "chat": "队长 10:30 记得把演示程序升级到2.5版本再提交",
+      "expected": [
+        { "keywords": ["2.5版本"], "deadline": "", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-35",
+      "category": "number_trap",
+      "description": "教室号 302 与名额数字不是日期",
+      "chat": "社长 12:15 请在周五前到302教室领取参赛物资，限前30名",
+      "expected": [
+        { "keywords": ["参赛物资"], "deadline": "周五", "state": "todo" }
+      ]
+    },
+    {
+      "id": "case-36",
+      "category": "number_trap",
+      "description": "纯数字成绩与分数闲聊（不应误抽待办）",
+      "chat": "同学甲 19:05 我这次模拟考拿了88.5分，离90分还差1.5分",
+      "expected": []
+    }
+  ]
+}
