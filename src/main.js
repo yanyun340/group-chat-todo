@@ -505,3 +505,9 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') pullExternal();
 });
 window.addEventListener('focus', pullExternal);
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}

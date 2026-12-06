@@ -45,9 +45,11 @@ const ALLOWED_ROOT_FILES = new Set([
   'bg-shader.js',
   'sample-chat.txt',
   'demo.png',
-  'config.example.json'
+  'config.example.json',
+  'manifest.json',
+  'sw.js'
 ]);
-const ALLOWED_DIRS = new Set(['src']);
+const ALLOWED_DIRS = new Set(['src', 'icons']);
 
 function sendJSON(res, status, data) {
   if (res.writableEnded || res.destroyed) return;
