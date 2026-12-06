@@ -16,6 +16,8 @@ import { initCalendar } from './ui/calendar.js';
 import { initGroups } from './ui/groups.js';
 import { initPipeline } from './ui/pipeline.js';
 import { initIngest } from './ui/ingest.js';
+import { initEval } from './ui/eval.js';
+import { initAssistant } from './ui/assistant.js';
 import { initTheme, initIntro, reserveScrollbarGutter } from './ui/theme.js';
 
 const dom = {
@@ -159,7 +161,23 @@ const dom = {
   ingestRunBtn: document.getElementById('ingest-run'),
   ingestClearBtn: document.getElementById('ingest-clear'),
   ingestPickBtn: document.getElementById('ingest-pick'),
-  ingestFileEl: document.getElementById('ingest-file')
+  ingestFileEl: document.getElementById('ingest-file'),
+  evalOpenBtn: document.getElementById('eval-open'),
+  evalDialogEl: document.getElementById('eval-dialog'),
+  evalCloseBtn: document.getElementById('eval-close'),
+  evalModeEl: document.getElementById('eval-mode'),
+  evalRunBtn: document.getElementById('eval-run'),
+  evalStatusEl: document.getElementById('eval-status'),
+  evalBodyEl: document.getElementById('eval-body'),
+  assistantOpenBtn: document.getElementById('assistant-open'),
+  assistantDrawerEl: document.getElementById('assistant-drawer'),
+  assistantCloseBtn: document.getElementById('assistant-close'),
+  assistantClearBtn: document.getElementById('assistant-clear'),
+  assistantQuickEl: document.getElementById('assistant-quick'),
+  assistantLogEl: document.getElementById('assistant-log'),
+  assistantFormEl: document.getElementById('assistant-form'),
+  assistantInputEl: document.getElementById('assistant-input'),
+  assistantSendBtn: document.getElementById('assistant-send')
 };
 
 const state = createAppState();
@@ -353,6 +371,23 @@ impl.appendStreamItem = function appendStreamItem(item) {
 const aiCtrl = initAI(ctx);
 ctx.ai = aiCtrl;
 initIngest(ctx);
+
+const getCustomAI = () => (aiCtrl.aiReady() ? aiCtrl.getConfig() : null);
+initEval({
+  dom,
+  getCustomAI,
+  announce
+});
+initAssistant({
+  state,
+  dom,
+  getCustomAI,
+  selectItem: (id) => {
+    if (state.view === 'calendar') ctx.setView('list');
+    ctx.selectItem(id);
+  },
+  announce
+});
 
 impl.doExtract = async function doExtract() {
   if (state.selectMode) ctx.exitSelectMode();

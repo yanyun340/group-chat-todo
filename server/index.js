@@ -11,6 +11,9 @@ import { sendSSE, runExtractPipeline } from './agent.js';
 import { runVisionPipeline } from './vision.js';
 import { generateICS } from './ics.js';
 import { generateDigest } from './digest.js';
+import { runBenchmark } from './eval.js';
+import { handleMcpRequest } from './mcp.js';
+import { runAssistantStream } from './assistant.js';
 import { extractAll, normalize } from '../src/rules/extractor.js';
 import { ensureDueDates } from '../src/rules/dates.js';
 
@@ -455,6 +458,146 @@ export function createAppServer(options = {}) {
           total: saved.items.length,
           items: addedItems
         });
+      }
+
+      if (pathname === '/api/eval/run' && method === 'POST') {
+        const raw = await readBody(req, 128 * 1024);
+        let payload;
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
+        }
+
+        const mode = ['rule', 'ai', 'both'].includes(payload.mode) ? payload.mode : 'rule';
+        const customAI = payload.customAI && typeof payload.customAI === 'object' ? payload.customAI : null;
+        const hasValidCustomAI = Boolean(
+          customAI && customAI.baseUrl && customAI.model && (customAI.key || customAI.provider === 'ollama')
+        );
+
+        let extractAI = null;
+        if (mode === 'ai' || mode === 'both') {
+          const ip = getClientIp(req);
+          let allowServerAI = Boolean(config.deepseekApiKey);
+          if (!hasValidCustomAI && allowServerAI) {
+            const check = limiter.consume(ip);
+            if (!check.allowed) {
+              allowServerAI = false;
+            }
+          }
+          const evalConfig = allowServerAI ? config : { ...config, deepseekApiKey: '' };
+          extractAI = async (chat) => runExtractPipeline({
+            text: chat,
+            groupId: 'eval',
+            customAI: hasValidCustomAI ? customAI : null,
+            config: evalConfig,
+            fetchImpl
+          });
+        }
+
+        const result = await runBenchmark({
+          mode,
+          benchmarkPath: path.join(rootDir, 'eval', 'benchmark.json'),
+          extractAI
+        });
+        return sendJSON(res, 200, { ok: true, data: result });
+      }
+
+      if (pathname === '/api/assistant/chat' && method === 'POST') {
+        const raw = await readBody(req, 1024 * 1024);
+        let payload;
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
+        }
+
+        const message = String(payload.message || '').trim();
+        if (!message) {
+          return sendJSON(res, 400, { ok: false, error: '提问内容不能为空' });
+        }
+
+        const store = await storage.read();
+        const groupId = typeof payload.groupId === 'string' && payload.groupId.trim()
+          ? payload.groupId.trim()
+          : 'all';
+        const allItems = Array.isArray(payload.items) ? payload.items : store.items;
+        const groups = Array.isArray(payload.groups) ? payload.groups : store.groups;
+        const scopedItems = groupId === 'all'
+          ? allItems
+          : allItems.filter((it) => it && (it.groupId || 'default') === groupId);
+        const history = Array.isArray(payload.history) ? payload.history : [];
+        const customAI = payload.customAI && typeof payload.customAI === 'object' ? payload.customAI : null;
+        const hasValidCustomAI = Boolean(
+          customAI && customAI.baseUrl && customAI.model && (customAI.key || customAI.provider === 'ollama')
+        );
+
+        let assistantConfig = config;
+        if (!hasValidCustomAI && config.deepseekApiKey) {
+          const ip = getClientIp(req);
+          const check = limiter.consume(ip);
+          if (!check.allowed) {
+            assistantConfig = { ...config, deepseekApiKey: '' };
+          }
+        }
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no'
+        });
+
+        await runAssistantStream({
+          message,
+          items: scopedItems,
+          groups,
+          history,
+          customAI: hasValidCustomAI ? customAI : null,
+          config: assistantConfig,
+          fetchImpl,
+          onEvent: (event, data) => sendSSE(res, event, data)
+        });
+        res.end();
+        return;
+      }
+
+      if (pathname === '/api/mcp' && method === 'POST') {
+        const raw = await readBody(req, 512 * 1024);
+        let payload;
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch {
+          return sendJSON(res, 400, {
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32700, message: 'Parse error' }
+          });
+        }
+
+        const resp = await handleMcpRequest(payload, {
+          storage,
+          extractFn: async (text, opts = {}) => {
+            if (config.deepseekApiKey) {
+              return runExtractPipeline({
+                text,
+                groupId: opts.groupId || 'default',
+                config,
+                fetchImpl
+              });
+            }
+            const local = extractAll(text);
+            return { items: local.items, dupes: local.deduped || 0, dropped: 0, usedModel: 'local-rule', fallback: true };
+          },
+          digestFn: generateDigest
+        });
+
+        if (resp === null) {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        return sendJSON(res, 200, resp);
       }
 
       if (pathname.startsWith('/api/')) {

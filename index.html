@@ -93,6 +93,14 @@
         <span class="tag">规则 + AI 可选</span>
       </span>
       <span class="topbar__actions">
+        <button type="button" id="assistant-open" class="topbar__btn topbar__btn--accent" title="打开自然语言日程助手">
+          <span class="topbar__btn-icon" aria-hidden="true">✦</span>
+          <span>日程助手</span>
+        </button>
+        <button type="button" id="eval-open" class="topbar__btn" title="运行规则 vs AI 合成评测">
+          <span class="topbar__btn-icon" aria-hidden="true">◎</span>
+          <span>评测</span>
+        </button>
         <button type="button" id="backup-open" class="topbar__btn" title="备份 / 恢复本机数据">
           <span class="topbar__btn-icon" aria-hidden="true">⇅</span>
           <span>备份</span>
@@ -566,6 +574,70 @@
         <button type="button" class="btn btn--primary" id="digest-copy">复制简报</button>
       </div>
     </div>
+  </div>
+
+  <!-- M5：规则 vs AI 自动化评测面板 -->
+  <div class="dialog" id="eval-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="eval-dialog__title">
+    <div class="dialog__backdrop" data-eval-close aria-hidden="true"></div>
+    <div class="dialog__card dialog__card--eval" role="document">
+      <div class="eval-head">
+        <div>
+          <h2 class="dialog__title" id="eval-dialog__title">规则 vs AI 评测面板</h2>
+          <p class="dialog__body dialog__body--sm">基于 36 条 100% 纯合成校园群聊标注样本（9 大场景），量化对比本地规则与三步 AI 管线的准确率、召回率、F1 与幻觉拦截率。</p>
+        </div>
+      </div>
+
+      <div class="eval-toolbar">
+        <label class="eval-mode-wrap">
+          <span class="field__label">评测模式</span>
+          <select id="eval-mode" class="eval-mode-select">
+            <option value="rule">仅本地规则（零成本 · 毫秒级）</option>
+            <option value="both">规则 vs AI 管线对比</option>
+          </select>
+        </label>
+        <button type="button" class="btn btn--primary btn--sm" id="eval-run">运行评测</button>
+      </div>
+
+      <p class="eval-status" id="eval-status" role="status" aria-live="polite"></p>
+      <div class="eval-body" id="eval-body"></div>
+
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--ghost" id="eval-close">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- M5：自然语言流式日程助手抽屉 -->
+  <div class="assistant-drawer" id="assistant-drawer" hidden role="dialog" aria-modal="true" aria-labelledby="assistant-title">
+    <div class="assistant-drawer__backdrop" data-assistant-close aria-hidden="true"></div>
+    <aside class="assistant-drawer__panel" role="document">
+      <header class="assistant-drawer__head">
+        <div>
+          <h2 class="assistant-drawer__title" id="assistant-title">日程助手</h2>
+          <p class="assistant-drawer__sub">基于当前多群待办实时流式回答，点击引用芯片可定位原文</p>
+        </div>
+        <div class="assistant-drawer__head-actions">
+          <button type="button" class="btn btn--ghost btn--sm" id="assistant-clear">清空</button>
+          <button type="button" class="btn btn--ghost btn--sm" id="assistant-close" aria-label="关闭日程助手">关闭</button>
+        </div>
+      </header>
+
+      <div class="assistant-quick" id="assistant-quick" aria-label="快捷提问"></div>
+
+      <div class="assistant-log" id="assistant-log" role="log" aria-live="polite"></div>
+
+      <form class="assistant-form" id="assistant-form">
+        <input
+          type="text"
+          id="assistant-input"
+          class="assistant-input"
+          placeholder="问问优先级、截止冲突或待确认事项…"
+          autocomplete="off"
+          maxlength="300"
+        >
+        <button type="submit" class="btn btn--primary btn--sm" id="assistant-send">发送</button>
+      </form>
+    </aside>
   </div>
 
   <script src="bg-shader.js"></script>

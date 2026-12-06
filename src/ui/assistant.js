@@ -89,6 +89,8 @@ export function initAssistant(ctx = {}) {
       const payload = {
         message: text,
         groupId: state?.activeGroupId || 'all',
+        items: Array.isArray(state?.items) ? state.items : undefined,
+        groups: Array.isArray(state?.groups) ? state.groups : undefined,
         history: priorHistory
       };
       if (typeof getCustomAI === 'function') {
@@ -217,6 +219,11 @@ export function initAssistant(ctx = {}) {
   dom.assistantOpenBtn?.addEventListener('click', toggle);
   dom.assistantCloseBtn?.addEventListener('click', close);
   dom.assistantClearBtn?.addEventListener('click', clearHistory);
+  dom.assistantDrawerEl?.addEventListener('click', (e) => {
+    if (e.target && e.target.hasAttribute && e.target.hasAttribute('data-assistant-close')) {
+      close();
+    }
+  });
   dom.assistantFormEl?.addEventListener('submit', (e) => {
     e.preventDefault();
     sendMessage();

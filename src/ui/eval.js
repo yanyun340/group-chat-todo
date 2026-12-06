@@ -204,7 +204,9 @@ export function initEval(ctx = {}) {
   dom.evalCloseBtn?.addEventListener('click', close);
   dom.evalRunBtn?.addEventListener('click', () => { runEval(); });
   dom.evalDialogEl?.addEventListener('click', (e) => {
-    if (e.target === dom.evalDialogEl) close();
+    if (e.target === dom.evalDialogEl || (e.target && e.target.hasAttribute && e.target.hasAttribute('data-eval-close'))) {
+      close();
+    }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && dom.evalDialogEl && !dom.evalDialogEl.hidden) {

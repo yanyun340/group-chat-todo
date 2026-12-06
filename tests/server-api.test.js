@@ -176,3 +176,86 @@ test('M4 路由：/api/export/ics、/api/digest 与 /api/ingest（含 INGEST_TOK
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('M5 路由集成：/api/eval/run、/api/assistant/chat (SSE) 与 /api/mcp (JSON-RPC 2.0)', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-m5-api-'));
+  const dataFile = path.join(tmpDir, 'store.json');
+  const { server } = createAppServer({
+    dataFile,
+    config: { deepseekApiKey: '' }
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // 1. POST /api/eval/run (rule 模式)
+    const evalRes = await fetch(`${base}/api/eval/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'rule' })
+    });
+    assert.equal(evalRes.status, 200);
+    const evalJson = await evalRes.json();
+    assert.equal(evalJson.ok, true);
+    assert.equal(evalJson.data.totalCases, 36);
+    assert.ok(evalJson.data.ruleMetrics.f1 >= 0.7);
+
+    // 2. POST /api/mcp (initialize + extract_from_text + generate_digest 联调 M4)
+    const initRes = await fetch(`${base}/api/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} })
+    });
+    assert.equal(initRes.status, 200);
+    const initJson = await initRes.json();
+    assert.equal(initJson.result.serverInfo.name, 'group-chat-todo-mcp');
+
+    const extRes = await fetch(`${base}/api/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'extract_from_text',
+          arguments: { text: '班长 09:15 明天下午5点前交高数作业，别忘' }
+        }
+      })
+    });
+    const extJson = await extRes.json();
+    assert.equal(extJson.result.structuredContent.addedCount, 1);
+
+    const digRes = await fetch(`${base}/api/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'generate_digest', arguments: { scope: 'all' } }
+      })
+    });
+    const digJson = await digRes.json();
+    assert.ok(digJson.result.structuredContent.markdown.includes('高数作业'));
+
+    // 3. POST /api/assistant/chat (SSE 流式回答 + 本地规则兜底)
+    const chatRes = await fetch(`${base}/api/assistant/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: '今天最紧急的是什么？', groupId: 'all' })
+    });
+    assert.equal(chatRes.status, 200);
+    assert.match(chatRes.headers.get('content-type') || '', /text\/event-stream/);
+    const sseText = await chatRes.text();
+    assert.ok(sseText.includes('event: delta'));
+    assert.ok(sseText.includes('event: refs'));
+    assert.ok(sseText.includes('event: done'));
+    assert.ok(sseText.includes('高数作业'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
