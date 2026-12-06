@@ -199,7 +199,7 @@ group-chat-todo/
 
 ## 6. 验收清单（每里程碑核验）
 
-- [ ] **省赛 10 条核心回归**：正常提取与依据、重复合并、标记完成与筛选、刷新保留、空输入、无待办、追加提取、日历落点、手动排期、备份恢复。
+- [x] **省赛 10 条核心回归**：正常提取与依据、重复合并、标记完成与筛选、刷新保留、空输入、无待办、追加提取、日历落点、手动排期、备份恢复。
 - [x] **M1**：`npm start` 零 `npm install` 启动；`app.js` 拆解完毕且 `npm test` 通过；多群切换与服务端持久化生效。
 - [x] **M2**：三步流式 SSE 思考过程实时可见；造假幻觉被确定性拦截并计数；断网/无 Key/超限自动平滑降级本地规则。
 - [x] **M3**：`Ctrl+V` 粘贴合成群聊截图可识别提取并校验原文证据；拖入 `.txt`/`.json` 正常解析。
@@ -220,3 +220,4 @@ group-chat-todo/
 | 2026-12-06 15:08 | 会话 B（Wave 2.2 · M4） | 在 `server/index.js` 挂载 `POST /api/export/ics`、`POST /api/digest`、`POST /api/ingest`（支持 `INGEST_TOKEN` Bearer 校验与去重入库）；在 `src/ui/calendar.js`、`index.html`、`styles.css`、`src/main.js` 接入同日扎堆（≥3 条）冲突提示条与格子高亮、`.ics` 一键导出与行动简报弹窗（双主题语义色自适应）；补充 `tests/server-api.test.js` M4 路由集成测试并通过全量 35 项测试与纸白/牛皮纸双主题浏览器截图验收 | **Wave 2.2（M4）已完成**，下一步按序启动 **Wave 2.3 · 会话 C 合流 M5（评测面板 + 日程助手 + HTTP MCP）** | `250b190` |
 | 2026-12-06 15:18 | 会话 C（Wave 2.3 · M5） | 在 `server/index.js` 挂载 `POST /api/eval/run`、`POST /api/assistant/chat`（SSE）与 `POST /api/mcp`（注入 M2 `runExtractPipeline` 与 M4 `generateDigest`）；在 `index.html`、`styles.css`、`src/main.js` 接入顶栏「日程助手」抽屉与「评测」弹窗（全语义色双主题适配）；补充 `tests/server-api.test.js` M5 路由集成测试，通过全量 36 项测试、密钥自检与纸白/牛皮纸双主题截图验收 | **M1–M5 全部开发合流完成**，下一步进入 **M1–M5 全量审核加固** | `166cc7d` |
 | 2026-12-06 15:45 | M1–M5 全栈审核加固会话 | 完成 M1–M5 跨层深度代码审计并全量修复 P0–P3：抽离 `server/llm.js` 修复 Ollama 空 Key 外泄服务端 `DEEPSEEK_API_KEY`、SSRF、SSE 响应头崩溃及流超时失效；接入 `/api/mcp` 限流与 `/api/eval/run` 方案 A 抽样控额；加固 `server/storage.js` 版本号事务锁并打通前端 `baseRevision` 合并与切回窗口自动同步（解决 Webhook/MCP 双写覆盖）；统一 `src/rules/prompts.js`、stdio/HTTP MCP 与 `dueDateSource` 契约；新增 `POST /api/ai/test`、详情 `origin`/`reasoning` 展示、助手增量流式与评测预测对比；新增 `tests/audit-fixes.test.js` 6 组专项回归测试 | **M1–M5 审核加固与终验完成**，下一步进入 **Phase 2（云端部署、更新 README、沉淀 Prompt 链与 ≤30 页 PDF）** | `f0a3ffc` / `4248a21` / `f421bc5` |
+| 2026-12-06 19:22 | 全量 v2 浏览器终验会话 | 在临时端口 `3088` 通过无头 Chromium 完成省赛 10 条核心回归 + M1–M5 全部交互测试（18/18 通过，控制台 0 JS 报错）与 10 张纸白/牛皮纸/移动端（390px，0px 横向溢出）截图逐张视觉核查 | **浏览器终验全绿**，正式进入 **Phase 2A（云端部署）** 与 **Phase 2B（README / Prompt 链 / 评测数据 / PDF）** | `4ff012b` |

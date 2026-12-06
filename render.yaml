@@ -1,0 +1,36 @@
+# Render Blueprint 一键部署配置（话里有事 v2 · 零外部依赖 Node.js 全栈）
+# 在 Render 控制台选择 New + -> Blueprint -> 关联本仓库即可自动识别。
+# 标为 sync: false 的敏感变量会在 Render 控制台弹窗由部署者手动填写，绝不写入代码库。
+services:
+  - type: web
+    name: group-chat-todo
+    runtime: node
+    plan: free
+    region: singapore
+    autoDeploy: true
+    buildCommand: node -v
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: AI_BASE_URL
+        value: https://api.deepseek.com/v1
+      - key: AI_MODEL
+        value: deepseek-flash
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DAILY_IP_LIMIT
+        value: "8"
+      - key: DAILY_GLOBAL_LIMIT
+        value: "100"
+      - key: MAX_TEXT_CHARS
+        value: "6000"
+      - key: MAX_IMAGE_BYTES
+        value: "1572864"
+      - key: EVAL_SERVER_SAMPLE_SIZE
+        value: "6"
+      - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: INGEST_TOKEN
+        sync: false
