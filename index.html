@@ -309,15 +309,32 @@
             <h2 class="boxtitle">输入台</h2>
             <span class="tag mono" id="console-group-tag">默认群聊</span>
           </div>
-          <textarea id="chat" spellcheck="false" placeholder="每行一条，格式：昵称 时间 内容&#10;班长 09:15 明天下午5点前交高数作业"></textarea>
+          <textarea id="chat" spellcheck="false" placeholder="每行一条，格式：昵称 时间 内容&#10;班长 09:15 明天下午5点前交高数作业&#10;支持 Ctrl+V 粘贴群聊截图，或拖入 .txt / .json 文件"></textarea>
+
+          <!-- M3：截图预览与文件导入条 -->
+          <div class="ingest-preview" id="ingest-preview" hidden>
+            <img class="ingest-preview__thumb" id="ingest-thumb" alt="待识别群聊截图预览">
+            <div class="ingest-preview__info">
+              <span class="ingest-preview__meta mono" id="ingest-meta"></span>
+              <div class="ingest-preview__actions">
+                <button type="button" id="ingest-run" class="btn btn--primary btn--sm">识别截图</button>
+                <button type="button" id="ingest-clear" class="btn btn--ghost btn--sm">移除</button>
+              </div>
+            </div>
+          </div>
+
+          <input type="file" id="ingest-file" accept="image/png,image/jpeg,image/webp,.txt,.json,text/plain,application/json" hidden>
+
           <div class="actions">
             <button type="button" id="extract" class="btn btn--primary">
               <span>提取待办</span>
               <span class="btn__icon" aria-hidden="true">↗</span>
             </button>
+            <button type="button" id="ingest-pick" class="btn btn--ghost" title="上传群聊截图或 .txt / .json 聊天记录">截图/文件</button>
             <button type="button" id="sample" class="btn btn--ghost">填入示例</button>
             <button type="button" id="clear" class="btn btn--ghost">清空</button>
           </div>
+          <p class="ingest-tip">支持 <kbd>Ctrl+V</kbd> 贴群聊截图，或拖入图片 / <code>.txt</code> / <code>.json</code></p>
           <p id="hint" class="hint" role="status" aria-live="polite"></p>
         </section>
 

@@ -499,6 +499,147 @@ export function initAI(ctx) {
     }
   }
 
+  async function visionExtract(imageDataUrl) {
+    if (!imageDataUrl) return;
+    if (!useServerStream()) {
+      setHint('截图识图需要通过 npm start 启动轻量服务；离线双击模式请直接粘贴文字或拖入 .txt/.json 文件。', 'warn');
+      return;
+    }
+
+    const seq = ++aiSeq;
+    aiBusy = true;
+    updateAIUI();
+
+    const customAI = aiReady() ? { ...aiConfig } : null;
+    const modelLabel = customAI
+      ? customAI.model
+      : (state.serverHealth?.defaultModel || 'deepseek-flash');
+
+    pipeline?.start({ modelLabel: `${modelLabel} · Vision` });
+    setAINote('多模态截图识图管线运行中…');
+    setHint('正在识别群聊截图中的文字与待办…');
+
+    const ctrl = new AbortController();
+    activeStreamCtrl = ctrl;
+
+    let received = 0;
+    let added = 0;
+    let upgraded = 0;
+    let skipped = 0;
+    let dropped = 0;
+    let fallback = false;
+    let fallbackReason = '';
+    let usedModel = modelLabel;
+    let quotaRemaining = null;
+    let transcript = '';
+
+    try {
+      const res = await fetch('/api/extract/vision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl,
+          groupId: getTargetGroupId(state),
+          customAI
+        }),
+        signal: ctrl.signal
+      });
+
+      if (!res.ok) {
+        let errMsg = `HTTP ${res.status}`;
+        try {
+          const j = await res.json();
+          if (j && j.error) errMsg = j.error;
+        } catch { /* 非 JSON */ }
+        throw new Error(errMsg);
+      }
+
+      await consumeSSEStream(res, (event, data) => {
+        if (seq !== aiSeq) return;
+        if (event === 'step') {
+          pipeline?.onStep(data);
+        } else if (event === 'thought') {
+          pipeline?.onThought(data?.delta || '');
+        } else if (event === 'transcript' && data?.text) {
+          transcript = String(data.text);
+          if (dom.chatEl) {
+            dom.chatEl.value = transcript;
+          }
+        } else if (event === 'hallucination') {
+          dropped = Number(data?.dropped) || dropped;
+          pipeline?.onHallucination(data);
+        } else if (event === 'fallback') {
+          fallback = true;
+          fallbackReason = data?.reason || '截图识图未能完成';
+          pipeline?.onFallback(data);
+        } else if (event === 'item' && data?.item) {
+          received += 1;
+          const r = appendStreamItem ? appendStreamItem(data.item) : { added: 0, upgraded: 0, skipped: 0 };
+          added += r.added;
+          upgraded += r.upgraded;
+          skipped += r.skipped;
+        } else if (event === 'done') {
+          if (data?.usedModel) usedModel = data.usedModel;
+          if (typeof data?.dropped === 'number') dropped = data.dropped;
+          if (typeof data?.fallback === 'boolean') fallback = data.fallback;
+          if (typeof data?.quotaRemaining === 'number') quotaRemaining = data.quotaRemaining;
+        }
+      });
+
+      if (seq !== aiSeq) return;
+
+      pipeline?.onDone({
+        total: received,
+        dropped,
+        usedModel,
+        fallback,
+        quotaRemaining,
+        isCustomAI: Boolean(customAI)
+      });
+
+      if (state.serverHealth?.quota && typeof quotaRemaining === 'number' && !customAI) {
+        state.serverHealth.quota.ipRemaining = quotaRemaining;
+      }
+
+      const scopedCount = scopedItems(state).length;
+      if (fallback) {
+        setHint(fallbackReason || '截图识图未能完成，可改用文字粘贴或文件拖入。', 'warn');
+      } else if (added === 0 && upgraded === 0) {
+        setHint(
+          received > 0
+            ? `截图里的 ${received} 条待办清单里都有，没有重复添加；原有 ${scopedCount} 条都保留着。`
+            : '已识别截图文字，但未发现明确待办。',
+          'warn'
+        );
+      } else {
+        let hint = `截图识图完成，共识别 ${received} 件待办`;
+        if (upgraded > 0) hint += `，${upgraded} 条由待确认转为待办`;
+        if (skipped > 0) hint += `，${skipped} 条清单里已有`;
+        hint += `；当前清单共 ${scopedCount} 条。`;
+        setHint(hint, 'ok');
+      }
+
+      const notes = [];
+      if (fallback) notes.push(fallbackReason || '截图识图未启用');
+      if (transcript) notes.push('截图文字已自动回填至输入框便于核对原文');
+      if (dropped) notes.push(`已拦截 ${dropped} 条无依据幻觉`);
+      setAINote(notes.length ? notes.join('；') + '。' : '', (fallback || dropped) ? 'warn' : 'ok');
+      announce(fallback ? '截图识图未完成' : `截图识图提取出 ${received} 件待办`);
+      save?.();
+    } catch (e) {
+      if (seq !== aiSeq || e?.name === 'AbortError') return;
+      const reason = `截图识图连接失败（${e.message}），请检查服务状态或改用文字粘贴`;
+      pipeline?.onFallback({ reason });
+      pipeline?.onDone({ total: 0, dropped: 0, usedModel: 'none', fallback: true });
+      setHint(reason, 'warn');
+      setAINote(reason, 'warn');
+    } finally {
+      if (activeStreamCtrl === ctrl) activeStreamCtrl = null;
+      aiBusy = false;
+      updateAIUI();
+    }
+  }
+
   async function probeServerHealth() {
     if (location.protocol === 'file:') return null;
     try {
@@ -586,6 +727,7 @@ export function initAI(ctx) {
     setAINote,
     cancelPending,
     aiExtract,
+    visionExtract,
     probeServerHealth,
     getConfig: () => ({ ...aiConfig })
   };

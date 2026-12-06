@@ -7,6 +7,7 @@ import { loadDotEnv, getConfig } from './env.js';
 import { createStorage } from './storage.js';
 import { createRateLimiter } from './ratelimit.js';
 import { sendSSE, runExtractPipeline } from './agent.js';
+import { runVisionPipeline } from './vision.js';
 import { extractAll } from '../src/rules/extractor.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -222,6 +223,82 @@ export function createAppServer(options = {}) {
           dupes: result.dupes,
           usedModel: result.usedModel,
           fallback: result.fallback,
+          quotaRemaining
+        });
+        res.end();
+        return;
+      }
+
+      if (pathname === '/api/extract/vision' && method === 'POST') {
+        const maxBodyBytes = Math.ceil(config.maxImageBytes * 1.6) + 128 * 1024;
+        const raw = await readBody(req, maxBodyBytes);
+        let payload;
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
+        }
+        const imageDataUrl = String(payload.imageDataUrl || '');
+        if (!imageDataUrl.trim()) {
+          return sendJSON(res, 400, { ok: false, error: '缺少截图数据 imageDataUrl' });
+        }
+        const groupId = String(payload.groupId || 'default').trim() || 'default';
+        const customAI = payload.customAI && typeof payload.customAI === 'object' ? payload.customAI : null;
+        const hasValidCustomAI = Boolean(
+          customAI && customAI.baseUrl && customAI.model && (customAI.key || customAI.provider === 'ollama')
+        );
+
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no'
+        });
+
+        const ip = getClientIp(req);
+        let quotaRemaining = limiter.getQuota(ip).ipRemaining;
+
+        if (!hasValidCustomAI && config.deepseekApiKey) {
+          const check = limiter.consume(ip);
+          quotaRemaining = check.quota.ipRemaining;
+          if (!check.allowed) {
+            sendSSE(res, 'step', { stage: 'prefilter', status: 'done', summary: '截图已接收' });
+            sendSSE(res, 'step', { stage: 'llm', status: 'skipped', summary: '今日免费体验额度已用完' });
+            sendSSE(res, 'fallback', { reason: check.reason, quota: check.quota });
+            sendSSE(res, 'step', { stage: 'verify', status: 'done', summary: '请填写自有 API Key 后重试识图，或改用文字粘贴' });
+            sendSSE(res, 'done', {
+              total: 0,
+              dropped: 0,
+              dupes: 0,
+              usedModel: 'none',
+              fallback: true,
+              quotaRemaining: 0
+            });
+            res.end();
+            return;
+          }
+        }
+
+        const abortCtrl = new AbortController();
+        req.on('close', () => abortCtrl.abort());
+
+        const result = await runVisionPipeline({
+          imageDataUrl,
+          groupId,
+          customAI: hasValidCustomAI ? customAI : null,
+          config,
+          fetchImpl,
+          signal: abortCtrl.signal,
+          onEvent: (event, data) => sendSSE(res, event, data)
+        });
+
+        sendSSE(res, 'done', {
+          total: result.items.length,
+          dropped: result.dropped,
+          dupes: result.dupes,
+          usedModel: result.usedModel,
+          fallback: result.fallback,
+          transcript: result.transcript,
           quotaRemaining
         });
         res.end();

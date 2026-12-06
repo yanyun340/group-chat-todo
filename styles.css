@@ -2391,6 +2391,11 @@ html.intro-force .intro { display: grid; }
   word-break: break-word;
 }
 
+.pipeline__hallucination[hidden],
+.ingest-preview[hidden] {
+  display: none;
+}
+
 .pipeline__hallucination {
   display: flex;
   flex-wrap: wrap;
@@ -2458,5 +2463,84 @@ html.intro-force .intro { display: grid; }
   .pipeline__step[data-state="running"] .pipeline__dot {
     animation: none;
     opacity: 1;
+  }
+}
+
+/* ============================================================
+   M3 新增：多模态截图预览与文件拖入（语义色变量 + 双主题自适应）
+   ============================================================ */
+.console {
+  position: relative;
+}
+
+.console--dragover {
+  background: var(--accent-2-soft);
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+}
+
+.ingest-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: var(--surface-sunken);
+  border: 1.5px solid var(--border);
+  animation: pipeline-in 180ms var(--ease-out) both;
+}
+
+.ingest-preview__thumb {
+  width: 60px;
+  height: 60px;
+  object-fit: cover;
+  border: 1.5px solid var(--border);
+  background: var(--surface-card);
+  flex-shrink: 0;
+}
+
+.ingest-preview__info {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.ingest-preview__meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ingest-preview__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ingest-tip {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.ingest-tip kbd,
+.ingest-tip code {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 4px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-soft);
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ingest-preview {
+    animation: none;
   }
 }

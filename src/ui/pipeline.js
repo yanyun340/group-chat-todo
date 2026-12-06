@@ -130,9 +130,15 @@ export function initPipeline(ctx) {
   function onDone(data = {}) {
     root.dataset.status = data?.fallback ? 'fallback' : 'done';
     if (dom.pipelineModelEl && data?.usedModel) {
-      dom.pipelineModelEl.textContent = data.usedModel === 'local-rules' ? '本地规则降级' : data.usedModel;
+      if (data.usedModel === 'local-rules') {
+        dom.pipelineModelEl.textContent = '本地规则降级';
+      } else if (data.usedModel === 'none') {
+        dom.pipelineModelEl.textContent = '离线模式';
+      } else {
+        dom.pipelineModelEl.textContent = data.usedModel;
+      }
     }
-    if (dom.pipelineQuotaEl && typeof data?.quotaRemaining === 'number' && !data?.isCustomAI) {
+    if (dom.pipelineQuotaEl && typeof data?.quotaRemaining === 'number' && !data?.isCustomAI && !data?.fallback) {
       dom.pipelineQuotaEl.textContent = `今日剩余体验 ${data.quotaRemaining} 次`;
       dom.pipelineQuotaEl.hidden = false;
     }

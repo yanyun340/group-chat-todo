@@ -15,6 +15,7 @@ import { initList } from './ui/list.js';
 import { initCalendar } from './ui/calendar.js';
 import { initGroups } from './ui/groups.js';
 import { initPipeline } from './ui/pipeline.js';
+import { initIngest } from './ui/ingest.js';
 import { initTheme, initIntro, reserveScrollbarGutter } from './ui/theme.js';
 
 const dom = {
@@ -139,7 +140,14 @@ const dom = {
   pipelineThoughtEl: document.getElementById('pipeline-thought'),
   pipelineThoughtBodyEl: document.getElementById('pipeline-thought-body'),
   pipelineHallucinationEl: document.getElementById('pipeline-hallucination'),
-  pipelineFallbackEl: document.getElementById('pipeline-fallback')
+  pipelineFallbackEl: document.getElementById('pipeline-fallback'),
+  ingestPreviewEl: document.getElementById('ingest-preview'),
+  ingestThumbEl: document.getElementById('ingest-thumb'),
+  ingestMetaEl: document.getElementById('ingest-meta'),
+  ingestRunBtn: document.getElementById('ingest-run'),
+  ingestClearBtn: document.getElementById('ingest-clear'),
+  ingestPickBtn: document.getElementById('ingest-pick'),
+  ingestFileEl: document.getElementById('ingest-file')
 };
 
 const state = createAppState();
@@ -331,6 +339,8 @@ impl.appendStreamItem = function appendStreamItem(item) {
 };
 
 const aiCtrl = initAI(ctx);
+ctx.ai = aiCtrl;
+initIngest(ctx);
 
 impl.doExtract = async function doExtract() {
   if (state.selectMode) ctx.exitSelectMode();
