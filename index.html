@@ -88,18 +88,10 @@
   <header class="topbar">
     <span class="brand">话里有事<span class="brand__star" aria-hidden="true">*</span></span>
     <span class="topbar__right">
-      <span class="topbar__tags">
-        <span class="tag tag--acid">轻量全栈</span>
-        <span class="tag">规则 + AI 可选</span>
-      </span>
       <span class="topbar__actions">
         <button type="button" id="assistant-open" class="topbar__btn topbar__btn--accent" title="打开自然语言日程助手">
           <span class="topbar__btn-icon" aria-hidden="true">✦</span>
           <span>日程助手</span>
-        </button>
-        <button type="button" id="eval-open" class="topbar__btn" title="运行规则 vs AI 合成评测">
-          <span class="topbar__btn-icon" aria-hidden="true">◎</span>
-          <span>评测</span>
         </button>
         <button type="button" id="backup-open" class="topbar__btn" title="备份 / 恢复本机数据">
           <span class="topbar__btn-icon" aria-hidden="true">⇅</span>
@@ -397,6 +389,7 @@
 
     <footer class="foot">
       <p>演示数据均为合成数据 · 默认本地规则离线可用；配置 AI 后提取内容发往对应模型接口（不逆向读取微信/QQ）</p>
+      <button type="button" id="eval-open" class="foot__link" title="运行 36 条合成样本规则 vs AI 基准评测">36 样本基准评测</button>
     </footer>
   </main>
 
@@ -509,6 +502,7 @@
 
       <div class="dialog__actions dialog__actions--split">
         <button type="button" class="btn btn--ghost btn--sm" id="ai-test">测试连接</button>
+        <button type="button" class="btn btn--ghost btn--sm" id="eval-open-ai" title="运行规则 vs AI 基准评测">基准评测</button>
         <span class="dialog__spacer"></span>
         <button type="button" class="btn btn--ghost" id="ai-cancel">关闭</button>
         <button type="button" class="btn btn--primary" id="ai-save">保存</button>

@@ -166,6 +166,7 @@ const dom = {
   ingestPickBtn: document.getElementById('ingest-pick'),
   ingestFileEl: document.getElementById('ingest-file'),
   evalOpenBtn: document.getElementById('eval-open'),
+  evalOpenAiBtn: document.getElementById('eval-open-ai'),
   evalDialogEl: document.getElementById('eval-dialog'),
   evalCloseBtn: document.getElementById('eval-close'),
   evalModeEl: document.getElementById('eval-mode'),
@@ -264,6 +265,7 @@ ctx.pipeline = pipelineCtrl;
 impl.renderAll = function renderAll() {
   const scoped = scopedItems(state);
   const empty = scoped.length === 0;
+  document.body.classList.toggle('has-todos', !empty);
   dom.placeholderEl.hidden = !empty;
   dom.resultEl.hidden = empty;
   ctx.renderSummary();
@@ -388,10 +390,14 @@ ctx.ai = aiCtrl;
 initIngest(ctx);
 
 const getCustomAI = () => (aiCtrl.aiReady() ? aiCtrl.getConfig() : null);
-initEval({
+const evalCtrl = initEval({
   dom,
   getCustomAI,
   announce
+});
+dom.evalOpenAiBtn?.addEventListener('click', () => {
+  dom.aiCancelBtn?.click();
+  evalCtrl.open();
 });
 initAssistant({
   state,
