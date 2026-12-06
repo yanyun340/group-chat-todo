@@ -17,8 +17,9 @@ function round2(n) {
 }
 
 function itemMatchesExpected(predItem, expItem) {
+  // 仅检索预测正文与逐字证据，不拼接整行 raw，防止多任务未拆条时靠 raw 蒙混命中
   const haystack = normalize(
-    `${predItem?.text || ''} ${predItem?.evidence || ''} ${predItem?.raw || ''}`
+    `${predItem?.text || ''} ${predItem?.evidence || ''}`
   );
   const keywords = Array.isArray(expItem?.keywords) ? expItem.keywords : [];
   if (!keywords.length) return false;
@@ -47,6 +48,8 @@ export function scoreCase(predictedItems, expectedItems, meta = {}) {
   const matchedExpIdx = new Set();
   let deadlineHit = 0;
   let deadlineTotal = 0;
+  let stateHit = 0;
+  let stateTotal = 0;
 
   for (let ei = 0; ei < exps.length; ei++) {
     const exp = exps[ei];
@@ -58,6 +61,12 @@ export function scoreCase(predictedItems, expectedItems, meta = {}) {
         deadlineTotal++;
         if (deadlineMatches(preds[pi].deadline, exp.deadline)) {
           deadlineHit++;
+        }
+        if (exp.state) {
+          stateTotal++;
+          if ((preds[pi].state || 'confirm') === exp.state) {
+            stateHit++;
+          }
         }
         break;
       }
@@ -79,6 +88,8 @@ export function scoreCase(predictedItems, expectedItems, meta = {}) {
     predictedCount: preds.length,
     deadlineHit,
     deadlineTotal,
+    stateHit,
+    stateTotal,
     dropped,
     latencyMs: round2(Number(meta.latencyMs) || 0),
     passed: fp === 0 && fn === 0,
@@ -99,6 +110,8 @@ function aggregateMetrics(caseScores, extra = {}) {
   let predictedTotal = 0;
   let deadlineHit = 0;
   let deadlineTotal = 0;
+  let stateHit = 0;
+  let stateTotal = 0;
   let hallucinationBlocked = 0;
   let totalLatencyMs = 0;
   let exactPassCases = 0;
@@ -114,6 +127,8 @@ function aggregateMetrics(caseScores, extra = {}) {
     predictedTotal += s.predictedCount;
     deadlineHit += s.deadlineHit;
     deadlineTotal += s.deadlineTotal;
+    stateHit += s.stateHit || 0;
+    stateTotal += s.stateTotal || 0;
     hallucinationBlocked += s.dropped;
     totalLatencyMs += s.latencyMs;
     if (s.passed) exactPassCases++;
@@ -133,11 +148,13 @@ function aggregateMetrics(caseScores, extra = {}) {
   const recall = tp + fn > 0 ? round4(tp / (tp + fn)) : 1;
   const f1 = precision + recall > 0 ? round4((2 * precision * recall) / (precision + recall)) : 0;
   const deadlineAccuracy = deadlineTotal > 0 ? round4(deadlineHit / deadlineTotal) : 1;
+  const stateAccuracy = stateTotal > 0 ? round4(stateHit / stateTotal) : 1;
   const rawTotalCandidates = predictedTotal + hallucinationBlocked;
   const hallucinationBlockRate =
     hallucinationBlocked > 0 && rawTotalCandidates > 0
       ? round4(hallucinationBlocked / rawTotalCandidates)
       : 0;
+  const evidencePassRate = rawTotalCandidates > 0 ? round4(predictedTotal / rawTotalCandidates) : 1;
   const avgLatencyMs = caseScores.length > 0 ? round2(totalLatencyMs / caseScores.length) : 0;
 
   return {
@@ -145,6 +162,7 @@ function aggregateMetrics(caseScores, extra = {}) {
     recall,
     f1,
     deadlineAccuracy,
+    stateAccuracy,
     tp,
     fp,
     fn,
@@ -155,6 +173,7 @@ function aggregateMetrics(caseScores, extra = {}) {
     totalCases: caseScores.length,
     hallucinationBlocked,
     hallucinationBlockRate,
+    evidencePassRate,
     totalLatencyMs: round2(totalLatencyMs),
     avgLatencyMs,
     categoryStats,
@@ -163,14 +182,59 @@ function aggregateMetrics(caseScores, extra = {}) {
 }
 
 /**
+ * 按场景轮询抽样代表性样本（覆盖不同类别），用于服务端免费体验控额评测。
+ */
+export function selectRepresentativeCases(benchCases, limit) {
+  if (!limit || limit <= 0 || limit >= benchCases.length) {
+    return new Set(benchCases.map((c) => c.id));
+  }
+  const buckets = new Map();
+  for (const c of benchCases) {
+    const cat = c.category || 'unknown';
+    if (!buckets.has(cat)) buckets.set(cat, []);
+    buckets.get(cat).push(c.id);
+  }
+  const picked = new Set();
+  const queues = Array.from(buckets.values());
+  let idx = 0;
+  while (picked.size < limit) {
+    let progressed = false;
+    for (const q of queues) {
+      if (idx < q.length) {
+        picked.add(q[idx]);
+        progressed = true;
+        if (picked.size >= limit) break;
+      }
+    }
+    if (!progressed) break;
+    idx++;
+  }
+  return picked;
+}
+
+async function runWithConcurrency(items, concurrency, worker) {
+  const limit = Math.max(1, Math.min(Number(concurrency) || 1, items.length || 1));
+  let cursor = 0;
+  const runners = Array.from({ length: limit }, async () => {
+    while (cursor < items.length) {
+      const current = cursor++;
+      await worker(items[current], current);
+    }
+  });
+  await Promise.all(runners);
+}
+
+/**
  * 运行 eval/benchmark.json 合成评测集。
- * 契约: export async function runBenchmark({ mode = 'rule', benchmarkPath, extractAI = null } = {})
- * 返回: { mode, totalCases, ruleMetrics, aiMetrics, cases }
+ * 契约: export async function runBenchmark({ mode = 'rule', benchmarkPath, extractAI = null, aiSampleLimit = 0, aiConcurrency = 1 } = {})
+ * 返回: { mode, totalCases, sampled, sampledCount, ruleMetrics, aiMetrics, cases }
  */
 export async function runBenchmark({
   mode = 'rule',
   benchmarkPath = DEFAULT_BENCHMARK_PATH,
-  extractAI = null
+  extractAI = null,
+  aiSampleLimit = 0,
+  aiConcurrency = 1
 } = {}) {
   const validMode = ['rule', 'ai', 'both'].includes(mode) ? mode : 'rule';
   if ((validMode === 'ai' || validMode === 'both') && typeof extractAI !== 'function') {
@@ -181,31 +245,45 @@ export async function runBenchmark({
   const dataset = JSON.parse(raw);
   const benchCases = Array.isArray(dataset?.cases) ? dataset.cases : [];
 
+  const needAI = validMode === 'ai' || validMode === 'both';
+  const aiSelectedIds = needAI
+    ? selectRepresentativeCases(benchCases, aiSampleLimit)
+    : new Set();
+  const sampled = needAI && aiSampleLimit > 0 && aiSelectedIds.size < benchCases.length;
+
   const ruleRows = [];
   const aiRows = [];
-  const cases = [];
+  const cases = benchCases.map((c) => ({
+    id: c.id,
+    category: c.category,
+    description: c.description,
+    chat: c.chat,
+    expected: c.expected || [],
+    rule: null,
+    ai: null
+  }));
 
-  for (const c of benchCases) {
-    const entry = {
-      id: c.id,
-      category: c.category,
-      description: c.description,
-      chat: c.chat,
-      expected: c.expected || [],
-      rule: null,
-      ai: null
-    };
-
-    if (validMode === 'rule' || validMode === 'both') {
+  if (validMode === 'rule' || validMode === 'both') {
+    for (let i = 0; i < benchCases.length; i++) {
+      const c = benchCases[i];
       const t0 = performance.now();
       const res = extractAll(c.chat);
       const latencyMs = performance.now() - t0;
       const score = scoreCase(res.items, c.expected, { latencyMs, dropped: 0 });
-      entry.rule = score;
+      cases[i].rule = score;
       ruleRows.push({ category: c.category, score });
     }
+  }
 
-    if (validMode === 'ai' || validMode === 'both') {
+  if (needAI) {
+    const aiTargets = [];
+    for (let i = 0; i < benchCases.length; i++) {
+      if (aiSelectedIds.has(benchCases[i].id)) {
+        aiTargets.push({ index: i, c: benchCases[i] });
+      }
+    }
+
+    await runWithConcurrency(aiTargets, aiConcurrency, async ({ index, c }) => {
       const t0 = performance.now();
       const res = await extractAI(c.chat, { caseId: c.id, category: c.category });
       const latencyMs = performance.now() - t0;
@@ -213,22 +291,27 @@ export async function runBenchmark({
         latencyMs,
         dropped: Number(res?.dropped) || 0
       });
-      entry.ai = {
+      cases[index].ai = {
         ...score,
         usedModel: res?.usedModel || '',
         fallback: Boolean(res?.fallback),
         droppedSamples: Array.isArray(res?.droppedSamples) ? res.droppedSamples : []
       };
-      aiRows.push({ category: c.category, score });
-    }
+    });
 
-    cases.push(entry);
+    for (let i = 0; i < cases.length; i++) {
+      if (cases[i].ai) {
+        aiRows.push({ category: cases[i].category, score: cases[i].ai });
+      }
+    }
   }
 
-  const ruleMetrics = ruleRows.length ? aggregateMetrics(ruleRows, { engine: 'local-rule' }) : null;
+  const ruleMetrics = ruleRows.length ? aggregateMetrics(ruleRows, { engine: 'local-rules' }) : null;
   const aiMetrics = aiRows.length
     ? aggregateMetrics(aiRows, {
         engine: 'ai-pipeline',
+        sampled,
+        sampledCount: aiRows.length,
         fallbackCases: cases.filter((x) => x.ai && x.ai.fallback).length
       })
     : null;
@@ -236,6 +319,8 @@ export async function runBenchmark({
   return {
     mode: validMode,
     totalCases: benchCases.length,
+    sampled,
+    sampledCount: aiRows.length,
     ruleMetrics,
     aiMetrics,
     cases

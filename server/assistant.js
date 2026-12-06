@@ -1,30 +1,59 @@
-// 自然语言流式日程助手（支持 OpenAI 兼容 SSE 流 + 无 Key 本地规则兜底，零外部依赖）
-import { todayKey, addDays, dayKey } from '../src/rules/dates.js';
+// 自然语言流式日程助手（复用 server/llm.js 安全调用与流式超时 + 无 Key 本地规则兜底）
+import { addDays, dayKey, resolveDeadline, startOfDay } from '../src/rules/dates.js';
+import {
+  resolveLLMProvider,
+  createTimedAbort,
+  consumeOpenAIChatStream
+} from './llm.js';
 
-function resolveEndpoint(baseUrl) {
-  const clean = String(baseUrl || '').trim().replace(/\/+$/, '');
-  if (!clean) return '';
-  if (/\/chat\/completions$/.test(clean)) return clean;
-  return clean + '/chat/completions';
+function resolveItemDueDate(it, fallbackTs) {
+  if (typeof it?.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(it.dueDate)) {
+    return it.dueDate;
+  }
+  if (typeof it?.deadline === 'string' && it.deadline.trim()) {
+    const anchor = typeof it.importedAt === 'number' && Number.isFinite(it.importedAt) ? it.importedAt : fallbackTs;
+    const r = resolveDeadline(it.deadline, anchor);
+    if (r && r.date) return r.date;
+  }
+  return null;
 }
 
 function buildContextSummary(items, groups, now = new Date()) {
-  const today = todayKey();
-  const weekEnd = dayKey(addDays(now, 7));
+  const baseDate = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const todayBase = startOfDay(baseDate);
+  const today = dayKey(todayBase);
+  const weekEnd = dayKey(addDays(todayBase, 6));
+  const nowTs = baseDate.getTime();
   const groupMap = new Map((groups || []).map((g) => [g.id, g.name]));
-  const indexed = (items || []).slice(0, 80).map((it, idx) => ({
-    refTag: `#${idx + 1}`,
-    id: it.id,
-    text: it.text,
-    dueDate: it.dueDate || null,
-    deadline: it.deadline || null,
-    state: it.state || 'todo',
-    done: Boolean(it.done),
-    groupName: groupMap.get(it.groupId || 'default') || '默认群聊',
-    source: it.source || ''
+
+  // 先过滤未完成再按截止日优先排序并截断前 80 条，避免大量已完成项挤掉活跃待办
+  const openRaw = (items || [])
+    .filter((it) => it && typeof it === 'object' && !it.done && typeof it.text === 'string' && it.text.trim())
+    .map((it) => ({
+      id: it.id,
+      text: it.text,
+      dueDate: resolveItemDueDate(it, nowTs),
+      deadline: it.deadline || null,
+      state: it.state || 'todo',
+      done: false,
+      groupId: it.groupId || 'default',
+      groupName: groupMap.get(it.groupId || 'default') || '默认群聊',
+      source: it.source || '',
+      importedAt: it.importedAt || 0
+    }))
+    .sort((a, b) => {
+      if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return a.dueDate < b.dueDate ? -1 : 1;
+      if (a.dueDate && !b.dueDate) return -1;
+      if (!a.dueDate && b.dueDate) return 1;
+      return (b.importedAt || 0) - (a.importedAt || 0);
+    })
+    .slice(0, 80);
+
+  const open = openRaw.map((x, idx) => ({
+    ...x,
+    refTag: `#${idx + 1}`
   }));
 
-  const open = indexed.filter((x) => !x.done);
   const lines = open.map((x) => {
     const due = x.dueDate || x.deadline || '未排期';
     const tag = x.state === 'confirm' ? '待确认' : (x.dueDate && x.dueDate < today ? '已过期' : '待办');
@@ -34,7 +63,7 @@ function buildContextSummary(items, groups, now = new Date()) {
   return {
     today,
     weekEnd,
-    indexed,
+    indexed: open,
     open,
     summaryText: lines.length ? lines.join('\n') : '（当前无未完成待办）'
   };
@@ -78,6 +107,7 @@ function pickReferencedItems(replyText, indexed, query) {
     dueDate: x.dueDate,
     deadline: x.deadline,
     state: x.state,
+    groupId: x.groupId,
     groupName: x.groupName
   }));
 }
@@ -109,7 +139,6 @@ function buildLocalFallbackReply(message, ctx) {
 
   const fmt = (it) => `- ${it.refTag} ${it.text}（${it.dueDate || it.deadline || '未排期'} · ${it.groupName}）`;
 
-  // 场景 1：冲突 / 扎堆查询
   if (/冲突|扎堆|哪天最忙|挤/.test(q)) {
     if (!conflicts.length) {
       return {
@@ -129,7 +158,6 @@ function buildLocalFallbackReply(message, ctx) {
     return { reply: parts.join('\n'), refs: refs.slice(0, 6) };
   }
 
-  // 场景 2：待确认事项
   if (/待确认|不确定|拿不准|confirm/.test(q)) {
     if (!confirms.length) {
       return { reply: '当前没有「待确认」状态的模糊事项，所有未完成待办都已明确。', refs: [] };
@@ -140,7 +168,6 @@ function buildLocalFallbackReply(message, ctx) {
     };
   }
 
-  // 场景 3：逾期 / 今日 / 紧急 / 优先级
   if (/今天|今日|紧急|优先|先做|逾期|过期/.test(q)) {
     const priority = [...overdue, ...dueToday, ...dueWeek.filter((x) => x.state === 'todo')];
     const top = (priority.length ? priority : open).slice(0, 5);
@@ -151,7 +178,6 @@ function buildLocalFallbackReply(message, ctx) {
     return { reply: lines.join('\n'), refs: top };
   }
 
-  // 场景 4：关键词检索
   const tokens = q
     .replace(/[？?！!，,。.的了呢吗呀请帮我查一下看看有什么哪些]/g, ' ')
     .split(/\s+/)
@@ -168,7 +194,6 @@ function buildLocalFallbackReply(message, ctx) {
     }
   }
 
-  // 默认总览建议
   const summary = [
     `当前共有 ${open.length} 项未完成待办（已过期 ${overdue.length} 项、今日 ${dueToday.length} 项、本周 ${dueWeek.length} 项、待确认 ${confirms.length} 项）。`
   ];
@@ -182,8 +207,6 @@ function buildLocalFallbackReply(message, ctx) {
 
 /**
  * 基于多群待办库的自然语言流式日程助手。
- * 契约: export async function runAssistantStream({ message, items, groups, history = [], customAI = null, config, onEvent = () => {} })
- * 返回: { reply, refs, usedModel, fallback }
  */
 export async function runAssistantStream({
   message,
@@ -193,23 +216,24 @@ export async function runAssistantStream({
   customAI = null,
   config = {},
   onEvent = () => {},
-  fetchImpl = globalThis.fetch
+  fetchImpl = globalThis.fetch,
+  signal = null,
+  timeoutMs = 30000,
+  allowLoopback = true,
+  now = new Date()
 } = {}) {
   const userMsg = String(message || '').trim();
   if (!userMsg) {
     throw new Error('提问内容不能为空');
   }
 
-  const ctx = buildContextSummary(items, groups);
+  const ctx = buildContextSummary(items, groups, now);
+  const resolved = resolveLLMProvider(customAI, config, { allowLoopback });
+  const provider = resolved.ok ? resolved.provider : null;
+  let fallbackReason = resolved.error || '';
 
-  const apiKey = String(customAI?.key || config?.deepseekApiKey || '').trim();
-  const provider = String(customAI?.provider || 'deepseek').trim();
-  const baseUrl = String(customAI?.baseUrl || config?.aiBaseUrl || 'https://api.deepseek.com/v1').trim();
-  const model = String(customAI?.model || config?.aiModel || 'deepseek-flash').trim();
-  const endpoint = resolveEndpoint(baseUrl);
-  const canCallAI = Boolean(endpoint && model && (apiKey || provider === 'ollama') && typeof fetchImpl === 'function');
-
-  if (canCallAI) {
+  if (provider && typeof fetchImpl === 'function') {
+    const timedAbort = createTimedAbort(signal, timeoutMs, '日程助手请求超时');
     try {
       const systemPrompt = [
         '你是「话里有事」的校园日程助手。你只能基于下面提供的真实待办清单回答用户，严禁编造清单里不存在的任务或截止日期。',
@@ -231,84 +255,61 @@ export async function runAssistantStream({
         : [];
 
       const headers = { 'Content-Type': 'application/json' };
-      if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+      if (provider.key) headers.Authorization = `Bearer ${provider.key}`;
 
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 25000);
-      let resp;
-      try {
-        resp = await fetchImpl(endpoint, {
-          method: 'POST',
-          headers,
-          signal: ctrl.signal,
-          body: JSON.stringify({
-            model,
-            stream: true,
-            temperature: 0.3,
-            messages: [
-              { role: 'system', content: systemPrompt },
-              ...trimmedHistory,
-              { role: 'user', content: userMsg.slice(0, 1000) }
-            ]
-          })
-        });
-      } finally {
-        clearTimeout(timer);
-      }
+      const resp = await fetchImpl(provider.endpoint, {
+        method: 'POST',
+        headers,
+        signal: timedAbort.signal,
+        body: JSON.stringify({
+          model: provider.model,
+          stream: true,
+          temperature: 0.3,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            ...trimmedHistory,
+            { role: 'user', content: userMsg.slice(0, 1000) }
+          ]
+        })
+      });
 
       if (!resp.ok) {
         throw new Error(`上游模型返回 HTTP ${resp.status}`);
       }
 
       let fullReply = '';
-      const contentType = String(resp.headers?.get?.('content-type') || '');
-
-      if (contentType.includes('text/event-stream') && resp.body) {
-        const decoder = new TextDecoder();
-        let buf = '';
-        for await (const chunk of resp.body) {
-          buf += typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
-          const lines = buf.split(/\r?\n/);
-          buf = lines.pop() || '';
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line.startsWith('data:')) continue;
-            const payload = line.slice(5).trim();
-            if (!payload || payload === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(payload);
-              const delta = parsed?.choices?.[0]?.delta?.content || '';
-              if (delta) {
-                fullReply += delta;
-                onEvent('delta', { delta });
-              }
-            } catch {
-              // 忽略非 JSON SSE 注释帧
-            }
-          }
+      await consumeOpenAIChatStream(resp, {
+        onContent: (delta) => {
+          fullReply += delta;
+          onEvent('delta', { delta });
         }
-      } else {
-        const json = await resp.json();
-        const text = json?.choices?.[0]?.message?.content || '';
-        if (text) {
-          fullReply = text;
-          onEvent('delta', { delta: text });
-        }
-      }
+      });
 
       if (fullReply.trim()) {
         const refs = pickReferencedItems(fullReply, ctx.indexed, userMsg);
         onEvent('refs', { refs });
-        const result = { reply: fullReply, refs, usedModel: model, fallback: false };
+        const result = { reply: fullReply, refs, usedModel: provider.model, fallback: false };
         onEvent('done', result);
         return result;
       }
-    } catch {
-      // 上游失败或超时，平滑降级至本地规则日程顾问
+      fallbackReason = '上游模型返回内容为空，已切换本地日程顾问';
+    } catch (err) {
+      if (timedAbort.isClientAborted()) {
+        return { reply: '', refs: [], usedModel: provider.model, fallback: false, aborted: true };
+      }
+      const msg = (timedAbort.isTimedOut() || err?.name === 'AbortError')
+        ? '日程助手请求超时'
+        : (err?.message || '上游模型调用失败');
+      fallbackReason = `${msg}，已切换本地日程顾问`;
+    } finally {
+      timedAbort.cleanup();
     }
   }
 
-  // 本地规则兜底路径（按段落模拟流式推送，保持前端 SSE 消费体验一致）
+  // 本地规则兜底路径
+  if (fallbackReason) {
+    onEvent('fallback', { reason: fallbackReason });
+  }
   const local = buildLocalFallbackReply(userMsg, ctx);
   const refs = local.refs.map((x) => ({
     id: x.id,
@@ -317,6 +318,7 @@ export async function runAssistantStream({
     dueDate: x.dueDate,
     deadline: x.deadline,
     state: x.state,
+    groupId: x.groupId,
     groupName: x.groupName
   }));
 
@@ -329,8 +331,9 @@ export async function runAssistantStream({
   const result = {
     reply: local.reply,
     refs,
-    usedModel: 'local-rule',
-    fallback: true
+    usedModel: 'local-rules',
+    fallback: true,
+    fallbackReason
   };
   onEvent('done', result);
   return result;

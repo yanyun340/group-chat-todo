@@ -35,6 +35,10 @@ export function getConfig(overrides = {}) {
     dailyGlobalLimit: num(overrides.dailyGlobalLimit ?? process.env.DAILY_GLOBAL_LIMIT, 100),
     maxTextChars: num(overrides.maxTextChars ?? process.env.MAX_TEXT_CHARS, 6000),
     maxImageBytes: num(overrides.maxImageBytes ?? process.env.MAX_IMAGE_BYTES, 1572864),
-    ingestToken: String(overrides.ingestToken ?? process.env.INGEST_TOKEN ?? '').trim()
+    ingestToken: String(overrides.ingestToken ?? process.env.INGEST_TOKEN ?? '').trim(),
+    trustProxy: overrides.trustProxy !== undefined
+      ? Boolean(overrides.trustProxy)
+      : (process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true'),
+    evalServerSampleSize: num(overrides.evalServerSampleSize ?? process.env.EVAL_SERVER_SAMPLE_SIZE, 6)
   };
 }

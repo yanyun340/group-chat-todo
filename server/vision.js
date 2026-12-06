@@ -1,6 +1,11 @@
 // 话里有事 v2 多模态群聊截图识图管线（deepseek-flash Vision + 逐字转写证据校验）
 import { extractAll } from '../src/rules/extractor.js';
 import { parseAndVerifyAIItems } from '../src/rules/evidence.js';
+import {
+  resolveLLMProvider,
+  createTimedAbort,
+  consumeOpenAIChatStream
+} from './llm.js';
 
 const IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i;
 
@@ -30,36 +35,6 @@ export function validateImageDataUrl(imageDataUrl, maxImageBytes = 1572864) {
   };
 }
 
-function buildEndpoint(baseUrl) {
-  const base = String(baseUrl || '').trim().replace(/\/+$/, '');
-  if (!base) return '';
-  if (/\/chat\/completions$/.test(base)) return base;
-  return `${base}/chat/completions`;
-}
-
-function resolveVisionProvider(customAI, config = {}) {
-  if (customAI && typeof customAI === 'object') {
-    const baseUrl = String(customAI.baseUrl || '').trim();
-    const model = String(customAI.model || '').trim();
-    const key = String(customAI.key || '').trim();
-    const provider = String(customAI.provider || 'custom').trim();
-    if (baseUrl && model && (key || provider === 'ollama')) {
-      return { provider, endpoint: buildEndpoint(baseUrl), model, key, isCustom: true };
-    }
-  }
-  const serverKey = String(config.deepseekApiKey || '').trim();
-  if (serverKey) {
-    return {
-      provider: 'deepseek',
-      endpoint: buildEndpoint(config.aiBaseUrl || 'https://api.deepseek.com/v1'),
-      model: String(config.aiModel || 'deepseek-flash').trim() || 'deepseek-flash',
-      key: serverKey,
-      isCustom: false
-    };
-  }
-  return null;
-}
-
 export function buildVisionPrompt() {
   return [
     '你是「话里有事」的群聊截图多模态待办提取器。',
@@ -76,69 +51,6 @@ export function buildVisionPrompt() {
     '输出格式：',
     '{"transcript":"班长 09:15 明天下午5点前交高数作业\\n...","items":[{"text":"…","deadline":"","source":"…","type":"task","state":"todo","relevant":false,"evidence":"…","reasons":["…"],"reasoning":"…"}]}'
   ].join('\n');
-}
-
-async function consumeVisionStream(res, { onReasoning, onContent }) {
-  const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
-  if (ct.includes('application/json') && !ct.includes('text/event-stream')) {
-    const data = await res.json();
-    const msg = data?.choices?.[0]?.message;
-    if (msg?.reasoning_content) onReasoning(String(msg.reasoning_content));
-    if (msg?.content) onContent(String(msg.content));
-    return;
-  }
-
-  if (!res.body) {
-    const text = await res.text();
-    if (text) onContent(text);
-    return;
-  }
-
-  const decoder = new TextDecoder('utf-8');
-  let buf = '';
-  const processLine = (line) => {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) return;
-    const payload = trimmed.slice(5).trim();
-    if (!payload || payload === '[DONE]') return;
-    let chunk;
-    try { chunk = JSON.parse(payload); } catch { return; }
-    const delta = chunk?.choices?.[0]?.delta;
-    if (!delta) return;
-    if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
-      onReasoning(delta.reasoning_content);
-    }
-    if (typeof delta.content === 'string' && delta.content) {
-      onContent(delta.content);
-    }
-  };
-
-  const reader = typeof res.body.getReader === 'function' ? res.body.getReader() : null;
-  if (reader) {
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += typeof value === 'string' ? value : decoder.decode(value, { stream: true });
-        const lines = buf.split(/\r?\n/);
-        buf = lines.pop() || '';
-        for (const line of lines) processLine(line);
-      }
-    } finally {
-      reader.releaseLock();
-    }
-  } else {
-    for await (const value of res.body) {
-      buf += typeof value === 'string' ? value : decoder.decode(value, { stream: true });
-      const lines = buf.split(/\r?\n/);
-      buf = lines.pop() || '';
-      for (const line of lines) processLine(line);
-    }
-  }
-  buf += decoder.decode();
-  if (buf.trim()) {
-    for (const line of buf.split(/\r?\n/)) processLine(line);
-  }
 }
 
 function extractJSONObject(rawText) {
@@ -160,7 +72,8 @@ export async function runVisionPipeline({
   onEvent = () => {},
   fetchImpl = globalThis.fetch,
   signal = null,
-  timeoutMs = 60000
+  timeoutMs = 60000,
+  allowLoopback = true
 } = {}) {
   const maxBytes = Number(config.maxImageBytes) > 0 ? Number(config.maxImageBytes) : 1572864;
 
@@ -211,10 +124,13 @@ export async function runVisionPipeline({
   };
 
   // Step 2: 视觉模型流式识图
-  const provider = resolveVisionProvider(customAI, config);
-  if (!provider) {
-    return emitVisionFallback('截图识图需要视觉模型 API Key（当前未配置 Key，离线时可复制文字或拖入 .txt/.json 文件）');
+  const resolved = resolveLLMProvider(customAI, config, { allowLoopback });
+  if (!resolved.ok || !resolved.provider) {
+    return emitVisionFallback(
+      resolved.error || '截图识图需要视觉模型 API Key（当前未配置 Key，离线时可复制文字或拖入 .txt/.json 文件）'
+    );
   }
+  const provider = resolved.provider;
 
   onEvent('step', {
     stage: 'llm',
@@ -245,13 +161,7 @@ export async function runVisionPipeline({
   const headers = { 'Content-Type': 'application/json' };
   if (provider.key) headers.Authorization = `Bearer ${provider.key}`;
 
-  const ctrl = new AbortController();
-  const onAbort = () => ctrl.abort(new Error('客户端已断开'));
-  if (signal) {
-    if (signal.aborted) ctrl.abort(new Error('客户端已断开'));
-    else signal.addEventListener('abort', onAbort, { once: true });
-  }
-  const timer = setTimeout(() => ctrl.abort(new Error('视觉模型请求超时')), timeoutMs);
+  const timedAbort = createTimedAbort(signal, timeoutMs, '视觉模型请求超时');
 
   let fullContent = '';
   let thoughtBuf = '';
@@ -269,7 +179,7 @@ export async function runVisionPipeline({
       method: 'POST',
       headers,
       body: JSON.stringify(reqBody),
-      signal: ctrl.signal
+      signal: timedAbort.signal
     });
     if (!res.ok) {
       let detail = '';
@@ -280,7 +190,7 @@ export async function runVisionPipeline({
       throw new Error(`HTTP ${res.status}${detail ? '：' + String(detail).slice(0, 120) : ''}`);
     }
 
-    await consumeVisionStream(res, {
+    await consumeOpenAIChatStream(res, {
       onReasoning: (delta) => {
         sawReasoning = true;
         thoughtBuf += delta;
@@ -302,11 +212,24 @@ export async function runVisionPipeline({
       summary: `${provider.model} 截图识别完成`
     });
   } catch (err) {
-    const msg = err?.name === 'AbortError' ? '视觉模型请求超时' : (err?.message || '视觉模型调用失败');
+    if (timedAbort.isClientAborted()) {
+      return {
+        items: [],
+        transcript: '',
+        dropped: 0,
+        dupes: 0,
+        droppedSamples: [],
+        usedModel: provider.model,
+        fallback: false,
+        aborted: true
+      };
+    }
+    const msg = (timedAbort.isTimedOut() || err?.name === 'AbortError')
+      ? '视觉模型请求超时'
+      : (err?.message || '视觉模型调用失败');
     return emitVisionFallback(`截图识图失败（${msg}），可改用复制文字或拖入 .txt/.json 文件提取`);
   } finally {
-    clearTimeout(timer);
-    if (signal) signal.removeEventListener('abort', onAbort);
+    timedAbort.cleanup();
   }
 
   // Step 3: 转写文本核验 + 逐字原文证据校验

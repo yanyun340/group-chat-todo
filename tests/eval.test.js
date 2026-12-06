@@ -138,7 +138,7 @@ test('runAssistantStream 在无 Key 时自动降级本地规则日程顾问并�
   });
 
   assert.equal(res.fallback, true);
-  assert.equal(res.usedModel, 'local-rule');
+  assert.equal(res.usedModel, 'local-rules');
   assert.match(res.reply, /2026-12-08/);
   assert.ok(res.refs.length >= 3);
   assert.ok(events.some((e) => e.ev === 'delta'));

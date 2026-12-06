@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { loadDotEnv, getConfig } from './env.js';
 import { createStorage } from './storage.js';
 import { createRateLimiter } from './ratelimit.js';
+import { isLoopbackIp, resolveLLMProvider, createTimedAbort } from './llm.js';
 import { sendSSE, runExtractPipeline } from './agent.js';
 import { runVisionPipeline } from './vision.js';
 import { generateICS } from './ics.js';
@@ -49,6 +50,7 @@ const ALLOWED_ROOT_FILES = new Set([
 const ALLOWED_DIRS = new Set(['src']);
 
 function sendJSON(res, status, data) {
+  if (res.writableEnded || res.destroyed) return;
   const body = JSON.stringify(data);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -57,10 +59,24 @@ function sendJSON(res, status, data) {
   res.end(body);
 }
 
-function getClientIp(req) {
-  const xff = req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+function getClientIp(req, trustProxy = false) {
+  if (trustProxy) {
+    const xff = req.headers['x-forwarded-for'];
+    if (typeof xff === 'string' && xff.trim()) {
+      return xff.split(',')[0].trim();
+    }
+  }
   return req.socket?.remoteAddress || '127.0.0.1';
+}
+
+function hasCustomAIInput(customAI) {
+  return Boolean(
+    customAI && typeof customAI === 'object' && (
+      String(customAI.baseUrl || '').trim() ||
+      String(customAI.model || '').trim() ||
+      String(customAI.key || '').trim()
+    )
+  );
 }
 
 async function readBody(req, maxBytes = 2 * 1024 * 1024) {
@@ -98,6 +114,59 @@ function resolveStaticPath(rootDir, pathname) {
   return full;
 }
 
+/**
+ * 合并服务端并发外部写入（/api/ingest 或 /api/mcp），防止前端全量 PUT 覆盖丢失数据。
+ */
+function mergeWorkspaceWithServer(current, payload) {
+  const clientGroups = Array.isArray(payload.groups) ? payload.groups.slice() : [];
+  const clientGroupIds = new Set(clientGroups.map((g) => g && g.id).filter(Boolean));
+  const mergedGroups = clientGroups.slice();
+  for (const g of current.groups || []) {
+    if (g && g.id && !clientGroupIds.has(g.id)) {
+      clientGroupIds.add(g.id);
+      mergedGroups.push(g);
+    }
+  }
+
+  const clientItems = Array.isArray(payload.items) ? payload.items.slice() : [];
+  const deletedSet = new Set(Array.isArray(payload.deletedIds) ? payload.deletedIds.map(String) : []);
+  const clientIds = new Set(clientItems.map((it) => it && String(it.id)).filter(Boolean));
+  const clientKeys = new Set(
+    clientItems.map((it) => (it?.groupId || 'default') + '::' + normalize(it?.text || ''))
+  );
+  const clientSyncedAt = typeof payload.syncedAt === 'number' && Number.isFinite(payload.syncedAt)
+    ? payload.syncedAt
+    : 0;
+
+  let mergedExternal = 0;
+  const extras = [];
+  for (const it of current.items || []) {
+    if (!it || !it.id) continue;
+    const idStr = String(it.id);
+    if (clientIds.has(idStr) || deletedSet.has(idStr)) continue;
+    const key = (it.groupId || 'default') + '::' + normalize(it.text || '');
+    if (clientKeys.has(key)) continue;
+
+    const isExternalOrigin = it.origin === 'ingest' || it.origin === 'mcp';
+    const isNewerThanClient = typeof it.importedAt === 'number' && it.importedAt > clientSyncedAt;
+    if (isExternalOrigin || isNewerThanClient) {
+      clientIds.add(idStr);
+      clientKeys.add(key);
+      extras.push(it);
+      mergedExternal += 1;
+    }
+  }
+
+  return {
+    merged: {
+      ...payload,
+      groups: mergedGroups,
+      items: extras.length ? [...extras, ...clientItems] : clientItems
+    },
+    mergedExternal
+  };
+}
+
 export function createAppServer(options = {}) {
   const rootDir = path.resolve(options.rootDir || DEFAULT_ROOT);
   const config = getConfig(options.config);
@@ -114,16 +183,22 @@ export function createAppServer(options = {}) {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
       const method = (req.method || 'GET').toUpperCase();
+      const ip = getClientIp(req, config.trustProxy);
+      const allowLoopback = isLoopbackIp(ip);
 
       // ---- API 路由 ----
       if (pathname === '/api/health' && method === 'GET') {
-        const ip = getClientIp(req);
         return sendJSON(res, 200, {
           ok: true,
           version: '2.0.0',
           hasServerKey: Boolean(config.deepseekApiKey),
           defaultModel: config.aiModel,
-          quota: limiter.getQuota(ip)
+          quota: limiter.getQuota(ip),
+          limits: {
+            maxTextChars: config.maxTextChars,
+            maxImageBytes: config.maxImageBytes,
+            evalServerSampleSize: config.evalServerSampleSize
+          }
         });
       }
 
@@ -140,8 +215,81 @@ export function createAppServer(options = {}) {
         } catch {
           return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
         }
-        const saved = await storage.write(payload);
-        return sendJSON(res, 200, { ok: true, data: saved });
+
+        const hasBaseRev = Number.isInteger(payload.baseRevision) && payload.baseRevision >= 0;
+        let mergedExternal = 0;
+        const saved = await storage.update((current) => {
+          if (hasBaseRev && (current.revision || 0) > payload.baseRevision) {
+            const r = mergeWorkspaceWithServer(current, payload);
+            mergedExternal = r.mergedExternal;
+            return r.merged;
+          }
+          return payload;
+        });
+        return sendJSON(res, 200, { ok: true, data: saved, mergedExternal });
+      }
+
+      if (pathname === '/api/ai/test' && method === 'POST') {
+        const raw = await readBody(req, 64 * 1024);
+        let payload;
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
+        }
+        const customAI = payload.customAI && typeof payload.customAI === 'object' ? payload.customAI : null;
+        // 测试连接仅测用户填入的配置，绝不借用服务端 Key
+        const resolved = resolveLLMProvider(customAI, { deepseekApiKey: '' }, { allowLoopback });
+        if (!resolved.ok || !resolved.provider) {
+          return sendJSON(res, 400, { ok: false, error: resolved.error || '缺少有效的自定义 AI 配置' });
+        }
+        const provider = resolved.provider;
+        const headers = { 'Content-Type': 'application/json' };
+        if (provider.key) headers.Authorization = `Bearer ${provider.key}`;
+        const body = {
+          model: provider.model,
+          temperature: 0,
+          max_tokens: 24,
+          messages: [
+            { role: 'system', content: '你是连通性测试。只输出一个 json 对象 {"ok":true}。' },
+            { role: 'user', content: '请回复 {"ok":true}' }
+          ]
+        };
+        if (provider.provider !== 'ollama') body.response_format = { type: 'json_object' };
+
+        const timedAbort = createTimedAbort(null, 15000, '连接测试超时');
+        try {
+          const upstream = await fetchImpl(provider.endpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+            signal: timedAbort.signal
+          });
+          if (!upstream.ok) {
+            let detail = '';
+            try {
+              const j = await upstream.json();
+              detail = j?.error?.message || j?.error?.code || '';
+            } catch { /* 非 JSON */ }
+            return sendJSON(res, 502, {
+              ok: false,
+              error: `HTTP ${upstream.status}${detail ? '：' + String(detail).slice(0, 140) : ''}`
+            });
+          }
+          const data = await upstream.json();
+          const content = data?.choices?.[0]?.message?.content;
+          if (!content) {
+            return sendJSON(res, 502, { ok: false, error: '模型返回内容为空' });
+          }
+          return sendJSON(res, 200, { ok: true, model: provider.model });
+        } catch (err) {
+          const msg = (timedAbort.isTimedOut() || err?.name === 'AbortError')
+            ? '连接测试超时'
+            : (err?.message || '上游请求失败');
+          return sendJSON(res, 502, { ok: false, error: msg });
+        } finally {
+          timedAbort.cleanup();
+        }
       }
 
       if (pathname === '/api/extract/stream' && method === 'POST') {
@@ -157,10 +305,7 @@ export function createAppServer(options = {}) {
           return sendJSON(res, 400, { ok: false, error: '群聊内容不能为空' });
         }
         const groupId = String(payload.groupId || 'default').trim() || 'default';
-        const customAI = payload.customAI && typeof payload.customAI === 'object' ? payload.customAI : null;
-        const hasValidCustomAI = Boolean(
-          customAI && customAI.baseUrl && customAI.model && (customAI.key || customAI.provider === 'ollama')
-        );
+        const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
 
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -169,11 +314,9 @@ export function createAppServer(options = {}) {
           'X-Accel-Buffering': 'no'
         });
 
-        const ip = getClientIp(req);
-        let quotaRemaining = limiter.getQuota(ip).ipRemaining;
-
+        let quotaRemaining = null;
         // 仅在使用服务端 Key 时消耗免费体验额度；用户自填 Key 不受服务端限流
-        if (!hasValidCustomAI && config.deepseekApiKey) {
+        if (!customAI && config.deepseekApiKey) {
           const check = limiter.consume(ip);
           quotaRemaining = check.quota.ipRemaining;
           if (!check.allowed) {
@@ -217,21 +360,25 @@ export function createAppServer(options = {}) {
         const result = await runExtractPipeline({
           text,
           groupId,
-          customAI: hasValidCustomAI ? customAI : null,
+          customAI,
           config,
           fetchImpl,
           signal: abortCtrl.signal,
+          allowLoopback,
           onEvent: (event, data) => sendSSE(res, event, data)
         });
 
-        sendSSE(res, 'done', {
-          total: result.items.length,
-          dropped: result.dropped,
-          dupes: result.dupes,
-          usedModel: result.usedModel,
-          fallback: result.fallback,
-          quotaRemaining
-        });
+        if (!result.aborted) {
+          sendSSE(res, 'done', {
+            total: result.items.length,
+            dropped: result.dropped,
+            dupes: result.dupes,
+            usedModel: result.usedModel,
+            fallback: result.fallback,
+            truncated: Boolean(result.prefilterStats?.truncated),
+            quotaRemaining
+          });
+        }
         res.end();
         return;
       }
@@ -250,10 +397,7 @@ export function createAppServer(options = {}) {
           return sendJSON(res, 400, { ok: false, error: '缺少截图数据 imageDataUrl' });
         }
         const groupId = String(payload.groupId || 'default').trim() || 'default';
-        const customAI = payload.customAI && typeof payload.customAI === 'object' ? payload.customAI : null;
-        const hasValidCustomAI = Boolean(
-          customAI && customAI.baseUrl && customAI.model && (customAI.key || customAI.provider === 'ollama')
-        );
+        const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
 
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -262,10 +406,8 @@ export function createAppServer(options = {}) {
           'X-Accel-Buffering': 'no'
         });
 
-        const ip = getClientIp(req);
-        let quotaRemaining = limiter.getQuota(ip).ipRemaining;
-
-        if (!hasValidCustomAI && config.deepseekApiKey) {
+        let quotaRemaining = null;
+        if (!customAI && config.deepseekApiKey) {
           const check = limiter.consume(ip);
           quotaRemaining = check.quota.ipRemaining;
           if (!check.allowed) {
@@ -292,22 +434,25 @@ export function createAppServer(options = {}) {
         const result = await runVisionPipeline({
           imageDataUrl,
           groupId,
-          customAI: hasValidCustomAI ? customAI : null,
+          customAI,
           config,
           fetchImpl,
           signal: abortCtrl.signal,
+          allowLoopback,
           onEvent: (event, data) => sendSSE(res, event, data)
         });
 
-        sendSSE(res, 'done', {
-          total: result.items.length,
-          dropped: result.dropped,
-          dupes: result.dupes,
-          usedModel: result.usedModel,
-          fallback: result.fallback,
-          transcript: result.transcript,
-          quotaRemaining
-        });
+        if (!result.aborted) {
+          sendSSE(res, 'done', {
+            total: result.items.length,
+            dropped: result.dropped,
+            dupes: result.dupes,
+            usedModel: result.usedModel,
+            fallback: result.fallback,
+            transcript: result.transcript,
+            quotaRemaining
+          });
+        }
         res.end();
         return;
       }
@@ -407,51 +552,60 @@ export function createAppServer(options = {}) {
           return sendJSON(res, 413, { ok: false, error: `推送文本超过上限（最多 ${config.maxTextChars} 字）` });
         }
 
-        const store = await storage.read();
         const reqGroupId = typeof payload.groupId === 'string' ? payload.groupId.trim() : '';
-        const targetGroup = store.groups.find((g) => g.id === reqGroupId) || store.groups[0];
-        const targetGroupId = targetGroup ? targetGroup.id : 'default';
         const fallbackSource = typeof payload.source === 'string' ? payload.source.trim().slice(0, 40) : '';
         const now = Date.now();
-
         const local = extractAll(text);
-        const extracted = local.items.map((it) => ({
-          ...it,
-          groupId: targetGroupId,
-          source: it.source || fallbackSource,
-          origin: 'ingest',
-          importedAt: now
-        }));
-        ensureDueDates(extracted, now);
 
-        const known = new Set(
-          store.items.map((it) => (it.groupId || 'default') + '::' + normalize(it.text || ''))
-        );
-        const addedItems = [];
+        let targetGroupId = 'default';
+        let extractedCount = 0;
+        let addedItems = [];
         let skipped = 0;
-        for (const it of extracted) {
-          const key = targetGroupId + '::' + normalize(it.text || '');
-          if (known.has(key)) {
-            skipped++;
-            continue;
-          }
-          known.add(key);
-          store.items.push(it);
-          addedItems.push(it);
-        }
 
-        if (targetGroup) {
-          const existing = (targetGroup.rawChat || '').trim();
-          targetGroup.rawChat = existing ? `${existing}\n${text.trim()}` : text.trim();
-          targetGroup.updatedAt = now;
-        }
-        store.importedAt = now;
-        const saved = await storage.write(store);
+        const saved = await storage.update((store) => {
+          const targetGroup = store.groups.find((g) => g.id === reqGroupId) || store.groups[0];
+          targetGroupId = targetGroup ? targetGroup.id : 'default';
+
+          const extracted = local.items.map((it) => ({
+            ...it,
+            groupId: targetGroupId,
+            source: it.source || fallbackSource,
+            origin: 'ingest',
+            importedAt: now
+          }));
+          ensureDueDates(extracted, now);
+          extractedCount = extracted.length;
+
+          const known = new Set(
+            store.items.map((it) => (it.groupId || 'default') + '::' + normalize(it.text || ''))
+          );
+          addedItems = [];
+          skipped = 0;
+          for (const it of extracted) {
+            const key = targetGroupId + '::' + normalize(it.text || '');
+            if (known.has(key)) {
+              skipped++;
+              continue;
+            }
+            known.add(key);
+            store.items.push(it);
+            addedItems.push(it);
+          }
+
+          if (targetGroup) {
+            const existing = (targetGroup.rawChat || '').trim();
+            targetGroup.rawChat = existing ? `${existing}\n${text.trim()}` : text.trim();
+            targetGroup.updatedAt = now;
+          }
+          store.importedAt = now;
+          return store;
+        });
 
         return sendJSON(res, 200, {
           ok: true,
           groupId: targetGroupId,
-          extracted: extracted.length,
+          revision: saved.revision,
+          extracted: extractedCount,
           added: addedItems.length,
           skipped,
           dedupedInBatch: local.deduped,
@@ -470,37 +624,104 @@ export function createAppServer(options = {}) {
         }
 
         const mode = ['rule', 'ai', 'both'].includes(payload.mode) ? payload.mode : 'rule';
-        const customAI = payload.customAI && typeof payload.customAI === 'object' ? payload.customAI : null;
-        const hasValidCustomAI = Boolean(
-          customAI && customAI.baseUrl && customAI.model && (customAI.key || customAI.provider === 'ollama')
-        );
+        const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
+
+        if (customAI) {
+          const check = resolveLLMProvider(customAI, { deepseekApiKey: '' }, { allowLoopback });
+          if (!check.ok) {
+            return sendJSON(res, 400, { ok: false, error: check.error || '自定义 AI 配置不合法' });
+          }
+        }
 
         let extractAI = null;
+        let aiSampleLimit = 0;
+        let aiConcurrency = 1;
+        let notice = '';
+        let quotaExhausted = false;
+
         if (mode === 'ai' || mode === 'both') {
-          const ip = getClientIp(req);
-          let allowServerAI = Boolean(config.deepseekApiKey);
-          if (!hasValidCustomAI && allowServerAI) {
-            const check = limiter.consume(ip);
-            if (!check.allowed) {
-              allowServerAI = false;
+          if (customAI) {
+            // 用户自填自有 Key：跑全量 36 条（3 并发提速）
+            aiSampleLimit = 0;
+            aiConcurrency = 3;
+            extractAI = async (chat) => runExtractPipeline({
+              text: chat,
+              groupId: 'eval',
+              customAI,
+              config,
+              fetchImpl,
+              allowLoopback
+            });
+          } else if (config.deepseekApiKey) {
+            // 方案 A：服务端免费体验 Key 抽样运行（最多 evalServerSampleSize 条且按实际调用扣额）
+            const q = limiter.getQuota(ip);
+            const allowedSlots = Math.min(config.evalServerSampleSize, q.ipRemaining, q.globalRemaining);
+            if (allowedSlots <= 0) {
+              quotaExhausted = true;
+              notice = '今日免费体验额度已用完，已仅返回全量本地规则评测；填入自有 API Key 可运行全量 36 条 AI 对比。';
+            } else {
+              aiSampleLimit = allowedSlots;
+              aiConcurrency = 2;
+              notice = `免费体验模式已按 9 大场景代表性抽样 ${allowedSlots} 条运行 AI 对比（按实际调用扣减额度）；填入自有 API Key 可解锁全量 36 条对比。`;
+              extractAI = async (chat) => {
+                const check = limiter.consume(ip);
+                if (!check.allowed) {
+                  return runExtractPipeline({
+                    text: chat,
+                    groupId: 'eval',
+                    customAI: null,
+                    config: { ...config, deepseekApiKey: '' },
+                    fetchImpl,
+                    allowLoopback
+                  });
+                }
+                return runExtractPipeline({
+                  text: chat,
+                  groupId: 'eval',
+                  customAI: null,
+                  config,
+                  fetchImpl,
+                  allowLoopback
+                });
+              };
             }
+          } else {
+            // 无服务端 Key 且无自定义 Key：允许优雅降级本地规则运行
+            aiSampleLimit = config.evalServerSampleSize;
+            notice = '当前未配置 API Key，AI 管线已自动降级为本地规则演示；填入自有 API Key 可运行全量 36 条真实 AI 对比。';
+            extractAI = async (chat) => runExtractPipeline({
+              text: chat,
+              groupId: 'eval',
+              customAI: null,
+              config: { ...config, deepseekApiKey: '' },
+              fetchImpl,
+              allowLoopback
+            });
           }
-          const evalConfig = allowServerAI ? config : { ...config, deepseekApiKey: '' };
-          extractAI = async (chat) => runExtractPipeline({
-            text: chat,
-            groupId: 'eval',
-            customAI: hasValidCustomAI ? customAI : null,
-            config: evalConfig,
-            fetchImpl
-          });
+        }
+
+        const effectiveMode = (mode === 'both' && quotaExhausted) ? 'rule' : mode;
+        if (effectiveMode === 'ai' && quotaExhausted) {
+          return sendJSON(res, 429, { ok: false, error: notice, quotaExhausted: true, quota: limiter.getQuota(ip) });
         }
 
         const result = await runBenchmark({
-          mode,
+          mode: effectiveMode,
           benchmarkPath: path.join(rootDir, 'eval', 'benchmark.json'),
-          extractAI
+          extractAI: effectiveMode === 'rule' ? null : extractAI,
+          aiSampleLimit,
+          aiConcurrency
         });
-        return sendJSON(res, 200, { ok: true, data: result });
+        return sendJSON(res, 200, {
+          ok: true,
+          data: {
+            ...result,
+            requestedMode: mode,
+            notice,
+            quotaExhausted,
+            quota: limiter.getQuota(ip)
+          }
+        });
       }
 
       if (pathname === '/api/assistant/chat' && method === 'POST') {
@@ -527,14 +748,10 @@ export function createAppServer(options = {}) {
           ? allItems
           : allItems.filter((it) => it && (it.groupId || 'default') === groupId);
         const history = Array.isArray(payload.history) ? payload.history : [];
-        const customAI = payload.customAI && typeof payload.customAI === 'object' ? payload.customAI : null;
-        const hasValidCustomAI = Boolean(
-          customAI && customAI.baseUrl && customAI.model && (customAI.key || customAI.provider === 'ollama')
-        );
+        const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
 
         let assistantConfig = config;
-        if (!hasValidCustomAI && config.deepseekApiKey) {
-          const ip = getClientIp(req);
+        if (!customAI && config.deepseekApiKey) {
           const check = limiter.consume(ip);
           if (!check.allowed) {
             assistantConfig = { ...config, deepseekApiKey: '' };
@@ -548,14 +765,19 @@ export function createAppServer(options = {}) {
           'X-Accel-Buffering': 'no'
         });
 
+        const abortCtrl = new AbortController();
+        req.on('close', () => abortCtrl.abort());
+
         await runAssistantStream({
           message,
           items: scopedItems,
           groups,
           history,
-          customAI: hasValidCustomAI ? customAI : null,
+          customAI,
           config: assistantConfig,
           fetchImpl,
+          signal: abortCtrl.signal,
+          allowLoopback,
           onEvent: (event, data) => sendSSE(res, event, data)
         });
         res.end();
@@ -579,15 +801,19 @@ export function createAppServer(options = {}) {
           storage,
           extractFn: async (text, opts = {}) => {
             if (config.deepseekApiKey) {
-              return runExtractPipeline({
-                text,
-                groupId: opts.groupId || 'default',
-                config,
-                fetchImpl
-              });
+              const check = limiter.consume(ip);
+              if (check.allowed) {
+                return runExtractPipeline({
+                  text,
+                  groupId: opts.groupId || 'default',
+                  config,
+                  fetchImpl,
+                  allowLoopback
+                });
+              }
             }
             const local = extractAll(text);
-            return { items: local.items, dupes: local.deduped || 0, dropped: 0, usedModel: 'local-rule', fallback: true };
+            return { items: local.items, dupes: local.deduped || 0, dropped: 0, usedModel: 'local-rules', fallback: true };
           },
           digestFn: generateDigest
         });
@@ -641,6 +867,13 @@ export function createAppServer(options = {}) {
         res.end(buf);
       }
     } catch (err) {
+      if (res.headersSent) {
+        if (!res.writableEnded && !res.destroyed) {
+          sendSSE(res, 'fallback', { reason: err?.message || '服务器内部错误' });
+          res.end();
+        }
+        return;
+      }
       const status = err && err.status ? err.status : 500;
       sendJSON(res, status, { ok: false, error: err?.message || '服务器内部错误' });
     }
