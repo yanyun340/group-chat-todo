@@ -1,0 +1,213 @@
+# 「话里有事」国赛 v2 实施计划（多会话共享活文档）
+
+> **所有 AI 会话必读**：本文件是「话里有事」参加第九届传智杯 AI 创新应用挑战赛（国赛，截止 **2026-12-27 15:00**）的**唯一实时执行蓝图**。
+> 任意新会话开始工作前，请先阅读本文件的 **§1 里程碑看板**、**§2 多会话防冲突协议** 和 **§4 共享接口契约**；完成本轮工作后，必须更新看板状态与 **§7 会话交接日志**。
+
+---
+
+## 1. 实时里程碑看板（Live Status）
+
+| 里程碑 | 目标范围 | 计划周期 | 归属目录/主要文件 | 当前状态 | 负责会话 / Commit |
+|---|---|---|---|---|---|
+| **阶段 0** | 落盘 `docs/V2-PLAN.md`，更新 `PRD.md` / `AGENTS.md` | 12/06 | `docs/V2-PLAN.md`, `PRD.md`, `AGENTS.md` | `done` | 初始化会话 |
+| **M1** | 前端 ES Modules 拆解（拆 `app.js`）+ 零依赖 Node.js 后端骨架 + 多群持久化 + 回归测试 | 12/06 – 12/07 | `package.json`, `.env.example`, `src/**`, `server/index.js`, `server/storage.js`, `server/ratelimit.js`, `tests/rules.test.js` | `pending` | — |
+| **M2** | 三步流式 Agent 管线（规则预筛 → SSE 思考流 → 逐字证据校验与幻觉拦截）+ 前端流式管线 UI | 12/08 – 12/10 | `server/agent.js`, `src/rules/evidence.js`, `src/ui/pipeline.js`, `tests/evidence.test.js` | `pending` | — |
+| **M3** | 多模态群聊截图识别（`deepseek-flash` Vision `Ctrl+V`/拖拽）+ `.txt`/`.json` 文件拖入 | 12/11 – 12/12 | `server/vision.js`, `src/ui/ingest.js` | `pending` | — |
+| **M4** | 日程闭环：`.ics` 导出 + 冲突扎堆提醒 + 一键行动简报 Markdown + `POST /api/ingest` Webhook | 12/13 – 12/14 | `server/ics.js`, `server/digest.js`, `src/ui/calendar.js`, `tests/server-api.test.js` | `pending` | — |
+| **M5** | 自然语言日程助手 + 轻量 MCP Server（`server/mcp.js`）+ 规则 vs AI 自动化评测面板 | 12/15 – 12/17 | `server/assistant.js`, `server/mcp.js`, `server/eval.js`, `eval/benchmark.json`, `src/ui/assistant.js`, `src/ui/eval.js`, `tests/mcp.test.js` | `pending` | — |
+| **Phase 2** | 云端部署（Zeabur/Render/Railway，10 元封顶子 Key + 限流）+ 更新 `README.md` + 3+ 条 v2 Prompt 链 + ≤30 页 PDF | 12/18 – 12/22 | `README.md`, `docs/prompt-log/*`, `submission/*` | `pending` | — |
+| **Phase 3** | 录剪 5–8 分钟 1080p 演示视频（含 ≥2 分钟真实 AI 协同录屏）+ 全量终验 + 提前 1 天提交 | 12/23 – 12/26 | 视频成片与提交包 | `pending` | — |
+
+> **状态约定**：`pending`（待开始） / `in_progress`（进行中，必须写明当前会话标识防止重复开发） / `blocked`（阻塞，需在交接日志说明原因） / `done`（已完成并通过验证）。
+
+---
+
+## 2. 多会话协作与防冲突协议（Multi-Session Protocol）
+
+1. **接单先占坑**：开始执行某个里程碑前，先将 §1 看板对应行状态改为 `in_progress`，避免其他会话重复修改同一模块。
+2. **目录所有权隔离**：
+   - M1 必须最先串行完成（它是后续 M2–M5 的公共底座）。
+   - M1 完成后，可按以下安全边界**多会话并行**：
+     - 并发槽 A：`server/agent.js` + `src/ui/pipeline.js`（M2）
+     - 并发槽 B：`server/ics.js` + `server/digest.js`（M4 纯后端逻辑）
+     - 并发槽 C：`eval/benchmark.json` + `tests/`（M5 评测集）
+   - 共享入口文件（`index.html`、`styles.css`、`src/main.js`、`server/index.js`）同一时间只能由**一个会话**修改，改完立刻提交 Git。
+3. **契约优先**：严格遵守 §4 接口契约与数据结构；如需扩展字段或接口，先更新本文件 §4 并通知/记录，再改代码。
+4. **交付闭环**：每个里程碑结束前必须：
+   - 运行 `npm test` 全部通过；
+   - 启动 `npm start` 在浏览器里实际打开截图验收（含纸白/牛皮纸双主题检查）；
+   - 做细粒度 Git Commit（禁止把多个里程碑压成一次提交，保留国赛 25% 演进链路证据）；
+   - 更新 §1 看板与 §7 会话交接日志；
+   - 关键里程碑（M1 拆解、M2 流式幻觉拦截、M3 多模态）顺手沉淀完整 Prompt 链至 `docs/prompt-log/`。
+
+---
+
+## 3. 核心架构与不可逾越的红线
+
+### 3.1 轻量全栈架构
+- **前端**：纯原生 ES Modules（`src/`），零构建步骤，100% 保留 Neo-brutalism 视觉、双主题、`bg-shader.js` WebGL 着色器与全部微交互。
+- **后端**：**零外部 npm 运行时依赖**的 Node.js 服务（本机 Node `v24.21.0`，仅用 `node:http`、`node:fs/promises`、`node:path`、`node:crypto`、原生 `fetch`、`node:test`）。评委 `git clone` 后无需 `npm install`，直接 `npm start` 10 秒复现。
+- **离线降级**：不配置 Key、断网或线上限额用尽时，无缝降级为本地规则引擎，绝不报错瘫痪。
+
+### 3.2 合规与安全红线
+- **严禁**逆向/读取/解密本机微信数据库；所有样本与评测集坚持 **100% 合成数据**。
+- **严禁**把任何 API Key 写进代码、仓库或导出文件（提交前自检 `git grep -n "sk-"` 为空）。
+- **不做假回放**：线上免费体验依靠后端独立预付费 10 元封顶子 Key + 硬熔断限流实现；本地无 Key 时诚实走本地规则。
+
+---
+
+## 4. 跨会话共享接口契约（Contract Locks）
+
+### 4.1 数据结构（向下兼容省赛 v1）
+
+**GroupWorkspace（多群空间）**
+```json
+{
+  "id": "default",
+  "name": "默认群聊",
+  "tag": "班级群",
+  "rawChat": "",
+  "createdAt": 1765000000000,
+  "updatedAt": 1765000000000
+}
+```
+
+**TodoItem（在省赛字段基础上增量扩展）**
+- 保留省赛全量字段：`id`, `text`, `cleanText`, `source`, `rawLine`, `lineNo`, `deadline`, `dueDate`, `manualDue`, `status`, `kind`, `related`, `reasons`, `highlights`, `conditions`, `done`, `createdAt`, `ai`, `evidence`。
+- v2 新增字段（均有默认值以兼容旧备份）：
+  - `groupId`: `string`（默认 `"default"`）
+  - `origin`: `"rule" | "ai-text" | "ai-vision" | "manual" | "ingest"`
+  - `reasoning`: `string`（可选，AI 简短判定说明）
+
+### 4.2 后端 REST & SSE 端点契约
+
+| 端点 | 方法 | 请求 / 响应约定 |
+|---|---|---|
+| `/api/health` | `GET` | `{ ok, version, hasServerKey, defaultModel, quota: { ipRemaining, ipLimit, globalRemaining, globalLimit } }` |
+| `/api/workspaces` | `GET` | `{ activeGroupId, groups: GroupWorkspace[], items: TodoItem[] }` |
+| `/api/workspaces` | `PUT` | 全量或增量同步保存 `{ activeGroupId, groups, items }` 到 `data/store.json` |
+| `/api/extract/stream` | `POST` (SSE) | 请求 `{ text, groupId, customAI? }`；SSE 事件：`step` / `thought` / `item` / `hallucination` / `done` / `fallback` |
+| `/api/extract/vision` | `POST` (SSE) | 请求 `{ imageDataUrl, groupId, customAI? }`；走 `deepseek-flash` 识图并输出同格式 SSE |
+| `/api/assistant/chat` | `POST` (SSE) | 请求 `{ message, groupId?, history?, customAI? }`；推送 `delta` / `refs` / `done` |
+| `/api/digest` | `POST` | 请求 `{ scope: "today"|"week"|"all", groupId? }`；返回 `{ markdown, stats }` |
+| `/api/export/ics` | `POST` | 请求 `{ itemIds?, groupId? }`；返回 `text/calendar; charset=utf-8` 附件 |
+| `/api/ingest` | `POST` | Header `Authorization: Bearer <INGEST_TOKEN>`（本地可免）；Body `{ text, groupId?, source? }`；入库并返回提取摘要 |
+| `/api/eval/run` | `POST` | 请求 `{ mode: "rule"|"ai"|"both", customAI? }`；跑 `eval/benchmark.json` 返回对比指标 |
+| `/api/mcp` | `POST` | HTTP JSON-RPC 2.0 MCP 入口（与 `server/mcp.js` stdio 共用工具实现） |
+
+### 4.3 SSE 事件载荷标准（M2 / M3 统一格式）
+```text
+event: step
+data: {"stage":"prefilter","status":"done","summary":"扫描 14 行 → 筛除 5 条闲聊/取消，保留 9 条候选"}
+
+event: thought
+data: {"delta":"正在分析「明天下午5点前交高数作业」…"}
+
+event: item
+data: {"item":{...TodoItem}}
+
+event: hallucination
+data: {"dropped":1,"samples":["AI编造但原文不存在的片段"]}
+
+event: done
+data: {"total":8,"dropped":1,"usedModel":"deepseek-flash","quotaRemaining":7}
+
+event: fallback
+data: {"reason":"未配置 API Key / 今日免费体验额度已用完，已自动切回本地规则引擎"}
+```
+
+### 4.4 轻量 MCP 工具契约（`server/mcp.js`）
+- `list_todos({ groupId?, status?, fromDate?, toDate? })`
+- `extract_from_text({ text, groupId? })`
+- `update_todo({ id, done?, dueDate? })`
+- `generate_digest({ scope?, groupId? })`
+
+### 4.5 模型与环境变量契约（`.env.example`）
+```env
+PORT=3000
+DEEPSEEK_API_KEY=
+AI_BASE_URL=https://api.deepseek.com/v1
+AI_MODEL=deepseek-flash
+DAILY_IP_LIMIT=8
+DAILY_GLOBAL_LIMIT=100
+MAX_TEXT_CHARS=6000
+MAX_IMAGE_BYTES=1572864
+INGEST_TOKEN=
+```
+
+---
+
+## 5. 目标目录结构
+
+```text
+group-chat-todo/
+├── index.html                  # 主页面（ESM 入口）
+├── styles.css                  # Neo-brutalism 语义色层与组件样式
+├── bg-shader.js                # WebGL 背景着色器
+├── package.json                # 零外部依赖，start / test / mcp 脚本
+├── .env.example                # 环境变量模板（真实 .env 不入库）
+├── sample-chat.txt             # 合成群聊样本
+├── PRD.md                      # 需求边界与验收标准（v2）
+├── AGENTS.md                   # AI 协作者规则
+├── src/                        # 前端原生 ES Modules（拆自原 3469 行 app.js）
+│   ├── main.js                 # 应用启动与事件装配
+│   ├── rules/
+│   │   ├── constants.js        # 词表、正则、标签规则
+│   │   ├── dates.js            # 日期解析与锚定
+│   │   ├── extractor.js        # 行解析、拆条、规则提取
+│   │   └── evidence.js         # 逐字原文证据校验与幻觉拦截（前后端共用）
+│   ├── store/
+│   │   └── state.js            # 多群状态管理、服务端同步、localStorage 兜底、备份/恢复
+│   ├── ai/
+│   │   └── client.js           # SSE 流式消费、自定义模型配置与直连回退
+│   └── ui/
+│       ├── list.js             # 待办台、多选、拖拽排序、垃圾桶与撤销
+│       ├── detail.js           # 解析面板、高亮、打开原文、排期与转正
+│       ├── calendar.js         # 月历、冲突提醒、手动添加、.ics 导出入口
+│       ├── pipeline.js         # 三步流式 Agent 进度与思考可视化卡片
+│       ├── ingest.js           # 截图 Ctrl+V 压缩粘贴与 .txt/.json 拖入
+│       ├── assistant.js        # 自然语言日程助手抽屉
+│       ├── eval.js             # 规则 vs AI 评测对比面板
+│       └── theme.js            # 双主题圆形展开与开屏控制
+├── server/                     # 零外部依赖 Node.js 后端
+│   ├── index.js                # HTTP 静态托管 + API 路由
+│   ├── storage.js              # 多群 JSON 持久化（data/store.json）
+│   ├── ratelimit.js            # 单 IP / 全局每日额度熔断
+│   ├── agent.js                # 三步流式 Agent 编排
+│   ├── vision.js               # deepseek-flash 多模态识图
+│   ├── assistant.js            # 自然语言日程助手
+│   ├── ics.js                  # RFC 5545 .ics 生成器
+│   ├── digest.js               # 行动简报 Markdown 生成器
+│   ├── eval.js                 # 评测运行器
+│   └── mcp.js                  # 轻量 JSON-RPC 2.0 MCP Server
+├── eval/
+│   └── benchmark.json          # 30–40 条纯合成标注评测集
+├── tests/                      # node --test 自动化测试套件
+│   ├── rules.test.js
+│   ├── evidence.test.js
+│   ├── server-api.test.js
+│   └── mcp.test.js
+└── docs/
+    ├── V2-PLAN.md              # 本文件（多会话共享活文档）
+    └── prompt-log/             # 省赛 4 条 + 国赛新增 3+ 条完整 Prompt 链
+```
+
+---
+
+## 6. 验收清单（每里程碑核验）
+
+- [ ] **省赛 10 条核心回归**：正常提取与依据、重复合并、标记完成与筛选、刷新保留、空输入、无待办、追加提取、日历落点、手动排期、备份恢复。
+- [ ] **M1**：`npm start` 零 `npm install` 启动；`app.js` 拆解完毕且 `npm test` 通过；多群切换与服务端持久化生效。
+- [ ] **M2**：三步流式 SSE 思考过程实时可见；造假幻觉被确定性拦截并计数；断网/无 Key/超限自动平滑降级本地规则。
+- [ ] **M3**：`Ctrl+V` 粘贴合成群聊截图可识别提取并校验原文证据；拖入 `.txt`/`.json` 正常解析。
+- [ ] **M4**：`.ics` 文件可导入系统日历；同日扎堆冲突高亮；一键生成行动简报 Markdown 可复制；`/api/ingest` Webhook 实测可用。
+- [ ] **M5**：日程助手基于当前待办流式回答；`server/mcp.js` 通过 JSON-RPC 2.0 工具调用测试；评测面板输出规则 vs AI 量化指标。
+- [ ] **Phase 2 & 3**：线上 HTTPS 可用且 10 元封顶子 Key + 限流生效；`git grep -n "sk-"` 为空；PDF ≤30 页；视频 5–8 分钟 1080p 含 ≥2 分钟真实 AI 协同录屏。
+
+---
+
+## 7. 会话交接日志（Handoff Log）
+
+| 日期时间 | 会话摘要 | 完成内容 | 下一步接力点 | Commit |
+|---|---|---|---|---|
+| 2026-12-06 10:29 | 初始化规划会话 | 完成 `/grill-me` 决策对齐与 `/plan` 审批，创建 `docs/V2-PLAN.md` 共享活文档 | 启动 **M1**（前端 ES Modules 拆解 + 零依赖 Node.js 后端骨架） | 待提交 |
