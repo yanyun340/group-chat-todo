@@ -10,14 +10,20 @@
 ## 先读什么（按顺序）
 1. `docs/V2-PLAN.md` —— **多会话共享活文档**（实时里程碑看板、防冲突目录锁、REST/SSE/MCP 接口契约、交接日志）。每次开工前先看看板占坑，收工前必须更新看板和交接日志。
 2. `PRD.md` —— 需求边界和验收标准。
-3. `index.html` / `styles.css` / `bg-shader.js` / `src/**`（M1 拆解前为 `app.js`）/ `server/**` —— 现有实现。
+3. `index.html` / `styles.css` / `bg-shader.js` / `src/**` / `server/**` —— 现有实现。
 4. `sample-chat.txt` 与 `eval/benchmark.json` —— 合成群聊样本与评测集，不要编造真实群聊隐私数据。
 
 ## 可以改哪里
-- 前端代码按领域拆放在 `src/`（`rules/`、`store/`、`ai/`、`ui/`、`main.js`）；M1 拆解完成前仍在 `app.js`。
+- 前端代码按领域拆放在 `src/`（`rules/`、`store/`、`ai/`、`ui/`、`main.js`）。
 - 后端代码放在 `server/`（纯原生 Node.js ESM，禁止引入重型第三方运行时依赖）。
 - 主题颜色只改 `styles.css` 的语义层和 `:root[data-theme="kraft"]` 映射，组件规则不要直接写死色值；背景色在 `bg-shader.js` 里同步。
 - 自动化测试放在 `tests/`，使用原生 `node --test`（`npm test`）。
+
+## 核心架构护栏（不可破坏的单一权威源）
+- **模型与安全统一收口**：后端所有上游模型调用必须走 `server/llm.js`（`resolveLLMProvider` + `validateBaseUrl` + `createTimedAbort`）；传入 `customAI`（即便 Ollama 留空 Key）时**严禁**回落借用服务端 `DEEPSEEK_API_KEY`；默认模型保持 `deepseek-flash`（DeepSeek 4 Flash），本地降级标识统一为 `local-rules`。
+- **限流与防刷全覆盖**：凡可能消耗服务端 Key 的接口（`/api/extract/*`、`/api/assistant/chat`、`/api/mcp`、`/api/eval/run`）必须接入 `ratelimit.js`；评测面板走**方案 A**（自有 Key 全量 36 条，服务端免费体验抽样控额并按次扣减）。
+- **SSE 与持久化稳定性**：SSE 路由外层异常必须先检查 `res.headersSent`；`data/store.json` 读写修改统一走 `server/storage.js` 的串行 `storage.update` 与 `revision`/`baseRevision` 合并机制，避免前端全量 `PUT` 覆盖 `/api/ingest` 与 `/api/mcp` 的外部写入。
+- **前后端契约一致**：提取 Prompt 唯一源为 `src/rules/prompts.js`，前端 SSE 解析统一复用 `consumeSSEStream`；文本上限以 `/api/health` 的 `limits.maxTextChars` 为准；排期来源字段统一 `dueDateSource`（向下兼容 `manualDue`）；动态 HTML 属性（如 `data-id`）必须 `escapeHTML`，选择器查询必须 `CSS.escape`。
 
 ## 怎么检查
 - 先跑 `npm test` 保证单元测试、证据校验、API 与 MCP 测试全部通过。
