@@ -259,3 +259,56 @@ test('M5 路由集成：/api/eval/run、/api/assistant/chat (SSE) 与 /api/mcp (
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('公网多访客隔离：不同 X-Workspace-Id 互不可见且拦截非法路径 ID', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hlgs-ws-iso-'));
+  const dataFile = path.join(tmpDir, 'store.json');
+  const { server } = createAppServer({ dataFile, config: { deepseekApiKey: '' } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 访客 A 写入一条私有待办
+    const putA = await fetch(`${base}/api/workspaces`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': 'ws_visitor_alpha_001' },
+      body: JSON.stringify({
+        groups: [{ id: 'default', name: '默认群聊', tag: '班级群', rawChat: 'A 的群聊' }],
+        activeGroupId: 'default',
+        items: [{ id: 'a1', groupId: 'default', text: '访客 A 专属待办', state: 'todo', done: false }]
+      })
+    });
+    assert.equal(putA.status, 200);
+
+    // 访客 B 读取应为空，不串到 A 的待办
+    const getB = await fetch(`${base}/api/workspaces`, {
+      headers: { 'X-Workspace-Id': 'ws_visitor_beta_002' }
+    });
+    assert.equal(getB.status, 200);
+    const dataB = await getB.json();
+    assert.equal(dataB.items.length, 0);
+
+    // 访客 A 自己读取可完整恢复
+    const getA = await fetch(`${base}/api/workspaces`, {
+      headers: { 'X-Workspace-Id': 'ws_visitor_alpha_001' }
+    });
+    const dataA = await getA.json();
+    assert.equal(dataA.items.length, 1);
+    assert.equal(dataA.items[0].text, '访客 A 专属待办');
+
+    // 默认空间（本地 / MCP / Webhook）不受访客 A 污染
+    const getDef = await fetch(`${base}/api/workspaces`);
+    const dataDef = await getDef.json();
+    assert.equal(dataDef.items.length, 0);
+
+    // 非法路径穿越 ID 返回 400
+    const badRes = await fetch(`${base}/api/workspaces`, {
+      headers: { 'X-Workspace-Id': '../etc/passwd' }
+    });
+    assert.equal(badRes.status, 400);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

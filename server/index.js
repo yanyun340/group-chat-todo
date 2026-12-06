@@ -173,6 +173,28 @@ export function createAppServer(options = {}) {
   const config = getConfig(options.config);
   const dataFile = options.dataFile || path.join(rootDir, 'data', 'store.json');
   const storage = createStorage(dataFile);
+  const workspaceStorages = new Map();
+  const WORKSPACE_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+  const MAX_WORKSPACE_CACHE = 200;
+
+  function resolveWorkspaceStorage(req) {
+    const rawId = String(req.headers['x-workspace-id'] || '').trim();
+    if (!rawId || rawId === 'default') return { ok: true, storage };
+    if (!WORKSPACE_ID_RE.test(rawId)) {
+      return { ok: false, error: '无效的 X-Workspace-Id 格式' };
+    }
+    let wsStorage = workspaceStorages.get(rawId);
+    if (!wsStorage) {
+      if (workspaceStorages.size >= MAX_WORKSPACE_CACHE) {
+        const oldestKey = workspaceStorages.keys().next().value;
+        if (oldestKey) workspaceStorages.delete(oldestKey);
+      }
+      const wsFile = path.join(path.dirname(dataFile), 'workspaces', `${rawId}.json`);
+      wsStorage = createStorage(wsFile);
+      workspaceStorages.set(rawId, wsStorage);
+    }
+    return { ok: true, storage: wsStorage };
+  }
   const limiter = createRateLimiter({
     dailyIpLimit: config.dailyIpLimit,
     dailyGlobalLimit: config.dailyGlobalLimit
@@ -204,11 +226,15 @@ export function createAppServer(options = {}) {
       }
 
       if (pathname === '/api/workspaces' && method === 'GET') {
-        const data = await storage.read();
+        const ws = resolveWorkspaceStorage(req);
+        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
+        const data = await ws.storage.read();
         return sendJSON(res, 200, data);
       }
 
       if (pathname === '/api/workspaces' && method === 'PUT') {
+        const ws = resolveWorkspaceStorage(req);
+        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
         const raw = await readBody(req, 2 * 1024 * 1024);
         let payload;
         try {
@@ -219,7 +245,7 @@ export function createAppServer(options = {}) {
 
         const hasBaseRev = Number.isInteger(payload.baseRevision) && payload.baseRevision >= 0;
         let mergedExternal = 0;
-        const saved = await storage.update((current) => {
+        const saved = await ws.storage.update((current) => {
           if (hasBaseRev && (current.revision || 0) > payload.baseRevision) {
             const r = mergeWorkspaceWithServer(current, payload);
             mergedExternal = r.mergedExternal;

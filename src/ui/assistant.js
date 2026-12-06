@@ -10,7 +10,10 @@ const QUICK_PROMPTS = [
 ];
 
 function formatBubbleText(text) {
-  return escapeHTML(String(text || '')).replace(/\n/g, '<br>');
+  return escapeHTML(String(text || ''))
+    .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`\n]+?)`/g, '<code>$1</code>')
+    .replace(/\n/g, '<br>');
 }
 
 function renderRefsHTML(refs) {

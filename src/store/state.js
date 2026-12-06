@@ -199,6 +199,30 @@ function mergeRemoteIntoState(state, norm) {
   return added;
 }
 
+const WORKSPACE_ID_KEY = 'group-chat-todo:workspace-id';
+
+function getWorkspaceHeaders() {
+  try {
+    if (location.protocol === 'file:') return {};
+    // 本机 localhost 继续使用默认空间，保持与本地 MCP / Webhook 联动；
+    // 公网部署时按浏览器独立隔离工作空间，防止多访客互相串待办。
+    if (/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/i.test(location.hostname)) {
+      return {};
+    }
+    let wsId = localStorage.getItem(WORKSPACE_ID_KEY);
+    if (!wsId || !/^[a-zA-Z0-9_-]{8,64}$/.test(wsId)) {
+      const rand = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+        ? crypto.randomUUID().replace(/-/g, '')
+        : (Math.random().toString(36).slice(2) + Date.now().toString(36) + Math.random().toString(36).slice(2));
+      wsId = `ws_${rand.slice(0, 28)}`;
+      localStorage.setItem(WORKSPACE_ID_KEY, wsId);
+    }
+    return { 'X-Workspace-Id': wsId };
+  } catch {
+    return {};
+  }
+}
+
 export function createPersistence(state, chatEl, options = {}) {
   const onExternalSync = typeof options.onExternalSync === 'function' ? options.onExternalSync : null;
   let syncTimer = null;
@@ -236,7 +260,7 @@ export function createPersistence(state, chatEl, options = {}) {
       };
       const res = await fetch('/api/workspaces', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getWorkspaceHeaders() },
         body: JSON.stringify(body)
       });
       if (!res.ok) return;
@@ -298,7 +322,7 @@ export function createPersistence(state, chatEl, options = {}) {
   async function hydrateFromServer(onHydrated) {
     if (location.protocol === 'file:') return false;
     try {
-      const res = await fetch('/api/workspaces', { cache: 'no-store' });
+      const res = await fetch('/api/workspaces', { cache: 'no-store', headers: getWorkspaceHeaders() });
       if (!res.ok) return false;
       const remote = await res.json();
       state.serverOnline = true;
@@ -345,7 +369,7 @@ export function createPersistence(state, chatEl, options = {}) {
     if (now - lastPullAt < 3000) return 0;
     lastPullAt = now;
     try {
-      const res = await fetch('/api/workspaces', { cache: 'no-store' });
+      const res = await fetch('/api/workspaces', { cache: 'no-store', headers: getWorkspaceHeaders() });
       if (!res.ok) return 0;
       const remote = await res.json();
       state.serverOnline = true;
