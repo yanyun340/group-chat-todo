@@ -2544,3 +2544,167 @@ html.intro-force .intro { display: grid; }
     animation: none;
   }
 }
+
+/* ============================================================
+   M4 新增：同日扎堆冲突提示条与行动简报弹窗（纯语义色变量，双主题自适应）
+   ============================================================ */
+.cal-conflict[hidden] {
+  display: none;
+}
+
+.cal-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 8px 11px;
+  background: var(--status-overdue-surface);
+  border: 2px solid var(--border);
+  border-left: 5px solid var(--danger);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.cal-conflict__label {
+  font-weight: 700;
+  color: var(--danger);
+}
+
+.cal-conflict__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cal-conflict__chip {
+  padding: 2px 8px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--surface-card);
+  border: 1.5px solid var(--border);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cal-conflict__chip:hover {
+    background: var(--selected-surface);
+    color: var(--selected-text);
+  }
+}
+
+.cal-conflict__chip:active {
+  transform: scale(0.97);
+}
+
+.cal__day.is-conflict {
+  box-shadow: inset 0 0 0 2px var(--danger);
+}
+
+.cal__day.is-conflict .cal__count {
+  background: var(--danger);
+  color: var(--text-on-strong);
+  padding: 0 4px;
+  font-weight: 700;
+}
+
+.cal__day.is-selected.is-conflict .cal__count {
+  background: var(--status-overdue-on-strong);
+  color: var(--surface-strong);
+}
+
+.digest-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 12px 0 10px;
+}
+
+.digest-seg {
+  display: inline-flex;
+  border: 2px solid var(--border);
+  background: var(--surface-field);
+}
+
+.digest-seg__btn {
+  padding: 5px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-right: 1.5px solid var(--border);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.digest-seg__btn:last-child {
+  border-right: 0;
+}
+
+.digest-seg__btn.is-active {
+  background: var(--selected-surface);
+  color: var(--selected-text);
+}
+
+.digest-seg__btn:active {
+  transform: scale(0.97);
+}
+
+.digest-scope-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.digest-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.digest-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: 12px;
+  background: var(--surface-sunken);
+  border: 1.5px solid var(--border);
+  color: var(--text);
+}
+
+.digest-stat--warn {
+  background: var(--status-overdue-surface);
+  border-color: var(--danger);
+  color: var(--danger);
+  font-weight: 700;
+}
+
+.digest-preview {
+  width: 100%;
+  min-height: 210px;
+  resize: vertical;
+  font-size: 12.5px;
+  line-height: 1.55;
+  background: var(--surface-field);
+  color: var(--text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cal-conflict__chip,
+  .digest-seg__btn {
+    transition: none;
+  }
+}

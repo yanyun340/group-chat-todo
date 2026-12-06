@@ -31,6 +31,42 @@ export function initCalendar(ctx) {
   const reduceMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
   const prefersReduce = () => reduceMQ.matches;
   let addReturnFocus = null;
+  let digestReturnFocus = null;
+  let digestScope = 'week';
+  const CONFLICT_THRESHOLD = 3;
+
+  function findConflictDays() {
+    const map = new Map();
+    scopedItems(state).forEach((i) => {
+      if (i.done || !i.dueDate) return;
+      const list = map.get(i.dueDate) || [];
+      list.push(i);
+      map.set(i.dueDate, list);
+    });
+    const out = [];
+    for (const [date, list] of map.entries()) {
+      if (list.length >= CONFLICT_THRESHOLD) out.push({ date, count: list.length });
+    }
+    out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    return out;
+  }
+
+  function renderConflictBanner(conflicts) {
+    if (!dom.calConflictEl) return;
+    if (!conflicts.length) {
+      dom.calConflictEl.hidden = true;
+      dom.calConflictEl.innerHTML = '';
+      return;
+    }
+    const chips = conflicts.map((c) => (
+      '<button type="button" class="cal-conflict__chip" data-jump-date="' + c.date + '">' +
+      escapeHTML(fmtDayCN(c.date)) + ' · ' + c.count + '条</button>'
+    )).join('');
+    dom.calConflictEl.innerHTML =
+      '<span class="cal-conflict__label">⚡ 同日扎堆提醒（≥3 条未完成）</span>' +
+      '<span class="cal-conflict__chips">' + chips + '</span>';
+    dom.calConflictEl.hidden = false;
+  }
 
   function calendarItems() {
     return scopedItems(state).filter((i) => i.dueDate && (state.calShowDone || !i.done));
@@ -152,6 +188,10 @@ export function initCalendar(ctx) {
     if (unsch.length) metaText += ' · 未排期 ' + unsch.length + ' 条';
     dom.calMetaEl.textContent = metaText;
 
+    const conflicts = findConflictDays();
+    const conflictSet = new Set(conflicts.map((c) => c.date));
+    renderConflictBanner(conflicts);
+
     const cells = [];
     for (let i = 0; i < offset; i++) cells.push('<span class="cal__day cal__day--blank" aria-hidden="true"></span>');
     for (let d = 1; d <= days; d++) {
@@ -174,8 +214,11 @@ export function initCalendar(ctx) {
       if (key < tk) cls.push('is-past');
       if (date.getDay() === 0 || date.getDay() === 6) cls.push('is-weekend');
       if (dateHasOverdue(key)) cls.push('is-overdue');
+      if (conflictSet.has(key)) cls.push('is-conflict');
       if (list.some((i) => i.done)) cls.push('has-done');
-      const label = (m + 1) + '月' + d + '日' + (list.length ? '，' + list.length + ' 条' : '，没有待办');
+      const label = (m + 1) + '月' + d + '日' +
+        (list.length ? '，' + list.length + ' 条' : '，没有待办') +
+        (conflictSet.has(key) ? '，同日扎堆冲突' : '');
       cells.push('<button type="button" class="' + cls.join(' ') + '" data-date="' + key + '"' +
         ' data-load="' + Math.min(list.length, 3) + '"' +
         ' aria-pressed="' + (key === state.calSelected ? 'true' : 'false') + '"' +
@@ -431,6 +474,232 @@ export function initCalendar(ctx) {
       announce(fmtDayCN(state.calSelected) + '，' + (n ? n + ' 条' : '没有安排'));
     });
   }
+  function downloadBlob(content, mime, filename) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function buildFallbackICS(items) {
+    const esc = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//HuaLiYouShi//Group Chat Todo v2//ZH',
+      'CALSCALE:GREGORIAN',
+      'X-WR-CALNAME:话里有事 · 群聊待办'
+    ];
+    for (const it of items) {
+      if (it.done || !it.dueDate || !/^\d{4}-\d{2}-\d{2}$/.test(it.dueDate)) continue;
+      const d = keyToDate(it.dueDate);
+      if (!d) continue;
+      const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+      const dtStart = it.dueDate.replace(/-/g, '');
+      const dtEnd = dayKey(next).replace(/-/g, '');
+      lines.push(
+        'BEGIN:VEVENT',
+        'UID:' + encodeURIComponent(it.id || dtStart) + '@hualiyoushi.local',
+        'DTSTART;VALUE=DATE:' + dtStart,
+        'DTEND;VALUE=DATE:' + dtEnd,
+        'SUMMARY:' + esc((it.state === 'confirm' ? '[待确认] ' : '') + it.text),
+        'END:VEVENT'
+      );
+    }
+    lines.push('END:VCALENDAR');
+    return lines.join('\r\n') + '\r\n';
+  }
+
+  async function exportICS(forceAllGroups = false) {
+    const groupId = forceAllGroups ? 'all' : state.activeGroupId;
+    const targetItems = groupId === 'all' ? state.items : scopedItems(state);
+    const exportable = targetItems.filter((i) => !i.done && i.dueDate);
+    if (!exportable.length) {
+      const msg = '当前没有可导出的已排期未完成待办。';
+      announce(msg);
+      setDigestStatus(msg, 'warn');
+      return;
+    }
+
+    const filename = '话里有事-待办-' + todayKey() + '.ics';
+    let icsText = '';
+    if (location.protocol !== 'file:') {
+      try {
+        const res = await fetch('/api/export/ics', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items: targetItems, groupId })
+        });
+        if (res.ok) icsText = await res.text();
+      } catch {
+        // 离线回退前端轻量生成
+      }
+    }
+    if (!icsText) icsText = buildFallbackICS(targetItems);
+
+    downloadBlob(icsText, 'text/calendar; charset=utf-8', filename);
+    const okMsg = '已导出 ' + exportable.length + ' 条已排期日程（.ics），可直接导入系统日历。';
+    announce(okMsg);
+    setDigestStatus(okMsg, 'ok');
+  }
+
+  function setDigestStatus(msg, kind) {
+    if (!dom.digestStatusEl) return;
+    dom.digestStatusEl.textContent = msg || '';
+    dom.digestStatusEl.className = 'ai-why' + (kind === 'ok' ? ' ai-note--ok' : kind === 'warn' ? ' ai-note--warn' : '');
+  }
+
+  function renderDigestStats(stats) {
+    if (!dom.digestStatsEl || !stats) return;
+    const chips = [
+      { label: '待处理', value: stats.total, warn: false },
+      { label: '紧急', value: stats.urgent, warn: stats.urgent > 0 },
+      { label: '本周', value: stats.week, warn: false },
+      { label: '待确认', value: stats.confirm, warn: false },
+      { label: '冲突日', value: stats.conflicts, warn: stats.conflicts > 0 }
+    ];
+    dom.digestStatsEl.innerHTML = chips.map((c) => (
+      '<span class="digest-stat' + (c.warn ? ' digest-stat--warn' : '') + '">' +
+      c.label + ' <strong class="mono">' + c.value + '</strong></span>'
+    )).join('');
+  }
+
+  function buildFallbackDigest(items, groupId) {
+    const tk = todayKey();
+    const list = items.filter((i) => !i.done && (groupId === 'all' || (i.groupId || 'default') === groupId));
+    const urgent = list.filter((i) => i.state !== 'confirm' && i.dueDate && i.dueDate <= tk);
+    const confirm = list.filter((i) => i.state === 'confirm');
+    const lines = ['# 话里有事 · 行动简报（' + tk + '）', '', '待处理 ' + list.length + ' 条：', ''];
+    list.forEach((i) => {
+      lines.push('- [ ] ' + (i.dueDate ? '【' + fmtDayCN(i.dueDate) + '】' : '【未排期】') + i.text);
+    });
+    return {
+      markdown: lines.join('\n'),
+      stats: { total: list.length, urgent: urgent.length, today: urgent.filter((i) => i.dueDate === tk).length, week: list.length, confirm: confirm.length, conflicts: 0 }
+    };
+  }
+
+  async function refreshDigest() {
+    if (!dom.digestPreviewEl) return;
+    const groupId = dom.digestAllGroupsEl && dom.digestAllGroupsEl.checked ? 'all' : state.activeGroupId;
+    if (dom.digestScopeBtns) {
+      dom.digestScopeBtns.forEach((btn) => {
+        btn.classList.toggle('is-active', btn.dataset.digestScope === digestScope);
+      });
+    }
+    setDigestStatus('正在生成行动简报…');
+    let data = null;
+    if (location.protocol !== 'file:') {
+      try {
+        const res = await fetch('/api/digest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            scope: digestScope,
+            groupId,
+            items: state.items,
+            groups: state.groups
+          })
+        });
+        if (res.ok) data = await res.json();
+      } catch {
+        // 离线回退
+      }
+    }
+    if (!data) data = buildFallbackDigest(state.items, groupId);
+    renderDigestStats(data.stats);
+    dom.digestPreviewEl.value = data.markdown || '';
+    setDigestStatus('');
+  }
+
+  function openDigestDialog() {
+    if (!dom.digestDialogEl) return;
+    digestReturnFocus = document.activeElement;
+    if (dom.digestAllGroupsEl) {
+      dom.digestAllGroupsEl.checked = state.activeGroupId === 'all';
+    }
+    dom.digestDialogEl.hidden = false;
+    refreshDigest();
+    if (dom.digestCopyBtn) dom.digestCopyBtn.focus();
+  }
+
+  function closeDigestDialog() {
+    if (!dom.digestDialogEl) return;
+    dom.digestDialogEl.hidden = true;
+    if (digestReturnFocus && digestReturnFocus.focus) digestReturnFocus.focus();
+    digestReturnFocus = null;
+  }
+
+  async function copyDigest() {
+    const text = dom.digestPreviewEl ? dom.digestPreviewEl.value : '';
+    if (!text) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        setDigestStatus('简报已复制，可直接粘贴发给微信文件传输助手。', 'ok');
+        announce('行动简报已复制');
+        return;
+      } catch { /* 回退选中复制 */ }
+    }
+    if (dom.digestPreviewEl) {
+      dom.digestPreviewEl.focus();
+      dom.digestPreviewEl.select();
+      setDigestStatus('已全选简报，按 Ctrl / Cmd + C 复制。', 'warn');
+    }
+  }
+
+  if (dom.calConflictEl) {
+    dom.calConflictEl.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-jump-date]');
+      if (!chip) return;
+      const target = chip.dataset.jumpDate;
+      const d = keyToDate(target);
+      if (!d) return;
+      state.calYear = d.getFullYear();
+      state.calMonth = d.getMonth();
+      state.calSelected = target;
+      renderCalendar();
+      announce('已跳转到冲突日 ' + fmtDayCN(target));
+    });
+  }
+  if (dom.calExportIcsBtn) {
+    dom.calExportIcsBtn.addEventListener('click', () => { exportICS(false); });
+  }
+  if (dom.digestOpenBtn) {
+    dom.digestOpenBtn.addEventListener('click', openDigestDialog);
+  }
+  if (dom.digestCloseBtn) {
+    dom.digestCloseBtn.addEventListener('click', closeDigestDialog);
+  }
+  if (dom.digestCopyBtn) {
+    dom.digestCopyBtn.addEventListener('click', copyDigest);
+  }
+  if (dom.digestExportIcsBtn) {
+    dom.digestExportIcsBtn.addEventListener('click', () => {
+      exportICS(Boolean(dom.digestAllGroupsEl && dom.digestAllGroupsEl.checked));
+    });
+  }
+  if (dom.digestScopeBtns) {
+    dom.digestScopeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        digestScope = btn.dataset.digestScope || 'week';
+        refreshDigest();
+      });
+    });
+  }
+  if (dom.digestAllGroupsEl) {
+    dom.digestAllGroupsEl.addEventListener('change', refreshDigest);
+  }
+  if (dom.digestDialogEl) {
+    dom.digestDialogEl.addEventListener('click', (e) => {
+      if (e.target.hasAttribute && e.target.hasAttribute('data-digest-close')) closeDigestDialog();
+    });
+  }
   if (dom.calDayListEl) dom.calDayListEl.addEventListener('click', handleCalendarListClick);
   if (dom.calUnschListEl) dom.calUnschListEl.addEventListener('click', handleCalendarListClick);
   if (dom.calAddBtn) dom.calAddBtn.addEventListener('click', openAddDialog);
@@ -448,7 +717,9 @@ export function initCalendar(ctx) {
     });
   }
   document.addEventListener('keydown', (e) => {
-    if (dom.addDialogEl && !dom.addDialogEl.hidden && e.key === 'Escape') closeAddDialog();
+    if (e.key !== 'Escape') return;
+    if (dom.addDialogEl && !dom.addDialogEl.hidden) closeAddDialog();
+    if (dom.digestDialogEl && !dom.digestDialogEl.hidden) closeDigestDialog();
   });
 
   return { renderCalendar, setView };

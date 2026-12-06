@@ -2,13 +2,17 @@
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadDotEnv, getConfig } from './env.js';
 import { createStorage } from './storage.js';
 import { createRateLimiter } from './ratelimit.js';
 import { sendSSE, runExtractPipeline } from './agent.js';
 import { runVisionPipeline } from './vision.js';
-import { extractAll } from '../src/rules/extractor.js';
+import { generateICS } from './ics.js';
+import { generateDigest } from './digest.js';
+import { extractAll, normalize } from '../src/rules/extractor.js';
+import { ensureDueDates } from '../src/rules/dates.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -303,6 +307,154 @@ export function createAppServer(options = {}) {
         });
         res.end();
         return;
+      }
+
+      if (pathname === '/api/export/ics' && method === 'POST') {
+        const raw = await readBody(req, 2 * 1024 * 1024);
+        let payload;
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
+        }
+
+        const store = await storage.read();
+        let items = Array.isArray(payload.items) ? payload.items : store.items;
+        const groupId = typeof payload.groupId === 'string' && payload.groupId.trim()
+          ? payload.groupId.trim()
+          : 'all';
+        if (groupId !== 'all') {
+          items = items.filter((it) => it && (it.groupId || 'default') === groupId);
+        }
+        if (Array.isArray(payload.itemIds) && payload.itemIds.length) {
+          const idSet = new Set(payload.itemIds.map(String));
+          items = items.filter((it) => it && idSet.has(String(it.id)));
+        }
+
+        const groupObj = groupId !== 'all'
+          ? (store.groups || []).find((g) => g.id === groupId)
+          : null;
+        const calendarName = typeof payload.calendarName === 'string' && payload.calendarName.trim()
+          ? payload.calendarName.trim()
+          : (groupObj ? `话里有事 · ${groupObj.name}` : '话里有事 · 群聊待办');
+
+        const icsText = generateICS(items, {
+          calendarName,
+          includeDone: payload.includeDone === true
+        });
+        res.writeHead(200, {
+          'Content-Type': 'text/calendar; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="hualiyoushi-todos.ics"',
+          'Cache-Control': 'no-store'
+        });
+        res.end(icsText);
+        return;
+      }
+
+      if (pathname === '/api/digest' && method === 'POST') {
+        const raw = await readBody(req, 2 * 1024 * 1024);
+        let payload;
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
+        }
+
+        const store = await storage.read();
+        const items = Array.isArray(payload.items) ? payload.items : store.items;
+        const groups = Array.isArray(payload.groups) ? payload.groups : store.groups;
+        const scope = typeof payload.scope === 'string' ? payload.scope : 'week';
+        const groupId = typeof payload.groupId === 'string' && payload.groupId.trim()
+          ? payload.groupId.trim()
+          : 'all';
+
+        const result = generateDigest(items, {
+          scope,
+          groupId,
+          groups,
+          now: payload.now || new Date()
+        });
+        return sendJSON(res, 200, { ok: true, ...result });
+      }
+
+      if (pathname === '/api/ingest' && method === 'POST') {
+        if (config.ingestToken) {
+          const auth = String(req.headers.authorization || '').trim();
+          const expected = `Bearer ${config.ingestToken}`;
+          const aBuf = Buffer.from(auth, 'utf8');
+          const eBuf = Buffer.from(expected, 'utf8');
+          if (aBuf.length !== eBuf.length || !crypto.timingSafeEqual(aBuf, eBuf)) {
+            return sendJSON(res, 401, { ok: false, error: '未授权：缺少或无效的 Bearer Token' });
+          }
+        }
+
+        const raw = await readBody(req, 512 * 1024);
+        let payload;
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
+        }
+
+        const text = String(payload.text || '');
+        if (!text.trim()) {
+          return sendJSON(res, 400, { ok: false, error: '推送内容 text 不能为空' });
+        }
+        if (text.length > config.maxTextChars) {
+          return sendJSON(res, 413, { ok: false, error: `推送文本超过上限（最多 ${config.maxTextChars} 字）` });
+        }
+
+        const store = await storage.read();
+        const reqGroupId = typeof payload.groupId === 'string' ? payload.groupId.trim() : '';
+        const targetGroup = store.groups.find((g) => g.id === reqGroupId) || store.groups[0];
+        const targetGroupId = targetGroup ? targetGroup.id : 'default';
+        const fallbackSource = typeof payload.source === 'string' ? payload.source.trim().slice(0, 40) : '';
+        const now = Date.now();
+
+        const local = extractAll(text);
+        const extracted = local.items.map((it) => ({
+          ...it,
+          groupId: targetGroupId,
+          source: it.source || fallbackSource,
+          origin: 'ingest',
+          importedAt: now
+        }));
+        ensureDueDates(extracted, now);
+
+        const known = new Set(
+          store.items.map((it) => (it.groupId || 'default') + '::' + normalize(it.text || ''))
+        );
+        const addedItems = [];
+        let skipped = 0;
+        for (const it of extracted) {
+          const key = targetGroupId + '::' + normalize(it.text || '');
+          if (known.has(key)) {
+            skipped++;
+            continue;
+          }
+          known.add(key);
+          store.items.push(it);
+          addedItems.push(it);
+        }
+
+        if (targetGroup) {
+          const existing = (targetGroup.rawChat || '').trim();
+          targetGroup.rawChat = existing ? `${existing}\n${text.trim()}` : text.trim();
+          targetGroup.updatedAt = now;
+        }
+        store.importedAt = now;
+        const saved = await storage.write(store);
+
+        return sendJSON(res, 200, {
+          ok: true,
+          groupId: targetGroupId,
+          extracted: extracted.length,
+          added: addedItems.length,
+          skipped,
+          dedupedInBatch: local.deduped,
+          total: saved.items.length,
+          items: addedItems
+        });
       }
 
       if (pathname.startsWith('/api/')) {

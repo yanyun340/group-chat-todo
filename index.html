@@ -212,6 +212,7 @@
                   <span id="view-toggle-icon" aria-hidden="true">▦</span>
                   <span id="view-toggle-label">日历</span>
                 </button>
+                <button type="button" id="digest-open" class="btn btn--ghost btn--sm" title="生成今日/本周行动简报（Markdown）">简报</button>
                 <button type="button" id="ai-settings" class="btn btn--ghost btn--sm" title="AI 设置" aria-label="AI 设置"><span aria-hidden="true">⚙</span> AI</button>
                 <button type="button" id="select-mode" class="btn btn--ghost btn--sm js-list-only" aria-pressed="false">多选</button>
                 <button type="button" id="done-all" class="btn btn--ghost btn--sm js-list-only">全部完成</button>
@@ -243,6 +244,7 @@
                   <button type="button" class="cal__navbtn" id="cal-next" aria-label="下个月">›</button>
                 </div>
                 <button type="button" class="btn btn--ghost btn--sm" id="cal-today">今天</button>
+                <button type="button" class="btn btn--ghost btn--sm" id="cal-export-ics" title="导出标准 .ics 文件，可导入系统日历">导出 .ics</button>
                 <button type="button" class="btn btn--primary btn--sm" id="cal-add" title="在日历里添加一条待办"><span aria-hidden="true">＋</span> 添加待办</button>
                 <label class="cal__done">
                   <input type="checkbox" id="cal-show-done" checked>
@@ -250,6 +252,7 @@
                 </label>
               </div>
               <p class="cal__meta" id="cal-meta"></p>
+              <div class="cal-conflict" id="cal-conflict" hidden role="status" aria-live="polite"></div>
 
               <div class="cal__weekdays" aria-hidden="true">
                 <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span class="cal__weekend">六</span><span class="cal__weekend">日</span>
@@ -524,6 +527,43 @@
       <div class="dialog__actions">
         <button type="button" class="btn btn--ghost" id="group-cancel">取消</button>
         <button type="button" class="btn btn--primary" id="group-confirm">创建</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- M4：行动简报弹窗（一键生成 Markdown 发给微信文件传输助手 + 导出 .ics） -->
+  <div class="dialog" id="digest-dialog" hidden role="dialog" aria-modal="true" aria-labelledby="digest-dialog__title">
+    <div class="dialog__backdrop" data-digest-close aria-hidden="true"></div>
+    <div class="dialog__card dialog__card--wide" role="document">
+      <h2 class="dialog__title" id="digest-dialog__title">行动简报</h2>
+      <p class="dialog__body dialog__body--sm">按紧急度、本周截止、待确认与同日扎堆冲突整理成 Markdown，可直接复制发给微信文件传输助手。</p>
+
+      <div class="digest-controls">
+        <div class="digest-seg" role="group" aria-label="简报周期">
+          <button type="button" class="digest-seg__btn" data-digest-scope="today">今日</button>
+          <button type="button" class="digest-seg__btn is-active" data-digest-scope="week">本周</button>
+          <button type="button" class="digest-seg__btn" data-digest-scope="all">全部</button>
+        </div>
+        <label class="digest-scope-all">
+          <input type="checkbox" id="digest-all-groups">
+          跨全部群聊汇总
+        </label>
+      </div>
+
+      <div class="digest-stats" id="digest-stats"></div>
+
+      <label class="field">
+        <span class="field__label">Markdown 预览</span>
+        <textarea id="digest-preview" class="digest-preview mono" rows="11" readonly spellcheck="false"></textarea>
+      </label>
+
+      <p class="ai-why" id="digest-status" role="status" aria-live="polite"></p>
+
+      <div class="dialog__actions dialog__actions--split">
+        <button type="button" class="btn btn--ghost btn--sm" id="digest-export-ics">导出 .ics</button>
+        <span class="dialog__spacer"></span>
+        <button type="button" class="btn btn--ghost" id="digest-close">关闭</button>
+        <button type="button" class="btn btn--primary" id="digest-copy">复制简报</button>
       </div>
     </div>
   </div>

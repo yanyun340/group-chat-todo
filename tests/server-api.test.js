@@ -86,3 +86,93 @@ test('Node.js 轻量后端 API：/api/health、/api/workspaces 持久化与静�
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('M4 路由：/api/export/ics、/api/digest 与 /api/ingest（含 INGEST_TOKEN 鉴权与去重）', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-m4-'));
+  const dataFile = path.join(tmpDir, 'store.json');
+  const { server } = createAppServer({
+    dataFile,
+    config: {
+      deepseekApiKey: '',
+      aiModel: 'deepseek-flash',
+      ingestToken: 'secret-demo-token'
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const base = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // 1. /api/ingest 缺少或错误 Token 必须 401
+    const unauth = await fetch(`${base}/api/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: '班长 09:00 明天下午5点前交高数作业' })
+    });
+    assert.equal(unauth.status, 401);
+
+    // 2. /api/ingest 携带正确 Bearer Token 入库
+    const okIngest = await fetch(`${base}/api/ingest`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer secret-demo-token'
+      },
+      body: JSON.stringify({
+        text: '班长 09:00 2026-12-10前交高数作业\n学委 09:05 2026-12-10前交物理实验报告\n体委 09:10 2026-12-10前报名冬季运动会',
+        groupId: 'default'
+      })
+    });
+    assert.equal(okIngest.status, 200);
+    const ingestData = await okIngest.json();
+    assert.equal(ingestData.ok, true);
+    assert.equal(ingestData.added, 3);
+    assert.equal(ingestData.total, 3);
+
+    // 重复推送同一批消息应自动去重跳过
+    const dupIngest = await fetch(`${base}/api/ingest`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer secret-demo-token'
+      },
+      body: JSON.stringify({
+        text: '班长 09:00 2026-12-10前交高数作业',
+        groupId: 'default'
+      })
+    });
+    const dupData = await dupIngest.json();
+    assert.equal(dupData.added, 0);
+    assert.equal(dupData.skipped, 1);
+
+    // 3. /api/export/ics 返回合法 text/calendar
+    const icsRes = await fetch(`${base}/api/export/ics`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId: 'default' })
+    });
+    assert.equal(icsRes.status, 200);
+    assert.match(icsRes.headers.get('content-type') || '', /text\/calendar/);
+    const icsText = await icsRes.text();
+    assert.ok(icsText.includes('BEGIN:VCALENDAR\r\n'));
+    assert.ok(icsText.includes('DTSTART;VALUE=DATE:20261210\r\n'));
+    assert.ok(icsText.includes('DTEND;VALUE=DATE:20261211\r\n'));
+
+    // 4. /api/digest 返回行动简报与同日扎堆冲突统计
+    const digRes = await fetch(`${base}/api/digest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'week', groupId: 'default', now: '2026-12-06T08:00:00Z' })
+    });
+    assert.equal(digRes.status, 200);
+    const dig = await digRes.json();
+    assert.equal(dig.ok, true);
+    assert.equal(dig.stats.total, 3);
+    assert.equal(dig.stats.conflicts, 1);
+    assert.ok(dig.markdown.includes('同日扎堆冲突提醒'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
