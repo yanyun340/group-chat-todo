@@ -15,7 +15,7 @@
 | **M3** | 多模态群聊截图识别（`deepseek-flash` Vision `Ctrl+V`/拖拽）+ `.txt`/`.json` 文件拖入 | 12/11 – 12/12 | `server/vision.js`, `src/ui/ingest.js`, `tests/vision.test.js` | `done` | 会话 A |
 | **M4** | 日程闭环：`.ics` 导出 + 冲突扎堆提醒 + 一键行动简报 Markdown + `POST /api/ingest` Webhook | 12/13 – 12/14 | `server/ics.js`, `server/digest.js`, `src/ui/calendar.js`, `tests/server-api.test.js` | `done` | 会话 B |
 | **M5** | 自然语言日程助手 + 轻量 MCP Server（`server/mcp.js`）+ 规则 vs AI 自动化评测面板 | 12/15 – 12/17 | `server/assistant.js`, `server/mcp.js`, `server/eval.js`, `eval/benchmark.json`, `src/ui/assistant.js`, `src/ui/eval.js`, `tests/mcp.test.js` | `done` | 会话 C |
-| **Phase 2** | 云端部署（Zeabur/Render/Railway，10 元封顶子 Key + 限流）+ 更新 `README.md` + 3+ 条 v2 Prompt 链 + ≤30 页 PDF | 12/18 – 12/22 | `README.md`, `docs/prompt-log/*`, `submission/*` | `pending` | — |
+| **Phase 2** | 云端部署（Render，10 元封顶子 Key + 限流 + 多访客隔离）+ Editorial UI / PWA / PiP 悬浮窗 + `README.md` + 3 条 v2 Prompt 链 + 11 页 PDF | 12/18 – 12/22 | `render.yaml`, `manifest.json`, `sw.js`, `src/ui/floating.js`, `README.md`, `docs/prompt-log/*`, `submission/*` | `done` | `2946205` / `c78f0cd` / `f9b6df5` / `8fc9ca8` |
 | **Phase 3** | 录剪 5–8 分钟 1080p 演示视频（含 ≥2 分钟真实 AI 协同录屏）+ 全量终验 + 提前 1 天提交 | 12/23 – 12/26 | 视频成片与提交包 | `pending` | — |
 
 > **状态约定**：`pending`（待开始） / `in_progress`（进行中，必须写明当前会话标识防止重复开发） / `blocked`（阻塞，需在交接日志说明原因） / `done`（已完成并通过验证）。
@@ -96,7 +96,7 @@
 | `/api/export/ics` | `POST` | 请求 `{ itemIds?, groupId? }`；返回 `text/calendar; charset=utf-8` 附件 |
 | `/api/ingest` | `POST` | Header `Authorization: Bearer <INGEST_TOKEN>`（本地可免）；Body `{ text, groupId?, source? }`；入库并返回提取摘要 |
 | `/api/eval/run` | `POST` | 请求 `{ mode: "rule"|"ai"|"both", customAI? }`；跑 `eval/benchmark.json` 返回对比指标 |
-| `/api/mcp` | `POST` | HTTP JSON-RPC 2.0 MCP 入口（与 `server/mcp.js` stdio 共用工具实现） |
+| `/api/mcp` | `POST` | HTTP JSON-RPC 2.0 MCP 入口（与 `server/mcp.js` stdio 共用工具实现）；带 `X-Workspace-Id` 走访客独立空间（读不建文件、写走上限淘汰），公网访问全局默认空间需 `INGEST_TOKEN` 鉴权 |
 
 ### 4.3 SSE 事件载荷标准（M2 / M3 统一格式）
 ```text
@@ -158,23 +158,28 @@ group-chat-todo/
 │   │   ├── constants.js        # 词表、正则、标签规则
 │   │   ├── dates.js            # 日期解析与锚定
 │   │   ├── extractor.js        # 行解析、拆条、规则提取
+│   │   ├── prompts.js          # 前后端共享提取 Prompt 唯一源
 │   │   └── evidence.js         # 逐字原文证据校验与幻觉拦截（前后端共用）
 │   ├── store/
-│   │   └── state.js            # 多群状态管理、服务端同步、localStorage 兜底、备份/恢复
+│   │   └── state.js            # 多群状态管理、X-Workspace-Id 透传、服务端同步与 localStorage 兜底
 │   ├── ai/
 │   │   └── client.js           # SSE 流式消费、自定义模型配置与直连回退
 │   └── ui/
 │       ├── list.js             # 待办台、多选、拖拽排序、垃圾桶与撤销
 │       ├── detail.js           # 解析面板、高亮、打开原文、排期与转正
-│       ├── calendar.js         # 月历、冲突提醒、手动添加、.ics 导出入口
+│       ├── calendar.js         # 月历、冲突提醒、手动添加、.ics 导出与行动简报
+│       ├── groups.js           # 多群空间切换、新建/重命名/删除群聊
+│       ├── floating.js         # Document PiP 今明待办置顶悬浮窗（与主页面双向同步）
 │       ├── pipeline.js         # 三步流式 Agent 进度与思考可视化卡片
 │       ├── ingest.js           # 截图 Ctrl+V 压缩粘贴与 .txt/.json 拖入
 │       ├── assistant.js        # 自然语言日程助手抽屉
 │       ├── eval.js             # 规则 vs AI 评测对比面板
 │       └── theme.js            # 双主题圆形展开与开屏控制
-├── server/                     # 零外部依赖 Node.js 后端
-│   ├── index.js                # HTTP 静态托管 + API 路由
-│   ├── storage.js              # 多群 JSON 持久化（data/store.json）
+├── server/                     # 零外部依赖 Node.js 后端（12 个模块）
+│   ├── index.js                # HTTP 静态托管 + API 路由 + 公网多访客隔离
+│   ├── env.js                  # 零依赖 .env 解析与配置加载
+│   ├── llm.js                  # 统一上游模型网关、密钥隔离与 SSRF 防护
+│   ├── storage.js              # 多群 JSON 持久化（串行事务锁 + flush）
 │   ├── ratelimit.js            # 单 IP / 全局每日额度熔断
 │   ├── agent.js                # 三步流式 Agent 编排
 │   ├── vision.js               # deepseek-flash 多模态识图
@@ -183,11 +188,20 @@ group-chat-todo/
 │   ├── digest.js               # 行动简报 Markdown 生成器
 │   ├── eval.js                 # 评测运行器
 │   └── mcp.js                  # 轻量 JSON-RPC 2.0 MCP Server
+├── manifest.json / sw.js       # 零依赖 PWA 桌面独立窗口清单与离线预缓存 Service Worker
+├── icons/                      # 品牌应用图标（SVG / 192px / 512px）
+├── render.yaml                 # Render 一键部署配置
 ├── eval/
-│   └── benchmark.json          # 30–40 条纯合成标注评测集
-├── tests/                      # node --test 自动化测试套件
+│   └── benchmark.json          # 36 条纯合成标注评测集（9 大场景）
+├── tests/                      # 52 项 node --test 自动化测试套件（10 个测试文件）
 │   ├── rules.test.js
 │   ├── evidence.test.js
+│   ├── agent.test.js
+│   ├── vision.test.js
+│   ├── ics-digest.test.js
+│   ├── eval.test.js
+│   ├── floating.test.js
+│   ├── audit-fixes.test.js
 │   ├── server-api.test.js
 │   └── mcp.test.js
 └── docs/
@@ -222,4 +236,5 @@ group-chat-todo/
 | 2026-12-06 15:45 | M1–M5 全栈审核加固会话 | 完成 M1–M5 跨层深度代码审计并全量修复 P0–P3：抽离 `server/llm.js` 修复 Ollama 空 Key 外泄服务端 `DEEPSEEK_API_KEY`、SSRF、SSE 响应头崩溃及流超时失效；接入 `/api/mcp` 限流与 `/api/eval/run` 方案 A 抽样控额；加固 `server/storage.js` 版本号事务锁并打通前端 `baseRevision` 合并与切回窗口自动同步（解决 Webhook/MCP 双写覆盖）；统一 `src/rules/prompts.js`、stdio/HTTP MCP 与 `dueDateSource` 契约；新增 `POST /api/ai/test`、详情 `origin`/`reasoning` 展示、助手增量流式与评测预测对比；新增 `tests/audit-fixes.test.js` 6 组专项回归测试 | **M1–M5 审核加固与终验完成**，下一步进入 **Phase 2（云端部署、更新 README、沉淀 Prompt 链与 ≤30 页 PDF）** | `f0a3ffc` / `4248a21` / `f421bc5` |
 | 2026-12-06 19:22 | 全量 v2 浏览器终验会话 | 在临时端口 `3088` 通过无头 Chromium 完成省赛 10 条核心回归 + M1–M5 全部交互测试（18/18 通过，控制台 0 JS 报错）与 10 张纸白/牛皮纸/移动端（390px，0px 横向溢出）截图逐张视觉核查 | **浏览器终验全绿**，正式进入 **Phase 2A（云端部署）** 与 **Phase 2B（README / Prompt 链 / 评测数据 / PDF）** | `4ff012b` |
 | 2026-12-06 19:46 | Phase 2A 云端部署与公网实测 | 新增 `render.yaml` 部署至 `https://group-chat-todo.onrender.com`（Singapore 节点 + Node 22 + `TRUST_PROXY=1` + `deepseek-flash` + `INGEST_TOKEN`），公网 HTTPS 实测 6/6 全通：`/api/health`、`POST /api/ingest` 未授权 HTTP 401 拦截、三步流式思考提取、多模态微信截图 Vision 识图、日程助手流式问答与超限平滑降级 | **Phase 2A 完成**，下一步进入 **Phase 2B（更新 `README.md`、沉淀 Prompt 链、跑真实规则 vs AI 全量评测数据、升级 ≤30 页 PDF 文档）** | `2946205` |
-| 2026-12-06 19:59 | Phase 2B 文档与 PDF 交付 | 优化 `src/ui/assistant.js` 气泡安全富文本渲染；全面升级 `README.md` 为国赛 v2 10 分钟复现指南并更新 `demo.png`；沉淀 3 条国赛 v2 完整 Prompt 链（`05`–`07`，合计 7 条）；升级 `submission/作品介绍文档.html` 并嵌入 8 张 v2 实测截图，生成 11 页 `submission/话里有事-作品介绍文档.pdf`（3,931 KB），经 `pymupdf` 逐页抽查修复架构图与截图裁切；`npm test` 42/42 全通 | **Phase 2B 完成**，仅剩 **Phase 3（5–8 分钟 1080p 演示视频录制与 12/27 15:00 前提交）** | 待提交 |
+| 2026-12-06 19:59 | Phase 2B 文档与 PDF 交付 | 优化 `src/ui/assistant.js` 气泡安全富文本渲染；全面升级 `README.md` 为国赛 v2 10 分钟复现指南并更新 `demo.png`；沉淀 3 条国赛 v2 完整 Prompt 链（`05`–`07`，合计 7 条）；升级 `submission/作品介绍文档.html` 并嵌入 8 张 v2 实测截图，生成 11 页 `submission/话里有事-作品介绍文档.pdf`（3,931 KB），经 `pymupdf` 逐页抽查修复架构图与截图裁切；`npm test` 42/42 全通 | **Phase 2B 完成**，继续补充 Editorial UI、PWA 与桌面悬浮窗 | `c78f0cd` |
+| 2026-12-07 21:20 | 二次全栈集成与安全深度审核加固 | 针对首次审核后 14 个新提交完成 P0–P3 清零：① `POST /api/mcp` 接入 `X-Workspace-Id` 访客隔离与全局空间 `INGEST_TOKEN` 鉴权 + `maxTextChars` 校验；② `getClientIp` 按边缘头与 `TRUST_PROXY_HOPS` 防 XFF 首段伪造；③ `pruneWorkspaceFilesIfNeeded` 串行化并配合 `storage.flush()` 消除并发竞态；④ 导出并全量透传前端 `X-Workspace-Id` 至 `/api/export/ics`、`/api/digest`、`/api/assistant/chat`；⑤ 统一 `focusItem` 修复 Document PiP 悬浮窗跨群串写原文、双向勾选同步与跨零点刷新；⑥ `sw.js` 升级 `v3` 全量预缓存 18 个 `src/` 模块并支持 `/?source=pwa` 离线导航回退，`manifest.json` 拆分 `any`/`maskable`；同步 `README.md`、`docs/V2-PLAN.md` 与 `.gitignore`，`npm test` 增至 **52/52 全通** | **二次全栈审核与加固完成**，进入 **Phase 3（录剪 5–8 分钟 1080p 演示视频并终验提交）** | `4388ec9` / `2fbd0ce` / `e1a2045` |

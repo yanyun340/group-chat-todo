@@ -9,3 +9,6 @@ submission/*.bundle
 .env
 data/
 .vscode/
+
+# 本地视频剪辑工程目录
+传智杯剪辑/
