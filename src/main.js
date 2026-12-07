@@ -18,6 +18,7 @@ import { initPipeline } from './ui/pipeline.js';
 import { initIngest } from './ui/ingest.js';
 import { initEval } from './ui/eval.js';
 import { initAssistant } from './ui/assistant.js';
+import { initFloating } from './ui/floating.js';
 import { initTheme, initIntro, reserveScrollbarGutter } from './ui/theme.js';
 
 const dom = {
@@ -117,6 +118,7 @@ const dom = {
   addCancelBtn: document.getElementById('add-cancel'),
   addConfirmBtn: document.getElementById('add-confirm'),
   themeToggleBtn: document.getElementById('theme-toggle'),
+  pipToggleBtn: document.getElementById('pip-toggle'),
   backupOpenBtn: document.getElementById('backup-open'),
   backupDialogEl: document.getElementById('backup-dialog'),
   backupCloseBtn: document.getElementById('backup-close'),
@@ -262,6 +264,8 @@ impl.renderGroups = groupCtrl.renderGroups;
 const pipelineCtrl = initPipeline(ctx);
 ctx.pipeline = pipelineCtrl;
 
+const floatingCtrl = initFloating(ctx);
+
 impl.renderAll = function renderAll() {
   const scoped = scopedItems(state);
   const empty = scoped.length === 0;
@@ -270,6 +274,7 @@ impl.renderAll = function renderAll() {
   ctx.renderSummary();
   ctx.renderList();
   if (state.view === 'calendar') ctx.renderCalendar();
+  floatingCtrl.render();
 };
 
 impl.applyExtractResult = function applyExtractResult(list, opts = {}) {

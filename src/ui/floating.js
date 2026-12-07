@@ -1,0 +1,369 @@
+// 今明待办系统级悬浮窗（Document Picture-in-Picture 主方案 + 独立小窗降级）
+// 纯 DOM 双向同步：勾选完成直接写回 state 并持久化，点击条目唤起主窗口定位详情。
+import { addDays, dayKey, fmtDayCN, keyToDate, todayKey, WEEKDAY_CN } from '../rules/dates.js';
+import { displayText, escapeHTML } from '../rules/extractor.js';
+import { getGroupById } from '../store/state.js';
+
+/**
+ * 纯函数：从全量待办中筛选并分组出「已逾期 / 今天 / 明天」条目。
+ * - 已逾期仅包含未完成条目（历史已完成项不再打扰今明视图）。
+ * - 今天 / 明天默认只看未完成，showDone=true 时附带已完成条目（排在同组末尾）。
+ */
+export function selectUpcomingItems(items, opts = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const today = opts.today || todayKey();
+  const baseDate = keyToDate(today) || new Date();
+  const tomorrow = opts.tomorrow || dayKey(addDays(baseDate, 1));
+  const groupId = opts.groupId || 'all';
+  const showDone = Boolean(opts.showDone);
+
+  const overdue = [];
+  const todayItems = [];
+  const tomorrowItems = [];
+
+  list.forEach((item, idx) => {
+    if (!item || !item.dueDate) return;
+    if (groupId !== 'all' && (item.groupId || 'default') !== groupId) return;
+
+    const due = String(item.dueDate);
+    if (due < today) {
+      if (!item.done) overdue.push({ item, idx });
+      return;
+    }
+    if (due === today) {
+      if (!item.done || showDone) todayItems.push({ item, idx });
+      return;
+    }
+    if (due === tomorrow) {
+      if (!item.done || showDone) tomorrowItems.push({ item, idx });
+    }
+  });
+
+  const sortBucket = (a, b) => {
+    // 未完成优先于已完成
+    if (Boolean(a.item.done) !== Boolean(b.item.done)) return a.item.done ? 1 : -1;
+    // 逾期按日期早的优先
+    if (a.item.dueDate !== b.item.dueDate) return a.item.dueDate < b.item.dueDate ? -1 : 1;
+    // 待办优先于待确认
+    if (a.item.state !== b.item.state) return a.item.state === 'todo' ? -1 : 1;
+    // 与我相关优先
+    if (Boolean(a.item.relevant) !== Boolean(b.item.relevant)) return a.item.relevant ? -1 : 1;
+    return a.idx - b.idx;
+  };
+
+  overdue.sort(sortBucket);
+  todayItems.sort(sortBucket);
+  tomorrowItems.sort(sortBucket);
+
+  const overdueList = overdue.map((x) => x.item);
+  const todayList = todayItems.map((x) => x.item);
+  const tomorrowList = tomorrowItems.map((x) => x.item);
+
+  const totalOpen = overdueList.length
+    + todayList.filter((i) => !i.done).length
+    + tomorrowList.filter((i) => !i.done).length;
+  const totalCount = overdueList.length + todayList.length + tomorrowList.length;
+
+  return {
+    today,
+    tomorrow,
+    overdue: overdueList,
+    todayItems: todayList,
+    tomorrowItems: tomorrowList,
+    totalOpen,
+    totalCount
+  };
+}
+
+function fmtTodayHeader(todayStr) {
+  const d = keyToDate(todayStr);
+  if (!d) return todayStr;
+  return fmtDayCN(todayStr) + ' ' + WEEKDAY_CN[d.getDay()];
+}
+
+export function initFloating(ctx) {
+  const { state, dom, save, renderAll, renderGroups, selectItem, setHint, announce } = ctx;
+  const toggleBtn = dom.pipToggleBtn;
+  const labelEl = toggleBtn ? toggleBtn.querySelector('[data-pip-label]') : null;
+
+  let pipWin = null;
+  let rootEl = null;
+  let isFallback = false;
+  let opening = false;
+  let scope = 'all'; // 'all' | 'current'
+  let showDone = false;
+
+  function isOpen() {
+    return Boolean(pipWin && !pipWin.closed);
+  }
+
+  function syncButton() {
+    if (!toggleBtn) return;
+    const open = isOpen();
+    toggleBtn.setAttribute('aria-pressed', open ? 'true' : 'false');
+    toggleBtn.classList.toggle('topbar__btn--active', open);
+    if (labelEl) labelEl.textContent = open ? '悬浮中' : '悬浮窗';
+    toggleBtn.setAttribute('title', open ? '关闭今明待办悬浮窗' : '打开今明待办置顶悬浮窗');
+  }
+
+  function syncTheme() {
+    if (!isOpen()) return;
+    const theme = document.documentElement.getAttribute('data-theme');
+    if (theme === 'kraft') pipWin.document.documentElement.setAttribute('data-theme', 'kraft');
+    else pipWin.document.documentElement.removeAttribute('data-theme');
+  }
+
+  function injectStyles(win) {
+    const doc = win.document;
+    doc.title = '今明待办 · 话里有事';
+    doc.documentElement.lang = 'zh-CN';
+    doc.documentElement.className = 'pip-html';
+
+    // 同步主页面所有外链样式表，保证双主题语义变量与字体 100% 一致
+    document.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+      const clone = doc.createElement('link');
+      clone.rel = 'stylesheet';
+      clone.href = link.href;
+      doc.head.appendChild(clone);
+    });
+  }
+
+  function itemRowHTML(item, isOverdue) {
+    const cls = 'pip-item'
+      + (item.done ? ' pip-item--done' : '')
+      + (isOverdue ? ' pip-item--overdue' : '')
+      + (!item.done && item.state === 'confirm' ? ' pip-item--confirm' : '');
+
+    const metaParts = [];
+    if (isOverdue) {
+      metaParts.push('<span class="pip-chip pip-chip--overdue">逾期 ' + escapeHTML(fmtDayCN(item.dueDate)) + '</span>');
+    } else if (item.deadline) {
+      metaParts.push('<span class="pip-chip pip-chip--deadline">' + escapeHTML(item.deadline) + '</span>');
+    }
+    if (item.state === 'confirm' && !item.done) {
+      metaParts.push('<span class="pip-chip pip-chip--confirm">待确认</span>');
+    }
+    if (item.relevant) {
+      metaParts.push('<span class="pip-chip pip-chip--me">与你相关</span>');
+    }
+    if (scope === 'all' && state.groups.length > 1) {
+      const grp = getGroupById(state, item.groupId || 'default');
+      if (grp) metaParts.push('<span class="pip-chip pip-chip--group">' + escapeHTML(grp.name) + '</span>');
+    }
+
+    return ''
+      + '<li class="' + cls + '" data-id="' + escapeHTML(item.id) + '">'
+      +   '<input type="checkbox" class="pip-check"' + (item.done ? ' checked' : '') + ' aria-label="标记完成">'
+      +   '<button type="button" class="pip-item__body" title="在主窗口查看详情">'
+      +     '<span class="pip-item__text">' + escapeHTML(displayText(item)) + '</span>'
+      +     (metaParts.length ? '<span class="pip-item__meta">' + metaParts.join('') + '</span>' : '')
+      +   '</button>'
+      + '</li>';
+  }
+
+  function sectionHTML(title, badge, items, kind) {
+    if (!items.length) return '';
+    return ''
+      + '<section class="pip-group pip-group--' + kind + '">'
+      +   '<header class="pip-group__head">'
+      +     '<span class="pip-group__title">' + escapeHTML(title) + '</span>'
+      +     '<span class="pip-group__count mono">' + escapeHTML(badge) + '</span>'
+      +   '</header>'
+      +   '<ul class="pip-list">'
+      +     items.map((it) => itemRowHTML(it, kind === 'overdue')).join('')
+      +   '</ul>'
+      + '</section>';
+  }
+
+  function render() {
+    if (!isOpen() || !rootEl) return;
+
+    const effectiveGroupId = scope === 'current' ? state.activeGroupId : 'all';
+    const currentGroup = state.activeGroupId !== 'all' ? getGroupById(state, state.activeGroupId) : null;
+    const data = selectUpcomingItems(state.items, {
+      groupId: effectiveGroupId,
+      showDone
+    });
+
+    const scopeLabel = scope === 'all'
+      ? '全部群'
+      : (currentGroup ? currentGroup.name : '当前群');
+    const canToggleScope = state.groups.length > 1 && state.activeGroupId !== 'all';
+
+    const fallbackBanner = isFallback
+      ? '<p class="pip-notice">当前浏览器不支持置顶画中画，已以独立小窗打开。</p>'
+      : '';
+
+    const sections = [
+      sectionHTML('已逾期', data.overdue.length + ' 项', data.overdue, 'overdue'),
+      sectionHTML('今天 · ' + fmtDayCN(data.today), data.todayItems.length + ' 项', data.todayItems, 'today'),
+      sectionHTML('明天 · ' + fmtDayCN(data.tomorrow), data.tomorrowItems.length + ' 项', data.tomorrowItems, 'tomorrow')
+    ].join('');
+
+    const bodyHTML = sections || (
+      '<div class="pip-empty">'
+      + '<p class="pip-empty__title">今明两日暂无待办</p>'
+      + '<p class="pip-empty__sub">去主窗口粘贴群聊消息，或为未排期条目设好日期后会实时同步到这里。</p>'
+      + '</div>'
+    );
+
+    rootEl.innerHTML = ''
+      + '<header class="pip-head">'
+      +   '<div class="pip-head__main">'
+      +     '<h1 class="pip-title">今明待办<span class="pip-title__star" aria-hidden="true">*</span></h1>'
+      +     '<span class="pip-date mono">' + escapeHTML(fmtTodayHeader(data.today)) + '</span>'
+      +   '</div>'
+      +   '<div class="pip-head__tools">'
+      +     '<span class="pip-badge mono">待做 ' + data.totalOpen + '</span>'
+      +     (canToggleScope
+        ? '<button type="button" class="pip-pill" data-pip-action="scope" aria-pressed="' + (scope === 'current' ? 'true' : 'false') + '" title="切换全部群 / 当前群">' + escapeHTML(scopeLabel) + '</button>'
+        : '')
+      +     '<button type="button" class="pip-pill" data-pip-action="done" aria-pressed="' + (showDone ? 'true' : 'false') + '" title="显示或隐藏今明已完成待办">' + (showDone ? '含已完成' : '仅未完成') + '</button>'
+      +     '<button type="button" class="pip-pill pip-pill--ghost" data-pip-action="focus" title="回到主窗口">主窗口</button>'
+      +   '</div>'
+      + '</header>'
+      + fallbackBanner
+      + '<main class="pip-content">' + bodyHTML + '</main>';
+  }
+
+  function handleRootClick(e) {
+    const actionBtn = e.target.closest('[data-pip-action]');
+    if (actionBtn) {
+      const act = actionBtn.dataset.pipAction;
+      if (act === 'scope') {
+        scope = scope === 'all' ? 'current' : 'all';
+        render();
+      } else if (act === 'done') {
+        showDone = !showDone;
+        render();
+      } else if (act === 'focus') {
+        window.focus();
+      }
+      return;
+    }
+
+    const row = e.target.closest('.pip-item');
+    if (!row) return;
+    const id = row.dataset.id;
+    const item = state.items.find((x) => x.id === id);
+    if (!item) return;
+
+    if (e.target.closest('.pip-check')) {
+      item.done = !item.done;
+      item.doneAt = item.done ? Date.now() : null;
+      save();
+      renderAll();
+      announce(item.done ? '已在悬浮窗标记完成：' + displayText(item) : '已在悬浮窗恢复待办：' + displayText(item));
+      return;
+    }
+
+    if (e.target.closest('.pip-item__body')) {
+      // 若条目在其他群，先切到对应群避免主页面找不到
+      const itemGroup = item.groupId || 'default';
+      if (state.activeGroupId !== 'all' && state.activeGroupId !== itemGroup) {
+        state.activeGroupId = itemGroup;
+        if (renderGroups) renderGroups();
+        renderAll();
+      }
+      if (selectItem) selectItem(item.id);
+      window.focus();
+    }
+  }
+
+  function closeWindow() {
+    if (pipWin && !pipWin.closed) {
+      try { pipWin.close(); } catch { /* 忽略关闭异常 */ }
+    }
+    pipWin = null;
+    rootEl = null;
+    isFallback = false;
+    syncButton();
+  }
+
+  async function openWindow() {
+    if (opening) return;
+    if (isOpen()) {
+      closeWindow();
+      return;
+    }
+
+    opening = true;
+    try {
+      let win = null;
+      let fallback = false;
+
+      const hasDocPiP = 'documentPictureInPicture' in window
+        && window.documentPictureInPicture
+        && typeof window.documentPictureInPicture.requestWindow === 'function';
+
+      if (hasDocPiP) {
+        try {
+          win = await window.documentPictureInPicture.requestWindow({
+            width: 340,
+            height: 460
+          });
+        } catch {
+          // 策略受限或用户环境不支持时自动降级独立小窗
+          win = null;
+        }
+      }
+
+      if (!win) {
+        fallback = true;
+        win = window.open('', 'group-chat-todo-floating', 'popup,width=340,height=460');
+        if (!win) {
+          if (setHint) setHint('浏览器拦截了悬浮小窗，请允许本页弹出窗口后重试。', 'warn');
+          syncButton();
+          return;
+        }
+      }
+
+      pipWin = win;
+      isFallback = fallback;
+
+      // 清理旧文档内容（复用命名 popup 窗口时避免残留）
+      win.document.head.innerHTML = '';
+      win.document.body.innerHTML = '';
+      win.document.body.className = 'pip-body';
+
+      injectStyles(win);
+      syncTheme();
+
+      rootEl = win.document.createElement('div');
+      rootEl.id = 'pip-root';
+      rootEl.className = 'pip-app';
+      win.document.body.appendChild(rootEl);
+
+      rootEl.addEventListener('click', handleRootClick);
+      win.addEventListener('pagehide', () => {
+        if (pipWin === win) {
+          pipWin = null;
+          rootEl = null;
+          isFallback = false;
+          syncButton();
+        }
+      });
+
+      syncButton();
+      render();
+      if (announce) announce('已打开今明待办悬浮窗');
+    } finally {
+      opening = false;
+    }
+  }
+
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => { openWindow(); });
+  }
+
+  document.addEventListener('themechange', syncTheme);
+  window.addEventListener('pagehide', closeWindow);
+  syncButton();
+
+  return {
+    open: openWindow,
+    close: closeWindow,
+    render,
+    isOpen
+  };
+}
