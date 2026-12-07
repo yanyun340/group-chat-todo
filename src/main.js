@@ -265,7 +265,6 @@ ctx.pipeline = pipelineCtrl;
 impl.renderAll = function renderAll() {
   const scoped = scopedItems(state);
   const empty = scoped.length === 0;
-  document.body.classList.toggle('has-todos', !empty);
   dom.placeholderEl.hidden = !empty;
   dom.resultEl.hidden = empty;
   ctx.renderSummary();
