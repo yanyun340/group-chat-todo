@@ -137,7 +137,7 @@
   }
   .figs{ display:grid; grid-template-columns:1fr 1fr; gap:10px 12px; align-items:start; }
   .figs figure{ margin:0 0 6px; display:flex; flex-direction:column; }
-  .figs figure img{ width:100%; height:76mm; object-fit:cover; object-position:top center; background:#faf8f2; }
+  .figs figure img{ width:100%; height:58mm; object-fit:contain; object-position:center; background:#f6f3ea; }
   .figs figure img.contain{ object-fit:contain; object-position:center; }
   .arch-box{ border:2px solid var(--ink); background:var(--tint); padding:8px 10px; margin:6px 0; break-inside:avoid; }
   .arch-box__title{ font-weight:700; font-size:8.6pt; color:var(--indigo); border-bottom:1px solid var(--rule); padding-bottom:3px; margin-bottom:5px; }
@@ -229,14 +229,14 @@
 
   <div class="meta">
     <div><span class="k">作品形态</span><span class="v">零依赖轻量全栈 Web</span></div>
-    <div><span class="k">代码规模</span><span class="v">13,666 行 · 42 测试</span></div>
-    <div><span class="k">演进提交</span><span class="v">61 次细粒度 Commit</span></div>
+    <div><span class="k">代码规模</span><span class="v">13,800+ 行 · 44 测试</span></div>
+    <div><span class="k">演进提交</span><span class="v">69 次细粒度 Commit</span></div>
     <div><span class="k">提交日期</span><span class="v">2026-12</span></div>
   </div>
 
   <ul class="links">
     <li><b>参赛选手</b>韶关学院 · 黄树睿（广东省赛三等奖晋级国赛）</li>
-    <li><b>开源仓库</b>https://github.com/yanyun340/group-chat-todo（Public，61 次提交 + 7 条 Prompt 链）</li>
+    <li><b>开源仓库</b>https://github.com/yanyun340/group-chat-todo（Public，69 次提交 + 7 条 Prompt 链）</li>
     <li><b>线上体验</b>https://group-chat-todo.onrender.com（HTTPS 公网可用 · 含限流免费 AI 体验额度）</li>
     <li><b>协议生态</b>内置标准 JSON-RPC 2.0 MCP Server（stdio + HTTP <code>/api/mcp</code>，4 个工具）</li>
     <li><b>数据合规</b>100% 合成数据 · 严禁逆向/读取本地微信/QQ 数据库 · 密钥零硬编码</li>
@@ -258,9 +258,9 @@
   </div>
 
   <div class="grid g4" style="margin-bottom:10px">
-    <div class="card"><span class="k">GIT 演进</span><span class="v">61<small> 次提交</small></span><p>10-15 → 12-06，v1→v2 全程留痕</p></div>
-    <div class="card"><span class="k">零依赖工程</span><span class="v">0<small> 外部包</small></span><p>原生 ESM + 原生 Node，10 秒复现</p></div>
-    <div class="card"><span class="k">自动化测试</span><span class="v">42/42<small> 通过</small></span><p>规则/防幻觉/SSE/Vision/MCP/安全</p></div>
+    <div class="card"><span class="k">GIT 演进</span><span class="v">69<small> 次提交</small></span><p>10-15 → 12-07，v1→v2 全程留痕</p></div>
+    <div class="card"><span class="k">零依赖工程</span><span class="v">0<small> 外部包</small></span><p>原生 ESM + 原生 Node + PWA，10 秒复现</p></div>
+    <div class="card"><span class="k">自动化测试</span><span class="v">44/44<small> 通过</small></span><p>规则/防幻觉/SSE/Vision/MCP/隔离</p></div>
     <div class="card"><span class="k">基准评测</span><span class="v">85.7%<small> F1</small></span><p>36 样本本地规则 0.1ms · 100% 原文</p></div>
   </div>
 
@@ -633,7 +633,7 @@ npm start</pre>
       <figcaption><b>图 7 · 牛皮纸主题与多群空间切换。</b>仅重映射语义色变量，WebGL 纸面晕染背景同步换色；顶栏支持全部群 / 自定义群秒切与计数联动。</figcaption>
     </figure>
     <figure>
-      <img src="images/v2-08-mobile.png" alt="移动端 390px 窄屏响应式布局" style="object-position:center 38%;">
+      <img src="images/v2-08-mobile.png" alt="移动端 390px 窄屏响应式布局" class="contain">
       <figcaption><b>图 8 · 移动端 390px 窄屏实测。</b>实测双主题横向溢出均为 <code>0px</code>，顶栏操作、多群栏、月历冲突预警与输入台自适应折行清晰无遮挡。</figcaption>
     </figure>
   </div>
