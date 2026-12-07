@@ -210,12 +210,13 @@ function generateWorkspaceId() {
   return `ws_${rand.slice(0, 28)}`;
 }
 
-function getWorkspaceHeaders() {
-  if (location.protocol === 'file:') return {};
+export function getWorkspaceHeaders(extraHeaders = {}) {
+  const base = extraHeaders && typeof extraHeaders === 'object' ? { ...extraHeaders } : {};
+  if (typeof location === 'undefined' || location.protocol === 'file:') return base;
   // 本机 localhost 继续使用默认空间，保持与本地 MCP / Webhook 联动；
   // 公网部署时按浏览器独立隔离工作空间，防止多访客互相串待办。
   if (/^(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)$/i.test(location.hostname)) {
-    return {};
+    return base;
   }
   let wsId = '';
   try {
@@ -232,7 +233,7 @@ function getWorkspaceHeaders() {
     }
   }
   memoryWorkspaceId = wsId;
-  return { 'X-Workspace-Id': wsId };
+  return { ...base, 'X-Workspace-Id': wsId };
 }
 
 export function createPersistence(state, chatEl, options = {}) {

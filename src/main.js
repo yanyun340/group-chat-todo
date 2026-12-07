@@ -230,6 +230,8 @@ const ctx = {
   renderCalendar: (...a) => impl.renderCalendar?.(...a),
   renderGroups: (...a) => impl.renderGroups?.(...a),
   renderDetail: (...a) => impl.renderDetail?.(...a),
+  renderFloating: (...a) => impl.renderFloating?.(...a),
+  focusItem: (...a) => impl.focusItem?.(...a),
   selectItem: (...a) => impl.selectItem?.(...a),
   closeDetail: (...a) => impl.closeDetail?.(...a),
   resetSelection: (...a) => impl.resetSelection?.(...a),
@@ -265,6 +267,24 @@ const pipelineCtrl = initPipeline(ctx);
 ctx.pipeline = pipelineCtrl;
 
 const floatingCtrl = initFloating(ctx);
+impl.renderFloating = floatingCtrl.render;
+
+impl.focusItem = function focusItem(id) {
+  const item = state.items.find((i) => i.id === id);
+  if (!item) return;
+  // 若目标待办位于其他群，走 switchGroup 完成原群聊文本保存与目标群回填，避免串写 rawChat
+  const itemGroupId = item.groupId || 'default';
+  if (state.activeGroupId !== 'all' && state.activeGroupId !== itemGroupId) {
+    groupCtrl.switchGroup(itemGroupId);
+  }
+  const targetFilter = item.done ? 'done' : (item.state === 'confirm' ? 'confirm' : 'todo');
+  if (state.filter !== targetFilter) {
+    state.filter = targetFilter;
+    setActiveTab();
+  }
+  if (state.view === 'calendar') ctx.setView('list');
+  ctx.selectItem(id);
+};
 
 impl.renderAll = function renderAll() {
   const scoped = scopedItems(state);
@@ -407,22 +427,7 @@ initAssistant({
   state,
   dom,
   getCustomAI,
-  selectItem: (id) => {
-    const item = state.items.find((i) => i.id === id);
-    if (!item) return;
-    // 若引用待办位于其他群或当前筛选 Tab 之外，自动切换确保高亮可见
-    const itemGroupId = item.groupId || 'default';
-    if (state.activeGroupId !== 'all' && state.activeGroupId !== itemGroupId) {
-      groupCtrl.switchGroup(itemGroupId);
-    }
-    const targetFilter = item.done ? 'done' : (item.state === 'confirm' ? 'confirm' : 'todo');
-    if (state.filter !== targetFilter) {
-      state.filter = targetFilter;
-      setActiveTab();
-    }
-    if (state.view === 'calendar') ctx.setView('list');
-    ctx.selectItem(id);
-  },
+  selectItem: (id) => ctx.focusItem(id),
   announce
 });
 

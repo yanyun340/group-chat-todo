@@ -19,6 +19,7 @@ export function initList(ctx) {
     renderGroups,
     renderCalendar,
     renderDetail,
+    renderFloating,
     selectItem,
     closeDetail,
     resetSelection,
@@ -614,6 +615,7 @@ export function initList(ctx) {
       if (state.selectedId === id) renderDetail(item);
       renderList();
       if (state.view === 'calendar') renderCalendar();
+      if (renderFloating) renderFloating();
       return;
     }
     if (state.selectedId === id) closeDetail();

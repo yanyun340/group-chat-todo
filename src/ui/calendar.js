@@ -11,7 +11,7 @@ import {
   startOfDay
 } from '../rules/dates.js';
 import { displayText, escapeHTML } from '../rules/extractor.js';
-import { getTargetGroupId, scopedItems } from '../store/state.js';
+import { getTargetGroupId, getWorkspaceHeaders, scopedItems } from '../store/state.js';
 
 export function initCalendar(ctx) {
   const {
@@ -23,6 +23,7 @@ export function initCalendar(ctx) {
     renderSummary,
     renderList,
     renderDetail,
+    renderFloating,
     selectItem,
     closeDetail,
     exitSelectMode,
@@ -372,6 +373,7 @@ export function initCalendar(ctx) {
       renderSummary();
       renderList();
       renderCalendar();
+      if (renderFloating) renderFloating();
       announce(item.done ? '已标记完成' : '已恢复为待办');
       return;
     }
@@ -581,7 +583,7 @@ export function initCalendar(ctx) {
       try {
         const res = await fetch('/api/export/ics', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getWorkspaceHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({ items: targetItems, groupId })
         });
         if (res.ok) icsText = await res.text();
@@ -689,7 +691,7 @@ export function initCalendar(ctx) {
       try {
         const res = await fetch('/api/digest', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getWorkspaceHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             scope: digestScope,
             groupId,

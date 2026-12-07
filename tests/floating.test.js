@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectUpcomingItems } from '../src/ui/floating.js';
+import { selectUpcomingItems, applyFloatingItemAction } from '../src/ui/floating.js';
+import { getWorkspaceHeaders } from '../src/store/state.js';
 
 const SAMPLE = [
   { id: '1', text: '昨天未交的实验报告', dueDate: '2026-12-06', state: 'todo', done: false, relevant: false, groupId: 'g1' },
@@ -57,4 +58,38 @@ test('selectUpcomingItems 空输入容错', () => {
   assert.equal(res.tomorrow, '2026-12-08');
   assert.equal(res.totalOpen, 0);
   assert.equal(res.totalCount, 0);
+});
+
+test('applyFloatingItemAction 勾选完成同步刷新群组与详情，点击条目通过 focusItem 不直接改写 activeGroupId', () => {
+  const item = { id: 'it-1', text: '提交作业', groupId: 'g2', state: 'todo', done: false };
+  const state = { activeGroupId: 'g1', selectedId: 'it-1', items: [item] };
+  const calls = [];
+
+  applyFloatingItemAction('toggle', item, {
+    state,
+    save: () => calls.push('save'),
+    renderGroups: () => calls.push('renderGroups'),
+    renderAll: () => calls.push('renderAll'),
+    renderDetail: (it) => calls.push('renderDetail:' + it.id),
+    announce: () => calls.push('announce')
+  });
+
+  assert.equal(item.done, true);
+  assert.ok(typeof item.doneAt === 'number');
+  assert.deepEqual(calls, ['save', 'renderGroups', 'renderAll', 'renderDetail:it-1', 'announce']);
+
+  // 点击跨群条目应委托给 focusItem，而不是绕过 switchGroup 直接修改 activeGroupId
+  const focused = [];
+  applyFloatingItemAction('focus', item, {
+    state,
+    focusItem: (id) => focused.push(id),
+    selectItem: () => focused.push('raw-select')
+  });
+  assert.deepEqual(focused, ['it-1']);
+  assert.equal(state.activeGroupId, 'g1');
+});
+
+test('getWorkspaceHeaders 保留基础请求头并在无浏览器 location 环境下安全降级', () => {
+  const hdrs = getWorkspaceHeaders({ 'Content-Type': 'application/json' });
+  assert.equal(hdrs['Content-Type'], 'application/json');
 });

@@ -1,6 +1,7 @@
 // 自然语言流式日程助手抽屉（复用统一 SSE 解析器 + 增量 DOM 更新 + 跨群引用定位）
 import { escapeHTML } from '../rules/extractor.js';
 import { consumeSSEStream } from '../ai/client.js';
+import { getWorkspaceHeaders } from '../store/state.js';
 
 const QUICK_PROMPTS = [
   '今天最紧急的是什么？',
@@ -127,7 +128,7 @@ export function initAssistant(ctx = {}) {
 
       const resp = await fetch('/api/assistant/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getWorkspaceHeaders({ 'Content-Type': 'application/json' }),
         signal: activeCtrl.signal,
         body: JSON.stringify(payload)
       });

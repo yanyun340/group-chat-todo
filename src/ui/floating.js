@@ -81,8 +81,32 @@ function fmtTodayHeader(todayStr) {
   return fmtDayCN(todayStr) + ' ' + WEEKDAY_CN[d.getDay()];
 }
 
+export function applyFloatingItemAction(kind, item, deps) {
+  if (!item || !deps) return;
+  const { state, save, renderAll, renderGroups, renderDetail, focusItem, selectItem, announce } = deps;
+  if (kind === 'toggle') {
+    item.done = !item.done;
+    item.doneAt = item.done ? Date.now() : null;
+    if (save) save();
+    if (renderGroups) renderGroups();
+    if (renderAll) renderAll();
+    if (state?.selectedId === item.id && renderDetail) renderDetail(item);
+    if (announce) {
+      announce(item.done ? '已在悬浮窗标记完成：' + displayText(item) : '已在悬浮窗恢复待办：' + displayText(item));
+    }
+    return;
+  }
+  if (kind === 'focus') {
+    if (focusItem) {
+      focusItem(item.id);
+    } else if (selectItem) {
+      selectItem(item.id);
+    }
+  }
+}
+
 export function initFloating(ctx) {
-  const { state, dom, save, renderAll, renderGroups, selectItem, setHint, announce } = ctx;
+  const { state, dom, save, renderAll, renderGroups, renderDetail, focusItem, selectItem, setHint, announce } = ctx;
   const toggleBtn = dom.pipToggleBtn;
   const labelEl = toggleBtn ? toggleBtn.querySelector('[data-pip-label]') : null;
 
@@ -92,6 +116,8 @@ export function initFloating(ctx) {
   let opening = false;
   let scope = 'all'; // 'all' | 'current'
   let showDone = false;
+  let lastRenderedDay = '';
+  let dayCheckTimer = null;
 
   function isOpen() {
     return Boolean(pipWin && !pipWin.closed);
@@ -184,6 +210,7 @@ export function initFloating(ctx) {
       groupId: effectiveGroupId,
       showDone
     });
+    lastRenderedDay = data.today;
 
     const scopeLabel = scope === 'all'
       ? '全部群'
@@ -249,28 +276,43 @@ export function initFloating(ctx) {
     if (!item) return;
 
     if (e.target.closest('.pip-check')) {
-      item.done = !item.done;
-      item.doneAt = item.done ? Date.now() : null;
-      save();
-      renderAll();
-      announce(item.done ? '已在悬浮窗标记完成：' + displayText(item) : '已在悬浮窗恢复待办：' + displayText(item));
+      applyFloatingItemAction('toggle', item, {
+        state, save, renderAll, renderGroups, renderDetail, announce
+      });
       return;
     }
 
     if (e.target.closest('.pip-item__body')) {
-      // 若条目在其他群，先切到对应群避免主页面找不到
-      const itemGroup = item.groupId || 'default';
-      if (state.activeGroupId !== 'all' && state.activeGroupId !== itemGroup) {
-        state.activeGroupId = itemGroup;
-        if (renderGroups) renderGroups();
-        renderAll();
-      }
-      if (selectItem) selectItem(item.id);
+      applyFloatingItemAction('focus', item, {
+        state, focusItem, selectItem
+      });
       window.focus();
     }
   }
 
+  function stopDayWatcher() {
+    if (dayCheckTimer) {
+      window.clearInterval(dayCheckTimer);
+      dayCheckTimer = null;
+    }
+  }
+
+  function startDayWatcher() {
+    stopDayWatcher();
+    dayCheckTimer = window.setInterval(() => {
+      if (!isOpen()) {
+        stopDayWatcher();
+        return;
+      }
+      const curDay = dayKey(new Date());
+      if (curDay !== lastRenderedDay) {
+        render();
+      }
+    }, 60 * 1000);
+  }
+
   function closeWindow() {
+    stopDayWatcher();
     if (pipWin && !pipWin.closed) {
       try { pipWin.close(); } catch { /* 忽略关闭异常 */ }
     }
@@ -337,6 +379,7 @@ export function initFloating(ctx) {
       rootEl.addEventListener('click', handleRootClick);
       win.addEventListener('pagehide', () => {
         if (pipWin === win) {
+          stopDayWatcher();
           pipWin = null;
           rootEl = null;
           isFallback = false;
@@ -346,6 +389,7 @@ export function initFloating(ctx) {
 
       syncButton();
       render();
+      startDayWatcher();
       if (announce) announce('已打开今明待办悬浮窗');
     } finally {
       opening = false;
