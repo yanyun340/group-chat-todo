@@ -61,14 +61,48 @@ function sendJSON(res, status, data) {
   res.end(body);
 }
 
-function getClientIp(req, trustProxy = false) {
+function getClientIp(req, trustProxy = false, trustProxyHops = 1) {
   if (trustProxy) {
+    // 优先使用边缘反向代理注入的单值真实客户端 IP 头，避免客户端伪造 X-Forwarded-For 首段
+    for (const hdr of ['cf-connecting-ip', 'true-client-ip']) {
+      const val = req.headers[hdr];
+      if (typeof val === 'string' && val.trim()) {
+        return val.trim();
+      }
+    }
     const xff = req.headers['x-forwarded-for'];
     if (typeof xff === 'string' && xff.trim()) {
-      return xff.split(',')[0].trim();
+      const parts = xff.split(',').map((s) => s.trim()).filter(Boolean);
+      if (parts.length) {
+        const hops = Number.isInteger(trustProxyHops) && trustProxyHops > 0 ? trustProxyHops : 1;
+        return parts[Math.max(0, parts.length - hops)];
+      }
     }
   }
   return req.socket?.remoteAddress || '127.0.0.1';
+}
+
+function timingSafeEqualStr(a, b) {
+  const aBuf = Buffer.from(String(a || ''), 'utf8');
+  const bBuf = Buffer.from(String(b || ''), 'utf8');
+  return aBuf.length === bBuf.length && crypto.timingSafeEqual(aBuf, bBuf);
+}
+
+function verifyIngestAuth(req, config, allowLoopback, endpointName) {
+  if (config.ingestToken) {
+    const auth = String(req.headers.authorization || '').trim();
+    const headerToken = String(req.headers['x-ingest-token'] || '').trim();
+    const bearerOk = timingSafeEqualStr(auth, `Bearer ${config.ingestToken}`);
+    const headerOk = Boolean(headerToken) && timingSafeEqualStr(headerToken, config.ingestToken);
+    if (!bearerOk && !headerOk) {
+      return { ok: false, status: 401, error: '未授权：缺少或无效的 Bearer / X-Ingest-Token' };
+    }
+    return { ok: true };
+  }
+  if (!allowLoopback) {
+    return { ok: false, status: 403, error: `公网调用 ${endpointName} 访问全局默认空间必须先在服务端配置 INGEST_TOKEN` };
+  }
+  return { ok: true };
 }
 
 function hasCustomAIInput(customAI) {
@@ -181,33 +215,42 @@ export function createAppServer(options = {}) {
   const MAX_WORKSPACE_FILES = Number.isInteger(options.maxWorkspaces) && options.maxWorkspaces > 0
     ? options.maxWorkspaces
     : 200;
+  let pruneQueue = Promise.resolve();
 
-  async function pruneWorkspaceFilesIfNeeded(keepId) {
-    try {
-      const names = (await fs.readdir(workspaceDir)).filter((n) => n.endsWith('.json'));
-      if (names.length < MAX_WORKSPACE_FILES) return;
-      const entries = [];
-      for (const name of names) {
-        const id = name.slice(0, -5);
-        if (id === keepId) continue;
-        const full = path.join(workspaceDir, name);
-        try {
-          const st = await fs.stat(full);
-          entries.push({ id, full, mtimeMs: st.mtimeMs });
-        } catch { /* ignore */ }
-      }
-      entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
-      const excess = names.length - MAX_WORKSPACE_FILES + 1;
-      for (const old of entries.slice(0, Math.max(0, excess))) {
-        workspaceStorages.delete(old.id);
-        await fs.unlink(old.full).catch(() => {});
-      }
-    } catch { /* 目录尚未创建时忽略 */ }
+  function pruneWorkspaceFilesIfNeeded(keepId, { targetCount = MAX_WORKSPACE_FILES } = {}) {
+    const task = pruneQueue.then(async () => {
+      try {
+        const names = (await fs.readdir(workspaceDir)).filter((n) => n.endsWith('.json'));
+        if (names.length <= targetCount) return;
+        const entries = [];
+        for (const name of names) {
+          const id = name.slice(0, -5);
+          if (id === keepId) continue;
+          const full = path.join(workspaceDir, name);
+          try {
+            const st = await fs.stat(full);
+            entries.push({ id, full, mtimeMs: st.mtimeMs });
+          } catch { /* ignore */ }
+        }
+        entries.sort((a, b) => a.mtimeMs - b.mtimeMs);
+        const excess = names.length - targetCount;
+        for (const old of entries.slice(0, Math.max(0, excess))) {
+          const oldStorage = workspaceStorages.get(old.id);
+          workspaceStorages.delete(old.id);
+          if (oldStorage && typeof oldStorage.flush === 'function') {
+            await oldStorage.flush().catch(() => {});
+          }
+          await fs.unlink(old.full).catch(() => {});
+        }
+      } catch { /* 目录尚未创建时忽略 */ }
+    });
+    pruneQueue = task.catch(() => {});
+    return task;
   }
 
   async function resolveWorkspaceStorage(req, { createIfMissing = false } = {}) {
     const rawId = String(req.headers['x-workspace-id'] || '').trim();
-    if (!rawId || rawId === 'default') return { ok: true, storage };
+    if (!rawId || rawId === 'default') return { ok: true, id: null, isGlobal: true, storage };
     if (!WORKSPACE_ID_RE.test(rawId)) {
       return { ok: false, error: '无效的 X-Workspace-Id 格式' };
     }
@@ -216,17 +259,17 @@ export function createAppServer(options = {}) {
       // 刷新 LRU 顺序
       workspaceStorages.delete(rawId);
       workspaceStorages.set(rawId, wsStorage);
-      return { ok: true, storage: wsStorage };
+      return { ok: true, id: rawId, isGlobal: false, storage: wsStorage };
     }
 
     const wsFile = path.join(workspaceDir, `${rawId}.json`);
     const exists = await fs.access(wsFile).then(() => true, () => false);
     if (!exists && !createIfMissing) {
       // 只读请求命中不存在的访客空间时直接返回空态，不占缓存也不建文件
-      return { ok: true, storage: null };
+      return { ok: true, id: rawId, isGlobal: false, storage: null };
     }
     if (!exists && createIfMissing) {
-      await pruneWorkspaceFilesIfNeeded(rawId);
+      await pruneWorkspaceFilesIfNeeded(rawId, { targetCount: Math.max(0, MAX_WORKSPACE_FILES - 1) });
     }
     if (workspaceStorages.size >= MAX_WORKSPACE_FILES) {
       const oldestKey = workspaceStorages.keys().next().value;
@@ -234,7 +277,7 @@ export function createAppServer(options = {}) {
     }
     wsStorage = createStorage(wsFile);
     workspaceStorages.set(rawId, wsStorage);
-    return { ok: true, storage: wsStorage };
+    return { ok: true, id: rawId, isGlobal: false, storage: wsStorage };
   }
 
   async function readWorkspaceForRequest(req) {
@@ -254,7 +297,7 @@ export function createAppServer(options = {}) {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
       const pathname = url.pathname;
       const method = (req.method || 'GET').toUpperCase();
-      const ip = getClientIp(req, config.trustProxy);
+      const ip = getClientIp(req, config.trustProxy, config.trustProxyHops);
       const allowLoopback = isLoopbackIp(ip);
 
       // ---- API 路由 ----
@@ -300,6 +343,9 @@ export function createAppServer(options = {}) {
           }
           return payload;
         });
+        if (ws.id) {
+          await pruneWorkspaceFilesIfNeeded(ws.id, { targetCount: MAX_WORKSPACE_FILES });
+        }
         return sendJSON(res, 200, { ok: true, data: saved, mergedExternal });
       }
 
@@ -604,16 +650,9 @@ export function createAppServer(options = {}) {
       }
 
       if (pathname === '/api/ingest' && method === 'POST') {
-        if (config.ingestToken) {
-          const auth = String(req.headers.authorization || '').trim();
-          const expected = `Bearer ${config.ingestToken}`;
-          const aBuf = Buffer.from(auth, 'utf8');
-          const eBuf = Buffer.from(expected, 'utf8');
-          if (aBuf.length !== eBuf.length || !crypto.timingSafeEqual(aBuf, eBuf)) {
-            return sendJSON(res, 401, { ok: false, error: '未授权：缺少或无效的 Bearer Token' });
-          }
-        } else if (!allowLoopback) {
-          return sendJSON(res, 403, { ok: false, error: '公网调用 /api/ingest 必须先在服务端配置 INGEST_TOKEN' });
+        const authCheck = verifyIngestAuth(req, config, allowLoopback, '/api/ingest');
+        if (!authCheck.ok) {
+          return sendJSON(res, authCheck.status, { ok: false, error: authCheck.error });
         }
 
         const raw = await readBody(req, 512 * 1024);
@@ -879,8 +918,34 @@ export function createAppServer(options = {}) {
           });
         }
 
+        const isWriteTool = payload?.method === 'tools/call'
+          && (payload?.params?.name === 'extract_from_text' || payload?.params?.name === 'update_todo');
+        const ws = await resolveWorkspaceStorage(req, { createIfMissing: isWriteTool });
+        if (!ws.ok) {
+          return sendJSON(res, 400, {
+            jsonrpc: '2.0',
+            id: payload?.id ?? null,
+            error: { code: -32602, message: ws.error }
+          });
+        }
+        if (ws.isGlobal) {
+          const authCheck = verifyIngestAuth(req, config, allowLoopback, '/api/mcp');
+          if (!authCheck.ok) {
+            return sendJSON(res, authCheck.status, {
+              jsonrpc: '2.0',
+              id: payload?.id ?? null,
+              error: { code: -32001, message: authCheck.error }
+            });
+          }
+        }
+
+        const mcpStorage = ws.storage || {
+          read: async () => createDefaultStore()
+        };
+
         const resp = await handleMcpRequest(payload, {
-          storage,
+          storage: mcpStorage,
+          maxTextChars: config.maxTextChars,
           extractFn: async (text, opts = {}) => {
             if (config.deepseekApiKey) {
               const check = limiter.consume(ip);
@@ -899,6 +964,10 @@ export function createAppServer(options = {}) {
           },
           digestFn: generateDigest
         });
+
+        if (isWriteTool && ws.id) {
+          await pruneWorkspaceFilesIfNeeded(ws.id, { targetCount: MAX_WORKSPACE_FILES });
+        }
 
         if (resp === null) {
           res.writeHead(204);

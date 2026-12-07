@@ -180,5 +180,9 @@ export function createStorage(dataFile) {
     });
   }
 
-  return { read, write, update, dataFile };
+  async function flush() {
+    return enqueue(async () => {});
+  }
+
+  return { read, write, update, flush, dataFile };
 }

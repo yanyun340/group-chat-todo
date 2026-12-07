@@ -370,3 +370,161 @@ test('公网多访客磁盘上限防护：GET 不建文件且 PUT 超限时淘�
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('公网安全加固：/api/mcp 鉴权、X-Workspace-Id 隔离与 text 长度限制', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hlgs-mcp-sec-'));
+  const dataFile = path.join(tmpDir, 'store.json');
+  const { server } = createAppServer({
+    dataFile,
+    config: { deepseekApiKey: '', trustProxy: true, maxTextChars: 60 }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. 公网 IP 不带 X-Workspace-Id 访问全局默认空间 -> 403
+    const blocked = await fetch(`${base}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.7'
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'list_todos', arguments: {} }
+      })
+    });
+    assert.equal(blocked.status, 403);
+
+    // 2. 公网访客带 X-Workspace-Id 只读 list_todos -> 允许且不建磁盘文件
+    const roRes = await fetch(`${base}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.7',
+        'X-Workspace-Id': 'ws_mcp_readonly_01'
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'list_todos', arguments: {} }
+      })
+    });
+    assert.equal(roRes.status, 200);
+    const roJson = await roRes.json();
+    assert.equal(roJson.result.structuredContent.total, 0);
+    const wsDir = path.join(tmpDir, 'workspaces');
+    assert.equal(await fs.access(wsDir).then(() => true, () => false), false);
+
+    // 3. 公网访客带 X-Workspace-Id 写入待办，不污染默认空间和其他访客
+    const wrRes = await fetch(`${base}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.7',
+        'X-Workspace-Id': 'ws_mcp_writer_001'
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'extract_from_text', arguments: { text: '班长：明天前提交实验报告' } }
+      })
+    });
+    assert.equal(wrRes.status, 200);
+    const wrJson = await wrRes.json();
+    assert.ok(wrJson.result.structuredContent.addedCount >= 1);
+
+    // 默认空间依然为空（本机 loopback 查询）
+    const defRes = await fetch(`${base}/api/workspaces`);
+    const defJson = await defRes.json();
+    assert.equal(defJson.items.length, 0);
+
+    // 4. 超长文本触发 -32602 长度限制
+    const longRes = await fetch(`${base}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '198.51.100.7',
+        'X-Workspace-Id': 'ws_mcp_writer_001'
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'extract_from_text', arguments: { text: '交作业'.repeat(40) } }
+      })
+    });
+    const longJson = await longRes.json();
+    assert.equal(longJson.error.code, -32602);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('反代 IP 防伪造与并发工作区上限保护', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hlgs-xff-cap-'));
+  const dataFile = path.join(tmpDir, 'store.json');
+  const { server } = createAppServer({
+    dataFile,
+    maxWorkspaces: 2,
+    config: {
+      deepseekApiKey: 'test-key-for-quota',
+      trustProxy: true,
+      trustProxyHops: 1,
+      dailyIpLimit: 1,
+      dailyGlobalLimit: 10
+    },
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: '{"items":[]}' } }] })
+    })
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+
+  try {
+    // 两次请求伪造不同 XFF 首段，但尾部真实 IP 相同（203.0.113.9）-> 第二次应命中同一 IP 额度耗尽
+    const r1 = await fetch(`${base}/api/extract/stream`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '10.0.0.1, 203.0.113.9' },
+      body: JSON.stringify({ text: '班长：明天提交实验报告' })
+    });
+    assert.equal(r1.status, 200);
+    await r1.text();
+
+    const h2 = await fetch(`${base}/api/health`, {
+      headers: { 'X-Forwarded-For': '10.0.0.99, 203.0.113.9' }
+    });
+    const h2Json = await h2.json();
+    assert.equal(h2Json.quota.ipRemaining, 0);
+
+    // 4 个不同工作区并发 PUT，写完后磁盘数量仍严格 <= maxWorkspaces(2)
+    await Promise.all(
+      ['ws_conc_alpha_01', 'ws_conc_beta_002', 'ws_conc_gamma_03', 'ws_conc_delta_04'].map((id) =>
+        fetch(`${base}/api/workspaces`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': id },
+          body: JSON.stringify({
+            groups: [{ id: 'default', name: '默认群聊', tag: '班级群', rawChat: '' }],
+            activeGroupId: 'default',
+            items: [{ id: `it_${id}`, groupId: 'default', text: `并发待办 ${id}`, state: 'todo', done: false }]
+          })
+        })
+      )
+    );
+    const wsDir = path.join(tmpDir, 'workspaces');
+    const files = (await fs.readdir(wsDir)).filter((f) => f.endsWith('.json'));
+    assert.ok(files.length <= 2, `期望 <= 2，实际 ${files.length}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

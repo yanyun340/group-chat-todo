@@ -39,6 +39,7 @@ export function getConfig(overrides = {}) {
     trustProxy: overrides.trustProxy !== undefined
       ? Boolean(overrides.trustProxy)
       : (process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true'),
+    trustProxyHops: num(overrides.trustProxyHops ?? process.env.TRUST_PROXY_HOPS, 1),
     evalServerSampleSize: num(overrides.evalServerSampleSize ?? process.env.EVAL_SERVER_SAMPLE_SIZE, 6)
   };
 }

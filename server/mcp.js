@@ -148,6 +148,10 @@ async function execTool(name, args = {}, deps = {}) {
     if (!text) {
       return { invalidParams: 'text 参数必须为非空字符串' };
     }
+    const maxTextChars = Number.isInteger(deps.maxTextChars) && deps.maxTextChars > 0 ? deps.maxTextChars : 6000;
+    if (text.length > maxTextChars) {
+      return { invalidParams: `text 超过长度上限（最多 ${maxTextChars} 字）` };
+    }
     const requestedGroup = args.groupId ? String(args.groupId).trim() : '';
     const initialStore = await storage.read();
     const previewGroupId = initialStore.groups.some((g) => g.id === requestedGroup)
@@ -295,7 +299,7 @@ async function execTool(name, args = {}, deps = {}) {
 /**
  * 处理单条 JSON-RPC 2.0 MCP 请求（stdio 与 HTTP POST /api/mcp 共用）。
  */
-export async function handleMcpRequest(rpcPayload, { storage, extractFn, digestFn } = {}) {
+export async function handleMcpRequest(rpcPayload, { storage, extractFn, digestFn, maxTextChars } = {}) {
   if (!rpcPayload || typeof rpcPayload !== 'object' || Array.isArray(rpcPayload)) {
     return rpcErr(null, -32600, 'Invalid Request');
   }
@@ -344,7 +348,7 @@ export async function handleMcpRequest(rpcPayload, { storage, extractFn, digestF
       return rpcErr(id, -32603, 'Internal error: storage 未初始化');
     }
     try {
-      const outcome = await execTool(toolName, toolArgs, { storage, extractFn, digestFn });
+      const outcome = await execTool(toolName, toolArgs, { storage, extractFn, digestFn, maxTextChars });
       if (outcome && outcome.unknownTool) {
         return rpcErr(id, -32602, `未知工具: ${outcome.unknownTool}`);
       }
