@@ -528,3 +528,53 @@ test('反代 IP 防伪造与并发工作区上限保护', async () => {
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('PWA 契约校验：manifest 图标规范且 sw.js 预缓存覆盖全部 src 模块并均可访问', async () => {
+  const rootDir = path.resolve(process.cwd());
+  const manifest = JSON.parse(await fs.readFile(path.join(rootDir, 'manifest.json'), 'utf8'));
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 3);
+  for (const icon of manifest.icons) {
+    assert.notEqual(icon.purpose, 'any maskable', '不应混用 any maskable');
+    const rel = String(icon.src || '').replace(/^\/+/, '');
+    await fs.access(path.join(rootDir, rel));
+  }
+
+  const swSrc = await fs.readFile(path.join(rootDir, 'sw.js'), 'utf8');
+  const m = swSrc.match(/const SHELL_ASSETS = \[([\s\S]*?)\];/);
+  assert.ok(m, 'sw.js 应定义 SHELL_ASSETS');
+  const assets = Array.from(m[1].matchAll(/'([^']+)'/g)).map((x) => x[1]);
+
+  // 递归列出 src/ 下全部 .js 模块，确认零遗漏
+  async function walkJs(dir) {
+    const out = [];
+    for (const ent of await fs.readdir(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...await walkJs(full));
+      else if (ent.name.endsWith('.js')) {
+        out.push('/' + path.relative(rootDir, full).replace(/\\/g, '/'));
+      }
+    }
+    return out;
+  }
+  const srcModules = await walkJs(path.join(rootDir, 'src'));
+  for (const mod of srcModules) {
+    assert.ok(assets.includes(mod), `sw.js 预缓存遗漏模块: ${mod}`);
+  }
+  assert.ok(swSrc.includes('ignoreSearch: true'), 'sw.js 离线导航回退需支持 ignoreSearch');
+
+  // 通过静态服务校验每个预缓存资源均返回 200
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hlgs-pwa-'));
+  const { server } = createAppServer({ dataFile: path.join(tmpDir, 'store.json'), config: { deepseekApiKey: '' } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  const base = `http://127.0.0.1:${port}`;
+  try {
+    for (const asset of assets) {
+      const r = await fetch(`${base}${asset}`);
+      assert.equal(r.status, 200, `预缓存路径应返回 200: ${asset}`);
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
