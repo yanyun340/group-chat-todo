@@ -24,6 +24,8 @@
 - **限流与防刷全覆盖**：凡可能消耗服务端 Key 的接口（`/api/extract/*`、`/api/assistant/chat`、`/api/mcp`、`/api/eval/run`）必须接入 `ratelimit.js`；评测面板走**方案 A**（自有 Key 全量 36 条，服务端免费体验抽样控额并按次扣减）。
 - **SSE 与持久化稳定性**：SSE 路由外层异常必须先检查 `res.headersSent`；`data/store.json` 读写修改统一走 `server/storage.js` 的串行 `storage.update` 与 `revision`/`baseRevision` 合并机制，避免前端全量 `PUT` 覆盖 `/api/ingest` 与 `/api/mcp` 的外部写入。
 - **前后端契约一致**：提取 Prompt 唯一源为 `src/rules/prompts.js`，前端 SSE 解析统一复用 `consumeSSEStream`；文本上限以 `/api/health` 的 `limits.maxTextChars` 为准；排期来源字段统一 `dueDateSource`（向下兼容 `manualDue`）；动态 HTML 属性（如 `data-id`）必须 `escapeHTML`，选择器查询必须 `CSS.escape`。
+- **公网多访客隔离与反代安全**：前端所有依赖工作区的后端请求（`/api/workspaces`、`/api/export/ics`、`/api/digest`、`/api/assistant/chat`）必须统一通过 `src/store/state.js` 导出的 `getWorkspaceHeaders()` 透传 `X-Workspace-Id`；公网无头访问全局默认空间的 `/api/ingest` 与 `/api/mcp` 统一走 `verifyIngestAuth` 鉴权；`TRUST_PROXY=1` 时从边缘单值头或 `X-Forwarded-For` 尾部按 `TRUST_PROXY_HOPS` 取真实 IP；访客磁盘淘汰必须串行化并在删文件前 `storage.flush()`。
+- **多窗口同步与 PWA 离线契约**：悬浮窗（`src/ui/floating.js`）与日程助手跨群定位统一复用 `ctx.focusItem(id)`（严禁直接改写 `state.activeGroupId` 绕过 `switchGroup`），主列表与日历单条勾选须同步刷新悬浮窗；增删或重命名 `src/**/*.js` 模块时必须同步更新 `sw.js` 的 `SHELL_ASSETS` 与缓存版本（`npm test` 的 PWA 契约测试会自动拦截遗漏）。
 
 ## 怎么检查
 - 先跑 `npm test` 保证单元测试、证据校验、API 与 MCP 测试全部通过。
