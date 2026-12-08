@@ -16,7 +16,7 @@
 
 | 维度 | v1.0（纯前端单页） | v2.0（轻量全栈 · 零外部依赖） |
 |---|---|---|
-| **架构与工程化** | 单文件 `app.js`（3,469 行）+ `localStorage` | `src/` 18 个原生 ES Modules + `server/` 12 个零依赖 Node.js 模块 + `data/store.json` 事务化持久化 + 公网多访客隔离 + **52 项 `node --test` 自动化测试** |
+| **架构与工程化** | 单文件 `app.js`（3,469 行）+ `localStorage` | `src/` 19 个原生 ES Modules + `server/` 12 个零依赖 Node.js 模块 + `data/store.json` 事务化持久化 + 公网多访客隔离 + **54 项 `node --test` 自动化测试** |
 | **提取与意图控制** | 规则引擎 + 一次性阻塞式可选 AI | **三步 SSE 流式 Agent 管线**（规则预筛 → `deepseek-flash` 实时思考流 → 逐字原文证据确定性校验，100% 拦截捏造幻觉），断网/超限自动降级本地规则 |
 | **输入形态** | 仅纯文本粘贴 | 新增 **`Ctrl+V` 微信/QQ 截图 Vision 多模态识图**（Canvas 压缩 + 识别原文自动回填核对）+ **`.txt` / `.json` 拖入解析** + `POST /api/ingest` Webhook |
 | **多群与日程闭环** | 单清单 + 基础月历 | **多群空间切换**（全部群/自定义群）+ **同日 ≥3 条扎堆冲突高亮预警** + **RFC 5545 `.ics` 导出** + **Markdown 行动简报** + **Document PiP 今明待办置顶悬浮窗** |
@@ -27,7 +27,7 @@
 
 ## 十分钟极速复现指南
 
-**零构建、零 `npm install`、零外部数据库**。只需本机装有 Node.js `>=18`（推荐 Node 20/22），不配 API Key 也能完整跑完离线功能与 52 项自动化测试。
+**零构建、零 `npm install`、零外部数据库**。只需本机装有 Node.js `>=18`（推荐 Node 20/22），不配 API Key 也能完整跑完离线功能与 54 项自动化测试。
 
 ### 环境要求
 
@@ -46,7 +46,7 @@ cd group-chat-todo
 npm test
 ```
 
-预期：`52/52` 项测试全部通过（覆盖提取规则、原文证据防幻觉校验、SSE 流式 Agent、Vision 多模态校验、`.ics` 与行动简报、MCP 协议与隔离鉴权、Document PiP 悬浮窗联动、PWA 离线壳契约、多群并发存储、公网多访客隔离、反代 IP 防伪造、安全 SSRF/密钥隔离与限流）。
+预期：`54/54` 项测试全部通过（覆盖提取规则、原文证据防幻觉校验、SSE 流式 Agent、Vision 多模态校验、`.ics` 与行动简报、MCP 协议与隔离鉴权、Document PiP 悬浮窗联动、PWA 离线壳契约、多群并发存储、公网多访客与全局空间读写鉴权、条目白名单清洗、反代 IP 防伪造、安全 SSRF/密钥隔离与限流）。
 
 ### 1:00 – 2:00｜启动轻量全栈服务
 
@@ -107,7 +107,7 @@ npm start
 | `MAX_TEXT_CHARS` | `6000` | 单次 AI 提取文本字符上限 |
 | `MAX_IMAGE_BYTES` | `1572864` | 单次 Vision 截图体积上限（1.5 MB） |
 | `EVAL_SERVER_SAMPLE_SIZE` | `6` | 使用服务端免费体验 Key 跑 AI 对比评测时的抽样条数（自有 Key 为全量 36 条） |
-| `INGEST_TOKEN` | 空 | `POST /api/ingest` 与公网全局 `POST /api/mcp` 的 Bearer / `X-Ingest-Token` 校验口令（公网部署必填；未设置时仅允许本机环回访问） |
+| `INGEST_TOKEN` | 空 | 全局默认空间公网访问口令（覆盖 `POST /api/ingest`、公网全局 `POST /api/mcp` 与公网全局 `/api/workspaces` 读写；支持 `Authorization: Bearer` / `X-Ingest-Token`，未设置时公网仅允许带 `X-Workspace-Id` 的独立访客空间，本机环回始终放行） |
 
 > 仓库内置 [`render.yaml`](render.yaml) Blueprint 配置，在 Render 控制台选择 **New + → Blueprint** 关联仓库并填写 `DEEPSEEK_API_KEY` 与 `INGEST_TOKEN` 即可一键上线。
 
@@ -141,7 +141,7 @@ group-chat-todo/
 ├── manifest.json / sw.js   # 零依赖 PWA 独立桌面窗口配置与静态壳 Service Worker
 ├── icons/                  # 品牌应用图标（SVG / 192px / 512px）
 ├── eval/benchmark.json     # 36 条 100% 纯合成校园群聊标注评测集（9 大场景）
-├── tests/                  # 52 项原生 node --test 自动化测试（10 个测试文件）
+├── tests/                  # 54 项原生 node --test 自动化测试（10 个测试文件）
 ├── docs/
 │   ├── V2-PLAN.md          # v2.0 架构演进活文档、接口契约与迭代日志
 │   └── prompt-log/         # AI 协作完整 Prompt 链（v1.0 4 条 + v2.0 3 条）
@@ -167,3 +167,8 @@ group-chat-todo/
 - **绝不触碰微信/QQ 本地数据库**：不做逆向、解密或客户端注入；输入严格限定为用户主动复制粘贴、截图粘贴（`Ctrl+V`）、拖入聊天导出文件或主动推送的合规 Webhook。
 - **100% 合成数据**：仓库内置样本（`sample-chat.txt`、`eval/benchmark.json`）及演示截图全部为虚构合成数据，不含任何真实姓名、手机号或学号。
 - **密钥零泄露**：不硬编码 API Key；用户前端自填 Key 仅保存在本机浏览器 `localStorage` 且与服务端 Key 严格隔离（传入自定义配置或本地 Ollama 时绝不回落借用服务端 Key）。
+- **已知设计取舍与限制**：
+  - `POST /api/ingest` 定位为服务端持有人推送至全局默认空间的 Webhook（强制 `INGEST_TOKEN` 或本机环回校验），不面向匿名公网访客隔离空间开放。
+  - 免费体验额度限流为进程内存态（单实例演示场景适用，重启后计数清零）。
+  - 自定义模型接口已做协议/云元数据/私网 IP（含 IPv4-mapped IPv6）校验并禁止跟随 3xx 重定向，但未引入自建 DNS 解析器以防御 DNS 重绑定。
+  - 零账号体系下，前端自定义 API Key 按浏览器常规模式明文保存在本机 `localStorage`，渲染层已对所有动态文本执行 HTML 转义防护。

@@ -2,21 +2,15 @@
 import { STORAGE_KEY } from '../rules/constants.js';
 import { ensureDueDates, pad2 } from '../rules/dates.js';
 import { normalize } from '../rules/extractor.js';
+import {
+  freshItemId,
+  createDefaultGroup,
+  sanitizeGroup,
+  sanitizeItem,
+  normalizeStoreData
+} from '../rules/normalizer.js';
 
-export function freshItemId() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-}
-
-export function createDefaultGroup(now = Date.now()) {
-  return {
-    id: 'default',
-    name: '默认群聊',
-    tag: '班级群',
-    rawChat: '',
-    createdAt: now,
-    updatedAt: now
-  };
-}
+export { freshItemId, createDefaultGroup };
 
 export function createAppState() {
   const now = Date.now();
@@ -87,68 +81,9 @@ export function syncChatToActiveGroup(state, chatEl) {
 }
 
 export function normalizeLegacyData(data) {
-  const now = Date.now();
-  if (!data || typeof data !== 'object') {
-    return {
-      groups: [createDefaultGroup(now)],
-      activeGroupId: 'default',
-      items: [],
-      importedAt: null,
-      revision: 0,
-      updatedAt: now
-    };
-  }
-
-  let groups = [];
-  if (Array.isArray(data.groups) && data.groups.length) {
-    const seen = new Set();
-    for (const g of data.groups) {
-      if (!g || typeof g !== 'object' || !g.id || !g.name || seen.has(g.id)) continue;
-      seen.add(g.id);
-      groups.push({
-        id: String(g.id),
-        name: String(g.name),
-        tag: String(g.tag || '群聊'),
-        rawChat: typeof g.rawChat === 'string' ? g.rawChat : '',
-        createdAt: typeof g.createdAt === 'number' ? g.createdAt : now,
-        updatedAt: typeof g.updatedAt === 'number' ? g.updatedAt : now
-      });
-    }
-  }
-  if (!groups.length) {
-    const def = createDefaultGroup(now);
-    if (typeof data.chat === 'string') def.rawChat = data.chat;
-    groups = [def];
-  }
-
-  const groupIds = new Set(groups.map((g) => g.id));
-  const activeGroupId = (data.activeGroupId === 'all' || groupIds.has(data.activeGroupId))
-    ? data.activeGroupId
-    : groups[0].id;
-
-  const importedAt = typeof data.importedAt === 'number' && isFinite(data.importedAt) ? data.importedAt : null;
-  const items = Array.isArray(data.items)
-    ? data.items.filter((it) => it && typeof it === 'object' && typeof it.text === 'string').map((it) => {
-      const next = { ...it };
-      if (next.importedAt == null && importedAt != null) next.importedAt = importedAt;
-      if (!next.groupId || !groupIds.has(next.groupId)) next.groupId = groups[0].id;
-      // 向下兼容 MCP / v2 manualDue 字段映射
-      if (next.manualDue === true && next.dueDateSource !== 'manual') {
-        next.dueDateSource = 'manual';
-      }
-      return next;
-    })
-    : [];
-
-  ensureDueDates(items, importedAt);
-  return {
-    groups,
-    activeGroupId,
-    items,
-    importedAt,
-    revision: Number.isInteger(data.revision) && data.revision >= 0 ? data.revision : 0,
-    updatedAt: typeof data.updatedAt === 'number' && isFinite(data.updatedAt) ? data.updatedAt : now
-  };
+  const norm = normalizeStoreData(data, { preserveLegacyChat: true });
+  ensureDueDates(norm.items, norm.importedAt);
+  return norm;
 }
 
 function mergeRemoteIntoState(state, norm) {
@@ -240,6 +175,15 @@ export function createPersistence(state, chatEl, options = {}) {
   const onExternalSync = typeof options.onExternalSync === 'function' ? options.onExternalSync : null;
   let syncTimer = null;
   let lastPullAt = 0;
+  const lastWarnAt = new Map();
+
+  function warnThrottled(tag, detail) {
+    const now = Date.now();
+    const prev = lastWarnAt.get(tag) || 0;
+    if (now - prev < 30000) return;
+    lastWarnAt.set(tag, now);
+    console.warn(`[state:${tag}]`, detail);
+  }
 
   function snapshot() {
     syncChatToActiveGroup(state, chatEl);
@@ -276,7 +220,10 @@ export function createPersistence(state, chatEl, options = {}) {
         headers: { 'Content-Type': 'application/json', ...getWorkspaceHeaders() },
         body: JSON.stringify(body)
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        warnThrottled(`push:${res.status}`, `工作区同步写入失败 (HTTP ${res.status})`);
+        return;
+      }
       const json = await res.json();
       state.serverOnline = true;
       state.localDirty = false;
@@ -294,8 +241,9 @@ export function createPersistence(state, chatEl, options = {}) {
           onExternalSync?.(json.mergedExternal);
         }
       }
-    } catch {
-      // 离线或静态托管时静默降级到 localStorage
+    } catch (err) {
+      // 离线或静态托管时降级到 localStorage，保留节流告警方便排障
+      warnThrottled('push:err', err?.message || err);
     }
   }
 
@@ -326,7 +274,8 @@ export function createPersistence(state, chatEl, options = {}) {
       state.importedAt = norm.importedAt;
       syncChatFromActiveGroup(state, chatEl);
       return true;
-    } catch {
+    } catch (err) {
+      warnThrottled('loadLocal:err', err?.message || err);
       syncChatFromActiveGroup(state, chatEl);
       return false;
     }
@@ -336,7 +285,10 @@ export function createPersistence(state, chatEl, options = {}) {
     if (location.protocol === 'file:') return false;
     try {
       const res = await fetch('/api/workspaces', { cache: 'no-store', headers: getWorkspaceHeaders() });
-      if (!res.ok) return false;
+      if (!res.ok) {
+        warnThrottled(`hydrate:${res.status}`, `拉取工作区失败 (HTTP ${res.status})`);
+        return false;
+      }
       const remote = await res.json();
       state.serverOnline = true;
       const norm = normalizeLegacyData(remote);
@@ -368,7 +320,8 @@ export function createPersistence(state, chatEl, options = {}) {
         await pushToServer(snapshot());
       }
       return false;
-    } catch {
+    } catch (err) {
+      warnThrottled('hydrate:err', err?.message || err);
       return false;
     }
   }
@@ -383,7 +336,10 @@ export function createPersistence(state, chatEl, options = {}) {
     lastPullAt = now;
     try {
       const res = await fetch('/api/workspaces', { cache: 'no-store', headers: getWorkspaceHeaders() });
-      if (!res.ok) return 0;
+      if (!res.ok) {
+        warnThrottled(`sync:${res.status}`, `增量同步工作区失败 (HTTP ${res.status})`);
+        return 0;
+      }
       const remote = await res.json();
       state.serverOnline = true;
       const norm = normalizeLegacyData(remote);
@@ -395,7 +351,8 @@ export function createPersistence(state, chatEl, options = {}) {
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* 忽略 */ }
       if (onSynced) onSynced(added);
       return added;
-    } catch {
+    } catch (err) {
+      warnThrottled('sync:err', err?.message || err);
       return 0;
     }
   }
@@ -403,62 +360,8 @@ export function createPersistence(state, chatEl, options = {}) {
   return { save, markDeleted, loadLocal, hydrateFromServer, syncFromServer };
 }
 
-function cleanTextList(v, max, each) {
-  if (!Array.isArray(v)) return [];
-  const out = [];
-  for (const s of v) {
-    if (typeof s !== 'string' || !s.trim()) continue;
-    out.push(s.trim().slice(0, each));
-    if (out.length >= max) break;
-  }
-  return out;
-}
-
 export function sanitizeBackupItem(raw, fallbackGroupId = 'default') {
-  if (!raw || typeof raw !== 'object') return null;
-  const text = typeof raw.text === 'string' ? raw.text.trim() : '';
-  if (!text) return null;
-  const item = {
-    id: typeof raw.id === 'string' && raw.id ? raw.id.slice(0, 64) : freshItemId(),
-    text: text.slice(0, 2000),
-    deadline: typeof raw.deadline === 'string' ? raw.deadline.slice(0, 40) : null,
-    source: typeof raw.source === 'string' ? raw.source.slice(0, 40) : '',
-    relevant: raw.relevant === true,
-    type: ['task', 'reminder', 'request', 'note'].includes(raw.type) ? raw.type : 'task',
-    state: raw.state === 'confirm' ? 'confirm' : 'todo',
-    done: raw.done === true,
-    conditions: [],
-    reasons: cleanTextList(raw.reasons, 10, 200),
-    highlights: cleanTextList(raw.highlights, 10, 200),
-    importedAt: typeof raw.importedAt === 'number' && isFinite(raw.importedAt) ? raw.importedAt : Date.now(),
-    groupId: typeof raw.groupId === 'string' && raw.groupId.trim() ? raw.groupId.trim().slice(0, 48) : fallbackGroupId
-  };
-  if (Array.isArray(raw.conditions)) {
-    raw.conditions.slice(0, 10).forEach((c) => {
-      if (!c || typeof c !== 'object') return;
-      const when = typeof c.when === 'string' ? c.when.trim().slice(0, 120) : '';
-      const then = typeof c.then === 'string' ? c.then.trim().slice(0, 120) : '';
-      if (when && then) item.conditions.push({ when, then });
-    });
-  }
-  if (typeof raw.raw === 'string') item.raw = raw.raw.slice(0, 4000);
-  if (typeof raw.evidence === 'string') item.evidence = raw.evidence.slice(0, 400);
-  if (typeof raw.line === 'number' && isFinite(raw.line)) item.line = raw.line;
-  if (raw.aiExtracted === true) item.aiExtracted = true;
-  if (raw.manual === true) item.manual = true;
-  if (typeof raw.origin === 'string') item.origin = raw.origin.slice(0, 24);
-  if (typeof raw.reasoning === 'string') item.reasoning = raw.reasoning.slice(0, 200);
-  const isManualDue = raw.dueDateSource === 'manual' || raw.manualDue === true;
-  if (raw.dueDate === null) {
-    item.dueDate = null;
-    item.dueDateSource = isManualDue ? 'manual' : null;
-  } else if (typeof raw.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dueDate)) {
-    item.dueDate = raw.dueDate;
-    item.dueDateSource = isManualDue ? 'manual' : 'auto';
-    item.dueDateInferred = raw.dueDateInferred === true;
-  }
-  if (isManualDue) item.manualDue = true;
-  return item;
+  return sanitizeItem(raw, { fallbackGroupId, fillImportedAt: true });
 }
 
 export function initBackup(ctx) {
@@ -567,18 +470,12 @@ export function initBackup(ctx) {
 
     const existingGroupIds = new Set(state.groups.map((g) => g.id));
     if (Array.isArray(data.groups)) {
+      const now = Date.now();
       for (const g of data.groups.slice(0, 50)) {
-        if (!g || typeof g !== 'object' || !g.id || !g.name) continue;
-        if (!existingGroupIds.has(g.id)) {
-          existingGroupIds.add(g.id);
-          state.groups.push({
-            id: String(g.id).slice(0, 48),
-            name: String(g.name).slice(0, 40),
-            tag: String(g.tag || '群聊').slice(0, 20),
-            rawChat: typeof g.rawChat === 'string' ? g.rawChat.slice(0, 60000) : '',
-            createdAt: typeof g.createdAt === 'number' ? g.createdAt : Date.now(),
-            updatedAt: typeof g.updatedAt === 'number' ? g.updatedAt : Date.now()
-          });
+        const clean = sanitizeGroup(g, now);
+        if (clean && !existingGroupIds.has(clean.id)) {
+          existingGroupIds.add(clean.id);
+          state.groups.push(clean);
         }
       }
     }

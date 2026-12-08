@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { validateBaseUrl, resolveLLMProvider } from '../server/llm.js';
-import { createStorage } from '../server/storage.js';
+import { createStorage, normalizeStore } from '../server/storage.js';
+import { sanitizeItem } from '../src/rules/normalizer.js';
 import { createAppServer } from '../server/index.js';
 import { runAssistantStream } from '../server/assistant.js';
 import { handleMcpRequest } from '../server/mcp.js';
@@ -46,10 +47,98 @@ test('P0-4 安全回归：validateBaseUrl 拦截云元数据、非法协议及�
 
   // 本地模式允许 Ollama
   assert.equal(validateBaseUrl('http://localhost:11434/v1', { allowLoopback: true }).ok, true);
-  // 云端远端访问拦截回环与内网
+  assert.equal(validateBaseUrl('http://[::ffff:127.0.0.1]:11434/v1', { allowLoopback: true }).ok, true);
+  // IPv4-mapped IPv6 云元数据与 0.0.0.0（WHATWG URL 会规范化为 ::ffff:xxxx:xxxx）必须拦截
+  assert.equal(validateBaseUrl('http://[::ffff:169.254.169.254]/latest/meta-data', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('http://[::ffff:100.100.100.200]/v1', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('http://[::ffff:0.0.0.0]:3000/v1', { allowLoopback: true }).ok, false);
+  // 云端远端访问拦截回环与内网（含 IPv4-mapped IPv6）
   assert.equal(validateBaseUrl('http://127.0.0.1:11434/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://[::ffff:127.0.0.1]:11434/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://[::ffff:10.0.0.8]/v1', { allowLoopback: false }).ok, false);
   assert.equal(validateBaseUrl('http://10.0.0.8/v1', { allowLoopback: false }).ok, false);
   assert.equal(validateBaseUrl('https://api.deepseek.com/v1', { allowLoopback: false }).ok, true);
+});
+
+test('安全与数据契约回归：上游 3xx 重定向不自动跟随，且共享清洗强制字段白名单与长度裁剪', async () => {
+  // 1. /api/ai/test 传 redirect: manual 并拦截 302 重定向
+  let capturedInit = null;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-redir-audit-'));
+  const { server } = createAppServer({
+    dataFile: path.join(dir, 'store.json'),
+    config: { deepseekApiKey: '' },
+    fetchImpl: async (_url, init) => {
+      capturedInit = init;
+      return new Response('', {
+        status: 302,
+        headers: { Location: 'http://169.254.169.254/latest/meta-data' }
+      });
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const res = await fetch(`${base}/api/ai/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customAI: { provider: 'custom', baseUrl: 'https://proxy.example/v1', model: 'deepseek-flash', key: 'k' }
+      })
+    });
+    assert.equal(res.status, 502);
+    const json = await res.json();
+    assert.equal(json.ok, false);
+    assert.match(json.error, /重定向/);
+    assert.equal(capturedInit?.redirect, 'manual');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+
+  // 2. 共享清洗器显式白名单：剥离未知字段并裁剪超长文本/数组，同时保留全部合法业务字段
+  const dirtyItem = {
+    id: 'it_1',
+    text: 'A'.repeat(2500),
+    deadline: '明天 18:00',
+    source: '班长',
+    relevant: true,
+    type: 'invalid_type',
+    state: 'confirm',
+    done: true,
+    doneAt: 1733600000000,
+    groupId: 'nonexistent-group',
+    reasons: Array.from({ length: 15 }, (_, i) => `理由${i}_${'x'.repeat(250)}`),
+    conditions: Array.from({ length: 15 }, (_, i) => ({ when: `条件${i}`, then: `动作${i}`, extra: 'drop' })),
+    evidence: '原文证据',
+    reasoning: 'AI判定说明',
+    aiExtracted: true,
+    origin: 'ai-text',
+    dueDate: '2026-12-20',
+    manualDue: true,
+    evilField: 'should-be-dropped',
+    __proto_pollute__: { hacked: true }
+  };
+  const cleanedStore = normalizeStore({
+    groups: [{ id: 'default', name: '默认群聊', tag: '班级群' }],
+    items: [dirtyItem, { id: 'bad', text: '   ' }]
+  });
+  assert.equal(cleanedStore.items.length, 1);
+  const it = cleanedStore.items[0];
+  assert.equal(it.text.length, 2000);
+  assert.equal(it.type, 'task');
+  assert.equal(it.groupId, 'default');
+  assert.equal(it.reasons.length, 10);
+  assert.equal(it.reasons[0].length, 200);
+  assert.equal(it.conditions.length, 10);
+  assert.equal('extra' in it.conditions[0], false);
+  assert.equal(it.doneAt, 1733600000000);
+  assert.equal(it.dueDateSource, 'manual');
+  assert.equal(it.manualDue, true);
+  assert.equal(it.evidence, '原文证据');
+  assert.equal(it.reasoning, 'AI判定说明');
+  assert.equal('evilField' in it, false);
+  assert.equal('__proto_pollute__' in it, false);
+  assert.equal(sanitizeItem({ text: '' }), null);
 });
 
 test('P0-5 存储回归：写队列单次失败后自动恢复，且并发 update 串行不丢更新', async () => {
