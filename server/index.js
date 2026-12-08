@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { loadDotEnv, getConfig } from './env.js';
 import { createStorage, createDefaultStore } from './storage.js';
 import { createRateLimiter } from './ratelimit.js';
-import { isLoopbackIp, resolveLLMProvider, createTimedAbort } from './llm.js';
+import { isLoopbackIp, resolveLLMProvider, createTimedAbort, formatUpstreamHttpError } from './llm.js';
 import { sendSSE, runExtractPipeline } from './agent.js';
 import { runVisionPipeline } from './vision.js';
 import { generateICS } from './ics.js';
@@ -280,9 +280,14 @@ export function createAppServer(options = {}) {
     return { ok: true, id: rawId, isGlobal: false, storage: wsStorage };
   }
 
-  async function readWorkspaceForRequest(req) {
+  async function readWorkspaceForRequest(req, { allowLoopback = true, endpointName = '/api/workspaces', readStore = true } = {}) {
     const ws = await resolveWorkspaceStorage(req, { createIfMissing: false });
-    if (!ws.ok) return ws;
+    if (!ws.ok) return { ok: false, status: 400, error: ws.error };
+    if (!readStore) return { ok: true, data: createDefaultStore() };
+    if (ws.isGlobal && !allowLoopback) {
+      const authCheck = verifyIngestAuth(req, config, allowLoopback, endpointName);
+      if (!authCheck.ok) return authCheck;
+    }
     const data = ws.storage ? await ws.storage.read() : createDefaultStore();
     return { ok: true, data };
   }
@@ -317,14 +322,18 @@ export function createAppServer(options = {}) {
       }
 
       if (pathname === '/api/workspaces' && method === 'GET') {
-        const ws = await readWorkspaceForRequest(req);
-        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
+        const ws = await readWorkspaceForRequest(req, { allowLoopback, endpointName: '/api/workspaces' });
+        if (!ws.ok) return sendJSON(res, ws.status || 400, { ok: false, error: ws.error });
         return sendJSON(res, 200, ws.data);
       }
 
       if (pathname === '/api/workspaces' && method === 'PUT') {
         const ws = await resolveWorkspaceStorage(req, { createIfMissing: true });
         if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
+        if (ws.isGlobal && !allowLoopback) {
+          const authCheck = verifyIngestAuth(req, config, allowLoopback, '/api/workspaces');
+          if (!authCheck.ok) return sendJSON(res, authCheck.status, { ok: false, error: authCheck.error });
+        }
         const raw = await readBody(req, 2 * 1024 * 1024);
         let payload;
         try {
@@ -383,6 +392,7 @@ export function createAppServer(options = {}) {
             method: 'POST',
             headers,
             body: JSON.stringify(body),
+            redirect: 'manual',
             signal: timedAbort.signal
           });
           if (!upstream.ok) {
@@ -393,7 +403,7 @@ export function createAppServer(options = {}) {
             } catch { /* 非 JSON */ }
             return sendJSON(res, 502, {
               ok: false,
-              error: `HTTP ${upstream.status}${detail ? '：' + String(detail).slice(0, 140) : ''}`
+              error: formatUpstreamHttpError(upstream.status, detail)
             });
           }
           const data = await upstream.json();
@@ -586,13 +596,15 @@ export function createAppServer(options = {}) {
           return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
         }
 
-        const ws = await readWorkspaceForRequest(req);
-        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
-        const store = ws.data;
-        let items = Array.isArray(payload.items) ? payload.items : store.items;
         const groupId = typeof payload.groupId === 'string' && payload.groupId.trim()
           ? payload.groupId.trim()
           : 'all';
+        const hasCalendarName = typeof payload.calendarName === 'string' && Boolean(payload.calendarName.trim());
+        const readStore = !Array.isArray(payload.items) || (groupId !== 'all' && !hasCalendarName);
+        const ws = await readWorkspaceForRequest(req, { allowLoopback, endpointName: '/api/export/ics', readStore });
+        if (!ws.ok) return sendJSON(res, ws.status || 400, { ok: false, error: ws.error });
+        const store = ws.data;
+        let items = Array.isArray(payload.items) ? payload.items : store.items;
         if (groupId !== 'all') {
           items = items.filter((it) => it && (it.groupId || 'default') === groupId);
         }
@@ -630,8 +642,9 @@ export function createAppServer(options = {}) {
           return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
         }
 
-        const ws = await readWorkspaceForRequest(req);
-        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
+        const readStore = !Array.isArray(payload.items) || !Array.isArray(payload.groups);
+        const ws = await readWorkspaceForRequest(req, { allowLoopback, endpointName: '/api/digest', readStore });
+        if (!ws.ok) return sendJSON(res, ws.status || 400, { ok: false, error: ws.error });
         const store = ws.data;
         const items = Array.isArray(payload.items) ? payload.items : store.items;
         const groups = Array.isArray(payload.groups) ? payload.groups : store.groups;
@@ -857,8 +870,9 @@ export function createAppServer(options = {}) {
           return sendJSON(res, 400, { ok: false, error: '提问内容不能为空' });
         }
 
-        const ws = await readWorkspaceForRequest(req);
-        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
+        const readStore = !Array.isArray(payload.items) || !Array.isArray(payload.groups);
+        const ws = await readWorkspaceForRequest(req, { allowLoopback, endpointName: '/api/assistant/chat', readStore });
+        if (!ws.ok) return sendJSON(res, ws.status || 400, { ok: false, error: ws.error });
         const store = ws.data;
         const groupId = typeof payload.groupId === 'string' && payload.groupId.trim()
           ? payload.groupId.trim()

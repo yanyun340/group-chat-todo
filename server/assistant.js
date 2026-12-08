@@ -3,7 +3,8 @@ import { addDays, dayKey, resolveDeadline, startOfDay } from '../src/rules/dates
 import {
   resolveLLMProvider,
   createTimedAbort,
-  consumeOpenAIChatStream
+  consumeOpenAIChatStream,
+  formatUpstreamHttpError
 } from './llm.js';
 
 function resolveItemDueDate(it, fallbackTs) {
@@ -260,6 +261,7 @@ export async function runAssistantStream({
       const resp = await fetchImpl(provider.endpoint, {
         method: 'POST',
         headers,
+        redirect: 'manual',
         signal: timedAbort.signal,
         body: JSON.stringify({
           model: provider.model,
@@ -274,7 +276,7 @@ export async function runAssistantStream({
       });
 
       if (!resp.ok) {
-        throw new Error(`上游模型返回 HTTP ${resp.status}`);
+        throw new Error(formatUpstreamHttpError(resp.status));
       }
 
       let fullReply = '';

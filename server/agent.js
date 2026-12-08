@@ -5,7 +5,8 @@ import { buildAIExtractPrompt } from '../src/rules/prompts.js';
 import {
   resolveLLMProvider,
   createTimedAbort,
-  consumeOpenAIChatStream
+  consumeOpenAIChatStream,
+  formatUpstreamHttpError
 } from './llm.js';
 
 export { buildAIExtractPrompt as buildAgentExtractPrompt };
@@ -224,6 +225,7 @@ export async function runExtractPipeline({
       method: 'POST',
       headers,
       body: JSON.stringify(reqBody),
+      redirect: 'manual',
       signal: timedAbort.signal
     });
 
@@ -233,7 +235,7 @@ export async function runExtractPipeline({
         const errJson = await res.json();
         detail = errJson?.error?.message || errJson?.error?.code || '';
       } catch { /* 非 JSON 错误体 */ }
-      throw new Error(`HTTP ${res.status}${detail ? '：' + String(detail).slice(0, 120) : ''}`);
+      throw new Error(formatUpstreamHttpError(res.status, detail));
     }
 
     await consumeOpenAIChatStream(res, {

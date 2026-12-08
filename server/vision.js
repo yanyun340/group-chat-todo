@@ -4,7 +4,8 @@ import { parseAndVerifyAIItems } from '../src/rules/evidence.js';
 import {
   resolveLLMProvider,
   createTimedAbort,
-  consumeOpenAIChatStream
+  consumeOpenAIChatStream,
+  formatUpstreamHttpError
 } from './llm.js';
 
 const IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i;
@@ -179,6 +180,7 @@ export async function runVisionPipeline({
       method: 'POST',
       headers,
       body: JSON.stringify(reqBody),
+      redirect: 'manual',
       signal: timedAbort.signal
     });
     if (!res.ok) {
@@ -187,7 +189,7 @@ export async function runVisionPipeline({
         const j = await res.json();
         detail = j?.error?.message || j?.error?.code || '';
       } catch { /* 非 JSON */ }
-      throw new Error(`HTTP ${res.status}${detail ? '：' + String(detail).slice(0, 120) : ''}`);
+      throw new Error(formatUpstreamHttpError(res.status, detail));
     }
 
     await consumeOpenAIChatStream(res, {

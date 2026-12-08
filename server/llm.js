@@ -17,11 +17,24 @@ function isLoopbackHost(host) {
   );
 }
 
+function extractMappedIpv4(host) {
+  const dotted = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+  if (dotted) return dotted[1];
+  const hex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (hex) {
+    const hi = parseInt(hex[1], 16);
+    const lo = parseInt(hex[2], 16);
+    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+  }
+  return null;
+}
+
 function isLinkLocalOrMetadataHost(host) {
   if (BLOCKED_HOSTS.has(host)) return true;
   if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
   if (host.startsWith('fe80:')) return true;
-  if (host.startsWith('::ffff:169.254.') || host === '::ffff:0.0.0.0') return true;
+  const mappedV4 = extractMappedIpv4(host);
+  if (mappedV4) return isLinkLocalOrMetadataHost(mappedV4);
   return false;
 }
 
@@ -34,9 +47,17 @@ function isPrivateNetworkHost(host) {
     const second = Number(m172[1]);
     if (second >= 16 && second <= 31) return true;
   }
-  if (/^::ffff:(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return true;
+  const mappedV4 = extractMappedIpv4(host);
+  if (mappedV4) return isPrivateNetworkHost(mappedV4);
   if (/^(fc|fd)[0-9a-f]{2}:/i.test(host)) return true;
   return false;
+}
+
+export function formatUpstreamHttpError(status, detail = '') {
+  if (status >= 300 && status < 400) {
+    return `HTTP ${status}：上游接口返回重定向，出于安全限制已拦截，请直接填写最终 HTTPS 地址`;
+  }
+  return `HTTP ${status}${detail ? '：' + String(detail).slice(0, 120) : ''}`;
 }
 
 export function isLoopbackIp(ip) {

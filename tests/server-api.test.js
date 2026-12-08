@@ -578,3 +578,95 @@ test('PWA 契约校验：manifest 图标规范且 sw.js 预缓存覆盖全部 sr
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('公网全局默认空间读写鉴权闭环：拦截匿名全局读写，放行本机与独立访客空间', async () => {
+  // 场景 A：公网未配 INGEST_TOKEN -> 全局空间 GET/PUT 与无内联数据的 digest/ics 一律 403，访客空间与内联请求放行
+  const tmpDirA = await fs.mkdtemp(path.join(os.tmpdir(), 'hlgs-global-auth-a-'));
+  const { server: srvA } = createAppServer({
+    dataFile: path.join(tmpDirA, 'store.json'),
+    config: { deepseekApiKey: '', trustProxy: true, ingestToken: '' }
+  });
+  await new Promise((resolve) => srvA.listen(0, '127.0.0.1', resolve));
+  const baseA = `http://127.0.0.1:${srvA.address().port}`;
+  try {
+    const pubHeaders = { 'X-Forwarded-For': '198.51.100.12' };
+    assert.equal((await fetch(`${baseA}/api/workspaces`, { headers: pubHeaders })).status, 403);
+    assert.equal((await fetch(`${baseA}/api/workspaces`, {
+      method: 'PUT',
+      headers: { ...pubHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groups: [], items: [] })
+    })).status, 403);
+    assert.equal((await fetch(`${baseA}/api/digest`, {
+      method: 'POST',
+      headers: { ...pubHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'week' })
+    })).status, 403);
+    assert.equal((await fetch(`${baseA}/api/export/ics`, {
+      method: 'POST',
+      headers: { ...pubHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId: 'all' })
+    })).status, 403);
+
+    // 公网访客带 X-Workspace-Id 读写独立空间正常放行
+    const guestHeaders = { ...pubHeaders, 'X-Workspace-Id': 'ws_public_guest_01', 'Content-Type': 'application/json' };
+    assert.equal((await fetch(`${baseA}/api/workspaces`, {
+      method: 'PUT',
+      headers: guestHeaders,
+      body: JSON.stringify({
+        groups: [{ id: 'default', name: '默认群聊', tag: '班级群', rawChat: '' }],
+        items: [{ id: 'g1', text: '访客独立待办', groupId: 'default' }]
+      })
+    })).status, 200);
+    assert.equal((await fetch(`${baseA}/api/workspaces`, { headers: guestHeaders })).status, 200);
+
+    // 公网无状态内联请求（不读全局存储）正常放行
+    assert.equal((await fetch(`${baseA}/api/digest`, {
+      method: 'POST',
+      headers: { ...pubHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'all', items: [], groups: [] })
+    })).status, 200);
+  } finally {
+    await new Promise((resolve) => srvA.close(resolve));
+    await fs.rm(tmpDirA, { recursive: true, force: true });
+  }
+
+  // 场景 B：配置 INGEST_TOKEN -> 本机 loopback 仍放行（不破坏本地前端），公网全局空间必须校验 Token
+  const tmpDirB = await fs.mkdtemp(path.join(os.tmpdir(), 'hlgs-global-auth-b-'));
+  const { server: srvB } = createAppServer({
+    dataFile: path.join(tmpDirB, 'store.json'),
+    config: { deepseekApiKey: '', trustProxy: true, ingestToken: 'secret-token-2026' }
+  });
+  await new Promise((resolve) => srvB.listen(0, '127.0.0.1', resolve));
+  const baseB = `http://127.0.0.1:${srvB.address().port}`;
+  try {
+    // 本机 loopback（无 XFF、无 Token、无 X-Workspace-Id）可正常读写
+    assert.equal((await fetch(`${baseB}/api/workspaces`)).status, 200);
+    assert.equal((await fetch(`${baseB}/api/workspaces`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        groups: [{ id: 'default', name: '默认群聊', tag: '班级群', rawChat: '' }],
+        items: [{ id: 'loc1', text: '本机保存待办', groupId: 'default' }]
+      })
+    })).status, 200);
+
+    // 公网缺 Token -> 401
+    const pubNoTok = { 'X-Forwarded-For': '198.51.100.22', 'Content-Type': 'application/json' };
+    assert.equal((await fetch(`${baseB}/api/workspaces`, { headers: pubNoTok })).status, 401);
+    assert.equal((await fetch(`${baseB}/api/workspaces`, {
+      method: 'PUT',
+      headers: pubNoTok,
+      body: JSON.stringify({ groups: [], items: [] })
+    })).status, 401);
+
+    // 公网带正确 Bearer Token -> 200
+    const pubWithTok = { ...pubNoTok, Authorization: 'Bearer secret-token-2026' };
+    const authedGet = await fetch(`${baseB}/api/workspaces`, { headers: pubWithTok });
+    assert.equal(authedGet.status, 200);
+    const authedData = await authedGet.json();
+    assert.equal(authedData.items[0].text, '本机保存待办');
+  } finally {
+    await new Promise((resolve) => srvB.close(resolve));
+    await fs.rm(tmpDirB, { recursive: true, force: true });
+  }
+});
