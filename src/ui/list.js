@@ -38,6 +38,59 @@ export function initList(ctx) {
   let drag = null;
   let kbDrag = null;
   let flipTokenCounter = 0;
+  let settleTokenCounter = 0;
+
+  const DRAG_HYSTERESIS_PX = 6;
+  const SETTLE_MS = 180;
+
+  function cancelSettle(el, freeze) {
+    if (!el) return;
+    el.__settleToken = ++settleTokenCounter;
+    if (el.__settleTimer) {
+      window.clearTimeout(el.__settleTimer);
+      el.__settleTimer = null;
+    }
+    if (el.__settleCleanup) {
+      el.__settleCleanup();
+      el.__settleCleanup = null;
+    }
+    if (freeze && el.classList.contains('item--settling')) {
+      const cur = getComputedStyle(el).transform;
+      el.style.transition = 'none';
+      el.style.transform = (cur && cur !== 'none') ? cur : '';
+    }
+    el.classList.remove('item--settling');
+  }
+
+  function settleDraggedEl(el, tx, ty) {
+    if (!el || !el.isConnected) return;
+    cancelSettle(el);
+    if (prefersReduce() || (Math.abs(tx) < 0.5 && Math.abs(ty) < 0.5)) {
+      el.style.transition = '';
+      el.style.transform = '';
+      return;
+    }
+    const token = el.__settleToken;
+    el.classList.add('item--settling');
+    el.style.transition = 'transform ' + SETTLE_MS + 'ms cubic-bezier(0.23, 1, 0.32, 1)';
+    el.style.transform = 'translate(0px, 0px)';
+    const onEnd = (e) => {
+      if (e.target === el && e.propertyName === 'transform') finish();
+    };
+    const cleanup = () => { el.removeEventListener('transitionend', onEnd); };
+    const finish = () => {
+      if (el.__settleToken !== token) return;
+      el.__settleTimer = null;
+      el.__settleCleanup = null;
+      cleanup();
+      el.classList.remove('item--settling');
+      el.style.transition = '';
+      el.style.transform = '';
+    };
+    el.__settleCleanup = cleanup;
+    el.addEventListener('transitionend', onEnd);
+    el.__settleTimer = window.setTimeout(finish, SETTLE_MS + 40);
+  }
 
   function visibleItems() {
     return scopedItems(state).filter((i) => {
@@ -361,21 +414,26 @@ export function initList(ctx) {
   }
 
   function dragFrame(clientX, clientY) {
+    if (!drag) return;
     const el = drag.el;
     const visualTop = clientY - drag.grabOffset;
     const visualLeft = clientX - drag.grabOffsetX;
 
     const rect = el.getBoundingClientRect();
+    const elBaseTop = rect.top - drag.ty;
+    const elBaseLeft = rect.left - drag.tx;
+    const elOffsetTop = el.offsetTop;
+
     const sibs = [];
     Array.from(dom.listEl.children).forEach((c) => {
       if (c === el || !c.classList.contains('item')) return;
-      const r = c.getBoundingClientRect();
-      sibs.push({ el: c, center: r.top + r.height / 2 });
+      const logicalTop = elBaseTop + (c.offsetTop - elOffsetTop);
+      sibs.push({ el: c, center: logicalTop + c.offsetHeight / 2 });
     });
     const trashRect = (dom.trashEl && !dom.trashEl.hidden) ? dom.trashEl.getBoundingClientRect() : null;
 
-    drag.tx += visualLeft - rect.left;
-    drag.ty += visualTop - rect.top;
+    drag.tx = visualLeft - elBaseLeft;
+    drag.ty = visualTop - elBaseTop;
     el.style.transform = 'translate(' + drag.tx + 'px, ' + drag.ty + 'px)';
 
     let overTrash = false;
@@ -395,19 +453,81 @@ export function initList(ctx) {
     for (let i = 0; i < sibs.length; i++) {
       const s = sibs[i];
       const elIsBefore = !!(el.compareDocumentPosition(s.el) & Node.DOCUMENT_POSITION_FOLLOWING);
-      if (elIsBefore && centerY > s.center) { hit = { ref: s.el, after: true }; break; }
-      if (!elIsBefore && centerY < s.center) { hit = { ref: s.el, after: false }; break; }
+      if (elIsBefore && centerY > s.center + DRAG_HYSTERESIS_PX) { hit = { ref: s.el, after: true }; break; }
+      if (!elIsBefore && centerY < s.center - DRAG_HYSTERESIS_PX) { hit = { ref: s.el, after: false }; break; }
     }
     if (!hit) return;
 
     const before = captureTops();
+    const oldOffsetTop = el.offsetTop;
     if (hit.after) moveBefore(el, hit.ref.nextSibling);
     else moveBefore(el, hit.ref);
+    const deltaLayoutY = el.offsetTop - oldOffsetTop;
     flipItems(before, { skip: el, ms: 200 });
 
-    drag.ty += visualTop - el.getBoundingClientRect().top;
-    drag.tx += visualLeft - el.getBoundingClientRect().left;
+    drag.ty -= deltaLayoutY;
     el.style.transform = 'translate(' + drag.tx + 'px, ' + drag.ty + 'px)';
+  }
+
+  function flushDragFrame() {
+    if (!drag) return;
+    drag.rafId = 0;
+    dragFrame(drag.latestX, drag.latestY);
+  }
+
+  function bindGlobalDragGuards() {
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onWindowPointerCancel);
+    window.addEventListener('blur', onWindowBlur);
+  }
+
+  function unbindGlobalDragGuards() {
+    window.removeEventListener('pointermove', onWindowPointerMove);
+    window.removeEventListener('pointerup', onWindowPointerUp);
+    window.removeEventListener('pointercancel', onWindowPointerCancel);
+    window.removeEventListener('blur', onWindowBlur);
+  }
+
+  function onWindowPointerMove(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    drag.latestX = e.clientX;
+    drag.latestY = e.clientY;
+    if (!drag.moved) {
+      if (Math.abs(e.clientY - drag.startY) < 4 && Math.abs(e.clientX - drag.startX) < 4) return;
+      drag.moved = true;
+      const cur = getComputedStyle(drag.el).transform;
+      if (cur && cur !== 'none') {
+        try {
+          const m = new DOMMatrixReadOnly(cur);
+          drag.tx = m.m41;
+          drag.ty = m.m42;
+        } catch { /* 忽略 */ }
+      }
+      drag.el.classList.add('item--dragging');
+      drag.el.style.transition = 'none';
+      document.body.classList.add('is-dragging');
+      dom.listEl.classList.remove('list--enter');
+    }
+    e.preventDefault();
+    if (!drag.rafId) {
+      drag.rafId = window.requestAnimationFrame(flushDragFrame);
+    }
+  }
+
+  function onWindowPointerUp(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    endDrag(true);
+  }
+
+  function onWindowPointerCancel(e) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    endDrag(false);
+  }
+
+  function onWindowBlur() {
+    if (!drag) return;
+    endDrag(true);
   }
 
   function dropIntoTrash(el, id) {
@@ -446,8 +566,18 @@ export function initList(ctx) {
   function endDrag(commit) {
     if (!drag) return;
     const d = drag;
+    if (d.rafId) {
+      window.cancelAnimationFrame(d.rafId);
+      d.rafId = 0;
+      if (d.moved && commit) dragFrame(d.latestX, d.latestY);
+    }
     drag = null;
-    try { d.handle.releasePointerCapture(d.pointerId); } catch { /* 忽略 */ }
+    unbindGlobalDragGuards();
+    try {
+      if (d.captureTarget && d.captureTarget.hasPointerCapture?.(d.pointerId)) {
+        d.captureTarget.releasePointerCapture(d.pointerId);
+      }
+    } catch { /* 忽略 */ }
     if (dom.trashEl) dom.trashEl.classList.remove('trash--over');
 
     if (d.moved && d.overTrash) {
@@ -458,11 +588,14 @@ export function initList(ctx) {
       return;
     }
 
-    d.el.style.transition = '';
-    d.el.style.transform = '';
     d.el.classList.remove('item--dragging');
     document.body.classList.remove('is-dragging');
-    if (!d.moved) return;
+    if (!d.moved) {
+      d.el.style.transition = '';
+      d.el.style.transform = '';
+      return;
+    }
+    settleDraggedEl(d.el, d.tx, d.ty);
     if (commit) {
       reorderVisible(visibleIds());
       save();
@@ -628,53 +761,34 @@ export function initList(ctx) {
     if (!handle) return;
     const itemEl = handle.closest('.item');
     if (!itemEl || drag) return;
+    e.preventDefault();
+    cancelSettle(itemEl, true);
     const r = itemEl.getBoundingClientRect();
     drag = {
       el: itemEl,
       id: itemEl.dataset.id,
       pointerId: e.pointerId,
       handle,
+      captureTarget: dom.listEl,
       startX: e.clientX,
       startY: e.clientY,
+      latestX: e.clientX,
+      latestY: e.clientY,
       grabOffsetX: e.clientX - r.left,
       grabOffset: e.clientY - r.top,
       tx: 0,
       ty: 0,
+      rafId: 0,
       overTrash: false,
       moved: false
     };
-    try { handle.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+    bindGlobalDragGuards();
+    try { dom.listEl.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
   });
 
-  dom.listEl.addEventListener('pointermove', (e) => {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    if (!drag.moved) {
-      if (Math.abs(e.clientY - drag.startY) < 4 && Math.abs(e.clientX - drag.startX) < 4) return;
-      drag.moved = true;
-      const cur = getComputedStyle(drag.el).transform;
-      if (cur && cur !== 'none') {
-        try {
-          const m = new DOMMatrixReadOnly(cur);
-          drag.tx = m.m41;
-          drag.ty = m.m42;
-        } catch { /* 忽略 */ }
-      }
-      drag.el.classList.add('item--dragging');
-      drag.el.style.transition = 'none';
-      document.body.classList.add('is-dragging');
-      dom.listEl.classList.remove('list--enter');
-    }
-    e.preventDefault();
-    dragFrame(e.clientX, e.clientY);
-  });
-
-  dom.listEl.addEventListener('pointerup', (e) => {
+  dom.listEl.addEventListener('lostpointercapture', (e) => {
     if (!drag || e.pointerId !== drag.pointerId) return;
     endDrag(true);
-  });
-  dom.listEl.addEventListener('pointercancel', (e) => {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    endDrag(false);
   });
 
   dom.listEl.addEventListener('keydown', (e) => {

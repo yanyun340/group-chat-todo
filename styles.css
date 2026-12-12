@@ -704,6 +704,7 @@ textarea:focus { background: var(--surface-field-focus); }
   height: 26px;
   margin-top: 2px;
   cursor: grab;
+  user-select: none;
   touch-action: none; /* 触屏上按住手柄拖动时不要顺带滚页面 */
   border-radius: 3px;
   background-image: radial-gradient(var(--text) 1.1px, transparent 1.2px);
@@ -719,12 +720,26 @@ textarea:focus { background: var(--surface-field-focus); }
 /* 选中态下点阵换成次级靛蓝，跟着整行的字色走 */
 .item--selected .drag { background-image: radial-gradient(var(--open-muted) 1.1px, transparent 1.2px); }
 
-/* 被拖起来的那条：脱离列表流，抬起（硬阴影加大）——宽而扁的行用旋转会读成"整行歪掉"，所以不旋转 */
-.item--dragging {
+/* 被拖起来的那条：脱离列表流，抬起（硬阴影加大）——宽而扁的行用旋转会读成"整行歪掉"，所以不旋转；
+   用 outline 代替改变 border 宽度，避免拖起瞬间 2px 盒模型高度跳动引发重排。 */
+.list .item.item--dragging {
   position: relative;
   z-index: 6;
   background: var(--surface-card);
+  outline: 1.5px solid var(--border);
+  outline-offset: -1.5px;
   box-shadow: var(--shadow-lg);
+}
+/* 选中项被拖起时保留淡靛蓝底色与左色条，同时浮现选中色轮廓与阴影 */
+.list .item--selected.item--dragging {
+  background: var(--open-surface);
+  outline-color: var(--open-accent);
+  box-shadow: var(--shadow-lg);
+}
+/* 松手归位 180ms 补间期间保持置顶，避免被下方条目遮挡 */
+.list .item.item--settling {
+  position: relative;
+  z-index: 6;
 }
 .item--dragging, .item--dragging * { cursor: grabbing; }
 .item--dragging .drag { opacity: 0.9; }
@@ -769,14 +784,6 @@ body.is-dropping .col--results {
 
 @media (hover: hover) and (pointer: fine) {
   .item:hover { background: var(--ink-025); }
-}
-
-/* 拖拽起飞时才浮现实体边框与阴影，保持明确指向感 */
-.item--dragging {
-  border: 1.5px solid var(--border);
-  border-left-width: 4px;
-  background: var(--surface-card);
-  box-shadow: var(--shadow-lg);
 }
 
 /* 多选模式：整行变成"可勾选"，所以不再有"点开解析"的暗示 */
