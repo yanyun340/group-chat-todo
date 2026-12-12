@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectUpcomingItems, applyFloatingItemAction } from '../src/ui/floating.js';
+import { selectUpcomingItems, applyFloatingItemAction, copyStylesToDocument } from '../src/ui/floating.js';
 import { getWorkspaceHeaders } from '../src/store/state.js';
 
 const SAMPLE = [
@@ -92,4 +92,37 @@ test('applyFloatingItemAction 勾选完成同步刷新群组与详情，点击�
 test('getWorkspaceHeaders 保留基础请求头并在无浏览器 location 环境下安全降级', () => {
   const hdrs = getWorkspaceHeaders({ 'Content-Type': 'application/json' });
   assert.equal(hdrs['Content-Type'], 'application/json');
+});
+
+test('copyStylesToDocument 同步内联同源样式规则并仅对跨域样式表回退 link（消除悬浮窗 FOUC）', () => {
+  const appended = [];
+  const targetDoc = {
+    head: { appendChild: (el) => appended.push(el) },
+    createElement: (tag) => ({ tag, rel: '', href: '', textContent: '' })
+  };
+  const sourceDoc = {
+    styleSheets: [
+      {
+        href: 'https://example.com/styles.css',
+        cssRules: [{ cssText: '.pip-body { background: var(--bg); }' }]
+      },
+      {
+        href: 'https://fonts.googleapis.com/css2?family=Noto',
+        get cssRules() { throw new Error('SecurityError'); }
+      }
+    ],
+    querySelectorAll: () => [
+      { href: 'https://example.com/styles.css' },
+      { href: 'https://fonts.googleapis.com/css2?family=Noto' }
+    ]
+  };
+
+  const res = copyStylesToDocument(targetDoc, sourceDoc);
+  assert.equal(res.inlined, 1);
+  assert.equal(res.linked, 1);
+  assert.equal(appended.length, 2);
+  assert.equal(appended[0].tag, 'style');
+  assert.match(appended[0].textContent, /\.pip-body/);
+  assert.equal(appended[1].tag, 'link');
+  assert.equal(appended[1].href, 'https://fonts.googleapis.com/css2?family=Noto');
 });

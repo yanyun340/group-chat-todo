@@ -105,6 +105,54 @@ export function applyFloatingItemAction(kind, item, deps) {
   }
 }
 
+export function copyStylesToDocument(targetDoc, sourceDoc = document) {
+  if (!targetDoc || !targetDoc.head || !sourceDoc) return { inlined: 0, linked: 0 };
+
+  let inlined = 0;
+  let linked = 0;
+  const inlinedHrefs = new Set();
+
+  // 优先同步内联主文档已解析的同源样式规则（0ms 生效，彻底消除悬浮窗首帧裸 HTML 闪烁）
+  for (const sheet of Array.from(sourceDoc.styleSheets || [])) {
+    try {
+      const rules = sheet.cssRules;
+      if (!rules || !rules.length) continue;
+      const cssText = Array.from(rules).map((r) => r.cssText).join('\n');
+      if (!cssText) continue;
+      const styleEl = targetDoc.createElement('style');
+      styleEl.textContent = cssText;
+      targetDoc.head.appendChild(styleEl);
+      inlined += 1;
+      if (sheet.href) inlinedHrefs.add(sheet.href);
+    } catch {
+      // 跨域样式表（如外部字体 CSS）无法读取 cssRules，交给下方 link 兜底
+      if (sheet.href) {
+        const clone = targetDoc.createElement('link');
+        clone.rel = 'stylesheet';
+        clone.href = sheet.href;
+        targetDoc.head.appendChild(clone);
+        linked += 1;
+        inlinedHrefs.add(sheet.href);
+      }
+    }
+  }
+
+  // 兜底补齐尚未挂载或处于加载中的外链样式表
+  if (typeof sourceDoc.querySelectorAll === 'function') {
+    sourceDoc.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
+      if (!link.href || inlinedHrefs.has(link.href)) return;
+      const clone = targetDoc.createElement('link');
+      clone.rel = 'stylesheet';
+      clone.href = link.href;
+      targetDoc.head.appendChild(clone);
+      linked += 1;
+      inlinedHrefs.add(link.href);
+    });
+  }
+
+  return { inlined, linked };
+}
+
 export function initFloating(ctx) {
   const { state, dom, save, renderAll, renderGroups, renderDetail, focusItem, selectItem, setHint, announce } = ctx;
   const toggleBtn = dom.pipToggleBtn;
@@ -145,13 +193,12 @@ export function initFloating(ctx) {
     doc.documentElement.lang = 'zh-CN';
     doc.documentElement.className = 'pip-html';
 
-    // 同步主页面所有外链样式表，保证双主题语义变量与字体 100% 一致
-    document.querySelectorAll('link[rel="stylesheet"]').forEach((link) => {
-      const clone = doc.createElement('link');
-      clone.rel = 'stylesheet';
-      clone.href = link.href;
-      doc.head.appendChild(clone);
-    });
+    // 首帧立刻同步主题属性与底色，避免窗口弹出瞬间闪纯白
+    const theme = document.documentElement.getAttribute('data-theme');
+    if (theme === 'kraft') doc.documentElement.setAttribute('data-theme', 'kraft');
+    else doc.documentElement.removeAttribute('data-theme');
+
+    copyStylesToDocument(doc, document);
   }
 
   function itemRowHTML(item, isOverdue) {
