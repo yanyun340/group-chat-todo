@@ -232,12 +232,20 @@ export function initAI(ctx) {
     }
   }
 
+  function updateProviderHint(providerKey) {
+    if (!dom.aiProviderHintEl) return;
+    const preset = AI_PRESETS[providerKey];
+    dom.aiProviderHintEl.textContent = (preset && preset.hint) || '';
+  }
+
   function openAIDialog() {
     if (!dom.aiDialogEl) return;
-    dom.aiProviderEl.value = aiConfig.provider || 'custom';
+    const prov = AI_PRESETS[aiConfig.provider] ? aiConfig.provider : 'custom';
+    dom.aiProviderEl.value = prov;
     dom.aiBaseEl.value = aiConfig.baseUrl || '';
     dom.aiModelEl.value = aiConfig.model || '';
     dom.aiKeyEl.value = aiConfig.key || '';
+    updateProviderHint(prov);
     setAIDialogStatus('');
     dom.aiDialogEl.hidden = false;
     dom.aiBaseEl.focus();
@@ -673,8 +681,11 @@ export function initAI(ctx) {
   if (dom.aiSettingsBtn) dom.aiSettingsBtn.addEventListener('click', openAIDialog);
   if (dom.aiProviderEl) {
     dom.aiProviderEl.addEventListener('change', () => {
-      const preset = AI_PRESETS[dom.aiProviderEl.value];
+      const val = dom.aiProviderEl.value;
+      const preset = AI_PRESETS[val];
+      updateProviderHint(val);
       if (!preset) return;
+      if (val === 'custom') return;
       if (preset.baseUrl) dom.aiBaseEl.value = preset.baseUrl;
       if (preset.model) dom.aiModelEl.value = preset.model;
     });

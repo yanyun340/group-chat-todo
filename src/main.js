@@ -1,7 +1,8 @@
 // 话里有事 v2 前端入口：模块化装配与生命周期启动
 import { SAMPLE_CHAT } from './rules/constants.js';
-import { ensureDueDates } from './rules/dates.js';
+import { ensureDueDates, isValidDateKey } from './rules/dates.js';
 import { extractAll, normalize } from './rules/extractor.js';
+import { freshItemId } from './rules/normalizer.js';
 import {
   createAppState,
   createPersistence,
@@ -134,6 +135,7 @@ const dom = {
   aiNoteEl: document.getElementById('ai-note'),
   aiDialogEl: document.getElementById('ai-dialog'),
   aiProviderEl: document.getElementById('ai-provider'),
+  aiProviderHintEl: document.getElementById('ai-provider-hint'),
   aiBaseEl: document.getElementById('ai-base'),
   aiModelEl: document.getElementById('ai-model'),
   aiKeyEl: document.getElementById('ai-key'),
@@ -428,6 +430,74 @@ initAssistant({
   dom,
   getCustomAI,
   selectItem: (id) => ctx.focusItem(id),
+  addDraft: (draft) => {
+    const text = String(draft?.text || '').trim().slice(0, 200);
+    if (!text) return null;
+    const dueDate = typeof draft?.dueDate === 'string' && isValidDateKey(draft.dueDate)
+      ? draft.dueDate.trim()
+      : null;
+    const groups = Array.isArray(state.groups) && state.groups.length ? state.groups : [{ id: 'default', name: '默认群聊' }];
+    const matchedGroup = groups.find((g) => g.id === draft?.groupId)
+      || groups.find((g) => g.id === getTargetGroupId(state))
+      || groups[0];
+    const targetGroupId = matchedGroup.id;
+    const key = targetGroupId + '::' + normalize(text);
+    const existing = state.items.find(
+      (it) => ((it.groupId || 'default') + '::' + normalize(it.text || '')) === key
+    );
+    if (existing) {
+      if (dueDate && !existing.dueDate) {
+        existing.dueDate = dueDate;
+        existing.dueDateSource = 'manual';
+        existing.dueDateInferred = false;
+        persistence.save();
+        ctx.renderGroups();
+        ctx.renderAll();
+      }
+      return { id: existing.id, duplicated: true, groupName: matchedGroup.name, dueDate: existing.dueDate || dueDate };
+    }
+
+    const now = Date.now();
+    const item = {
+      id: freshItemId(),
+      text,
+      state: 'todo',
+      done: false,
+      type: 'task',
+      deadline: draft?.deadline ? String(draft.deadline).slice(0, 40) : null,
+      source: '日程助手',
+      relevant: true,
+      conditions: [],
+      reasons: ['通过日程助手对话添加'],
+      highlights: [],
+      manual: true,
+      origin: 'manual',
+      groupId: targetGroupId,
+      importedAt: now,
+      raw: String(draft?.raw || text).slice(0, 200),
+      line: null,
+      dueDate,
+      dueDateSource: dueDate ? 'manual' : null,
+      dueDateInferred: false
+    };
+    state.items.unshift(item);
+    state.importedAt = now;
+    state.filter = 'todo';
+    if (dueDate) {
+      const parts = dueDate.split('-').map(Number);
+      if (parts.length === 3 && !parts.some(Number.isNaN)) {
+        state.calYear = parts[0];
+        state.calMonth = parts[1] - 1;
+        state.calSelected = dueDate;
+      }
+    }
+    setActiveTab();
+    persistence.save();
+    ctx.renderGroups();
+    ctx.renderAll();
+    announce(`已添加待办：${text}`);
+    return { id: item.id, duplicated: false, groupName: matchedGroup.name, dueDate };
+  },
   announce
 });
 

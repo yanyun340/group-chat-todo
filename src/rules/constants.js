@@ -77,10 +77,51 @@ export const AI_PROMPT_VERSION = '4';
 export const AI_MAX_CHAT = 12000;
 
 export const AI_PRESETS = {
-  deepseek: { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash' },
-  openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-  ollama: { baseUrl: 'http://localhost:11434/v1', model: 'qwen2.5:7b' },
-  custom: { baseUrl: '', model: '' }
+  deepseek: {
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-flash',
+    hint: 'DeepSeek 官方接口；默认 deepseek-flash，也可改为 deepseek-chat / deepseek-reasoner。'
+  },
+  qwen: {
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model: 'qwen-plus',
+    hint: '阿里云百炼 OpenAI 兼容接口；常用模型 qwen-plus、qwen-turbo、qwen-max。'
+  },
+  zhipu: {
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    model: 'glm-4-flash',
+    hint: '智谱 BigModel 开放平台；glm-4-flash 免费可用，识图可填 glm-4v-flash。'
+  },
+  kimi: {
+    baseUrl: 'https://api.moonshot.cn/v1',
+    model: 'moonshot-v1-8k',
+    hint: '月之暗面 Kimi 开放平台；常用模型 moonshot-v1-8k、kimi-k2-0905-preview。'
+  },
+  doubao: {
+    baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
+    model: 'doubao-1-5-pro-32k-250115',
+    hint: '字节火山方舟接口；模型栏填官方 Model ID 或你的推理接入点 ID（ep-…）。'
+  },
+  siliconflow: {
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    model: 'Qwen/Qwen2.5-7B-Instruct',
+    hint: '硅基流动聚合平台；支持免费 Qwen/GLM 及 DeepSeek-V3 等模型，直接填模型全名。'
+  },
+  openai: {
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    hint: 'OpenAI 官方接口；需公网可访问或填写兼容中转地址。'
+  },
+  ollama: {
+    baseUrl: 'http://localhost:11434/v1',
+    model: 'qwen2.5:7b',
+    hint: '本机 Ollama 服务，API Key 可留空（仅本机 npm start 访问时可用）。'
+  },
+  custom: {
+    baseUrl: '',
+    model: '',
+    hint: '填写任意 OpenAI 兼容协议的 /v1 地址与模型名。'
+  }
 };
 
 export const SAMPLE_CHAT = [

@@ -1,4 +1,5 @@
 // 前后端共享的多群空间与待办条目清洗模块（纯函数、零外部依赖，显式字段白名单）
+import { isValidDateKey } from './dates.js';
 
 export const ITEM_TYPES = new Set(['task', 'reminder', 'request', 'note']);
 
@@ -133,8 +134,8 @@ export function sanitizeItem(raw, options = {}) {
     if (typeof raw.dueDateInferred === 'boolean') {
       item.dueDateInferred = raw.dueDateInferred;
     }
-  } else if (typeof raw.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dueDate)) {
-    item.dueDate = raw.dueDate;
+  } else if (typeof raw.dueDate === 'string' && isValidDateKey(raw.dueDate)) {
+    item.dueDate = raw.dueDate.trim();
     item.dueDateSource = isManualDue ? 'manual' : 'auto';
     item.dueDateInferred = raw.dueDateInferred === true;
   } else if (isManualDue) {

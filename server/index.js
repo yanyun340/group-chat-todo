@@ -915,6 +915,7 @@ export function createAppServer(options = {}) {
           message,
           items: scopedItems,
           groups,
+          activeGroupId: groupId,
           history,
           customAI,
           config: assistantConfig,

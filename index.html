@@ -484,10 +484,16 @@
         <span class="field__label">服务商</span>
         <select id="ai-provider">
           <option value="deepseek">DeepSeek</option>
+          <option value="qwen">通义千问（阿里云百炼）</option>
+          <option value="zhipu">智谱清言（GLM）</option>
+          <option value="kimi">Kimi（月之暗面）</option>
+          <option value="doubao">豆包（火山方舟）</option>
+          <option value="siliconflow">硅基流动（SiliconFlow）</option>
           <option value="openai">OpenAI</option>
           <option value="ollama">本地 Ollama</option>
           <option value="custom">自定义（OpenAI 兼容）</option>
         </select>
+        <span class="field__hint" id="ai-provider-hint"></span>
       </label>
 
       <label class="field">
@@ -620,7 +626,7 @@
       <header class="assistant-drawer__head">
         <div>
           <h2 class="assistant-drawer__title" id="assistant-title">日程助手</h2>
-          <p class="assistant-drawer__sub">基于当前多群待办实时流式回答，点击引用芯片可定位原文</p>
+          <p class="assistant-drawer__sub">查优先级与冲突，或直接说「我周五要干嘛」记入待办与日历</p>
         </div>
         <div class="assistant-drawer__head-actions">
           <button type="button" class="btn btn--ghost btn--sm" id="assistant-clear">清空</button>
@@ -637,7 +643,7 @@
           type="text"
           id="assistant-input"
           class="assistant-input"
-          placeholder="问问优先级、截止冲突或待确认事项…"
+          placeholder="问问优先级、冲突，或说「我周三下午要交实验报告」…"
           autocomplete="off"
           maxlength="300"
         >
