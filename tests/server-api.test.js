@@ -33,7 +33,10 @@ test('Node.js 轻量后端 API：/api/health、/api/workspaces 持久化与静�
   const base = `http://127.0.0.1:${addr.port}`;
 
   try {
-    // 1. /api/health
+    // 1. /api/health（GET 与监控探活 HEAD 均返回 200）
+    const hHead = await fetch(`${base}/api/health`, { method: 'HEAD' });
+    assert.equal(hHead.status, 200);
+    assert.equal(await hHead.text(), '');
     const hRes = await fetch(`${base}/api/health`);
     assert.equal(hRes.status, 200);
     const health = await hRes.json();

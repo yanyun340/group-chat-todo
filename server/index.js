@@ -306,7 +306,15 @@ export function createAppServer(options = {}) {
       const allowLoopback = isLoopbackIp(ip);
 
       // ---- API 路由 ----
-      if (pathname === '/api/health' && method === 'GET') {
+      if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
+        if (method === 'HEAD') {
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store'
+          });
+          res.end();
+          return;
+        }
         return sendJSON(res, 200, {
           ok: true,
           version: '2.0.0',
