@@ -179,6 +179,22 @@
           <p class="pipeline__fallback" id="pipeline-fallback" hidden role="status"></p>
         </section>
 
+        <!-- 群聊通知变更提醒卡（延期 / 改期 / 取消自动关联已有待办，用户确认后生效） -->
+        <section class="box changes" id="changes" hidden aria-label="群聊变更提醒" aria-live="polite">
+          <div class="changes__head">
+            <div class="changes__title-wrap">
+              <span class="changes__title">群聊变更提醒</span>
+              <span class="tag mono changes__count" id="changes-count"></span>
+            </div>
+            <div class="changes__head-actions">
+              <button type="button" id="changes-apply-all" class="btn btn--primary btn--sm" hidden>全部应用</button>
+              <button type="button" id="changes-close" class="btn btn--ghost btn--sm">收起</button>
+            </div>
+          </div>
+          <p class="changes__sub">检测到新消息可能改动或取消了已有待办；核对原文证据后点确认即可同步更新清单与日历。</p>
+          <ul class="changes__list" id="changes-list"></ul>
+        </section>
+
         <div id="placeholder" class="box placeholder">
           <p class="placeholder__title">还没贴内容？先看个示例</p>
           <p class="placeholder__sub">它能从一段群聊里，抽出「截止时间」「@你」「面向全班」的待办。</p>

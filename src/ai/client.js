@@ -7,6 +7,7 @@ import {
   AI_PRESETS
 } from '../rules/constants.js';
 import { extractAll } from '../rules/extractor.js';
+import { detectChatChanges, filterRedundantExtractedItems } from '../rules/changes.js';
 import { parseAndVerifyAIItems } from '../rules/evidence.js';
 import { buildAIExtractPrompt } from '../rules/prompts.js';
 import { getTargetGroupId, scopedItems } from '../store/state.js';
@@ -289,6 +290,7 @@ export function initAI(ctx) {
       : (state.serverHealth?.defaultModel || 'deepseek-flash');
 
     pipeline?.start({ modelLabel });
+    ctx.changes?.hide?.();
     setAINote('三步流式管线运行中…');
     setHint('正在通过三步流式管线提取待办…');
 
@@ -309,6 +311,17 @@ export function initAI(ctx) {
     let effectiveMaxChars = maxChars;
 
     const targetGroupId = getTargetGroupId(state);
+    const existingForChanges = state.items
+      .filter((it) => it && !it.done && (it.groupId || 'default') === targetGroupId)
+      .slice(0, 200)
+      .map((it) => ({
+        id: it.id,
+        text: it.text,
+        deadline: it.deadline || null,
+        dueDate: it.dueDate || null,
+        groupId: it.groupId || 'default',
+        done: false
+      }));
     const streamAddedIds = [];
     const rollbackStreamItems = () => {
       if (!streamAddedIds.length) return;
@@ -321,6 +334,7 @@ export function initAI(ctx) {
       ctx.renderGroups?.();
       ctx.renderAll?.();
     };
+    let detectedChangeCount = 0;
 
     try {
       const res = await fetch('/api/extract/stream', {
@@ -329,6 +343,7 @@ export function initAI(ctx) {
         body: JSON.stringify({
           text: chat,
           groupId: targetGroupId,
+          existingItems: existingForChanges,
           customAI
         }),
         signal: ctrl.signal
@@ -361,6 +376,9 @@ export function initAI(ctx) {
           fallback = true;
           fallbackReason = data?.reason || '已自动切回本地规则引擎';
           pipeline?.onFallback(data);
+        } else if (event === 'changes' && Array.isArray(data?.changes)) {
+          detectedChangeCount = data.changes.length;
+          ctx.changes?.show(data.changes);
         } else if (event === 'item' && data?.item) {
           received += 1;
           const itemWithGroup = { ...data.item, groupId: data.item.groupId || targetGroupId };
@@ -396,7 +414,9 @@ export function initAI(ctx) {
 
       const scopedCount = scopedItems(state).length;
       if (added === 0 && upgraded === 0) {
-        if (scopedCount === 0) {
+        if (detectedChangeCount > 0) {
+          setHint(`检测到 ${detectedChangeCount} 条针对已有待办的变更通知，请在上方卡片确认更新。`, 'ok');
+        } else if (scopedCount === 0) {
           setHint(fallback ? '本地规则没识别到待办。' : 'AI 没从这段记录里找到待办。', 'warn');
         } else if (received > 0) {
           setHint(`这段文字里的 ${received} 条待办清单里都有，没有重复添加；原有 ${scopedCount} 条都保留着。`, 'warn');
@@ -427,15 +447,18 @@ export function initAI(ctx) {
       if (seq !== aiSeq || e?.name === 'AbortError') return;
       rollbackStreamItems();
       const local = extractAll(rawText);
+      const localChanges = detectChatChanges(rawText, existingForChanges, { groupId: targetGroupId });
+      const filteredLocal = filterRedundantExtractedItems(local.items, localChanges);
+      ctx.changes?.show(localChanges);
       const reason = `流式服务连接失败（${e.message}），已自动切回本地规则引擎`;
-      pipeline?.onStep({ stage: 'prefilter', status: 'done', summary: `本地规则命中 ${local.items.length} 条候选` });
+      pipeline?.onStep({ stage: 'prefilter', status: 'done', summary: `本地规则命中 ${filteredLocal.length} 条候选` });
       pipeline?.onStep({ stage: 'llm', status: 'skipped', summary: '已切换本地规则引擎' });
       pipeline?.onFallback({ reason });
-      pipeline?.onStep({ stage: 'verify', status: 'done', summary: `本地规则直接提取 ${local.items.length} 条待办` });
-      pipeline?.onDone({ total: local.items.length, dropped: 0, usedModel: 'local-rules', fallback: true });
-      applyExtractResult(local.items, {
-        hint: 'AI 流式提取失败，已改用本地规则提取 ' + local.items.length + ' 件待办。',
-        emptyHint: 'AI 流式提取失败，本地规则也没识别到待办。',
+      pipeline?.onStep({ stage: 'verify', status: 'done', summary: `本地规则直接提取 ${filteredLocal.length} 条待办` });
+      pipeline?.onDone({ total: filteredLocal.length, dropped: 0, usedModel: 'local-rules', fallback: true });
+      applyExtractResult(filteredLocal, {
+        hint: 'AI 流式提取失败，已改用本地规则提取 ' + filteredLocal.length + ' 件待办。',
+        emptyHint: localChanges.length ? `检测到 ${localChanges.length} 条群聊变更提醒，请在上方确认。` : 'AI 流式提取失败，本地规则也没识别到待办。',
         kind: 'warn'
       });
       setAINote(reason + '，数据没有丢。', 'warn');
@@ -488,9 +511,13 @@ export function initAI(ctx) {
       if (seq !== aiSeq) return;
 
       const r = parseAndVerifyAIItems(content, chat, { origin: 'ai-text' });
-      applyExtractResult(r.items, {
-        hint: 'AI 已整理出 ' + r.items.length + ' 件待办。',
-        emptyHint: 'AI 没从这段记录里找到待办。'
+      const targetGroupId = getTargetGroupId(state);
+      const localChanges = detectChatChanges(chat, state.items, { groupId: targetGroupId });
+      const filteredItems = filterRedundantExtractedItems(r.items, localChanges);
+      ctx.changes?.show(localChanges);
+      applyExtractResult(filteredItems, {
+        hint: 'AI 已整理出 ' + filteredItems.length + ' 件待办' + (localChanges.length ? `，并检测到 ${localChanges.length} 条变更` : '') + '。',
+        emptyHint: localChanges.length ? `检测到 ${localChanges.length} 条群聊变更提醒，请在上方卡片确认更新。` : 'AI 没从这段记录里找到待办。'
       });
 
       const notes = [];
@@ -626,6 +653,9 @@ export function initAI(ctx) {
           fallback = true;
           fallbackReason = data?.reason || '截图识图未能完成';
           pipeline?.onFallback(data);
+        } else if (event === 'changes' && Array.isArray(data?.changes)) {
+          detectedChangeCount = data.changes.length;
+          ctx.changes?.show(data.changes);
         } else if (event === 'item' && data?.item) {
           received += 1;
           const item = lineOffset > 0 && typeof data.item.line === 'number'

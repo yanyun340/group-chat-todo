@@ -2,6 +2,7 @@
 import { SAMPLE_CHAT } from './rules/constants.js';
 import { ensureDueDates, isValidDateKey } from './rules/dates.js';
 import { extractAll, normalize } from './rules/extractor.js';
+import { detectChatChanges, filterRedundantExtractedItems } from './rules/changes.js';
 import { freshItemId } from './rules/normalizer.js';
 import {
   createAppState,
@@ -16,6 +17,7 @@ import { initList } from './ui/list.js';
 import { initCalendar } from './ui/calendar.js';
 import { initGroups } from './ui/groups.js';
 import { initPipeline } from './ui/pipeline.js';
+import { initChanges } from './ui/changes.js';
 import { initIngest } from './ui/ingest.js';
 import { initEval } from './ui/eval.js';
 import { initAssistant } from './ui/assistant.js';
@@ -162,6 +164,11 @@ const dom = {
   pipelineThoughtBodyEl: document.getElementById('pipeline-thought-body'),
   pipelineHallucinationEl: document.getElementById('pipeline-hallucination'),
   pipelineFallbackEl: document.getElementById('pipeline-fallback'),
+  changesEl: document.getElementById('changes'),
+  changesListEl: document.getElementById('changes-list'),
+  changesCountEl: document.getElementById('changes-count'),
+  changesApplyAllBtn: document.getElementById('changes-apply-all'),
+  changesCloseBtn: document.getElementById('changes-close'),
   ingestPreviewEl: document.getElementById('ingest-preview'),
   ingestThumbEl: document.getElementById('ingest-thumb'),
   ingestMetaEl: document.getElementById('ingest-meta'),
@@ -246,7 +253,8 @@ const ctx = {
   applyExtractResult: (...a) => impl.applyExtractResult?.(...a),
   appendStreamItem: (...a) => impl.appendStreamItem?.(...a),
   doExtract: (...a) => impl.doExtract?.(...a),
-  pipeline: null
+  pipeline: null,
+  changes: null
 };
 
 const detailCtrl = initDetail(ctx);
@@ -270,6 +278,9 @@ impl.renderGroups = groupCtrl.renderGroups;
 
 const pipelineCtrl = initPipeline(ctx);
 ctx.pipeline = pipelineCtrl;
+
+const changesCtrl = initChanges(ctx);
+ctx.changes = changesCtrl;
 
 const floatingCtrl = initFloating(ctx);
 impl.renderFloating = floatingCtrl.render;
@@ -540,9 +551,18 @@ impl.doExtract = async function doExtract() {
     return;
   }
   pipelineCtrl.hide();
+  const targetGroupId = getTargetGroupId(state);
+  const changes = detectChatChanges(text, state.items, { groupId: targetGroupId });
   const r = extractAll(text);
-  ctx.applyExtractResult(r.items, {
-    hint: '已提取 ' + r.items.length + ' 件待办' + (r.deduped ? '，' + r.deduped + ' 条重复已合并' : '') + '。'
+  const filteredItems = filterRedundantExtractedItems(r.items, changes);
+  changesCtrl.show(changes);
+  ctx.applyExtractResult(filteredItems, {
+    hint: '已提取 ' + filteredItems.length + ' 件待办'
+      + (r.deduped ? '，' + r.deduped + ' 条重复已合并' : '')
+      + (changes.length ? '，并检测到 ' + changes.length + ' 条变更提醒' : '') + '。',
+    emptyHint: changes.length
+      ? `检测到 ${changes.length} 条针对已有待办的变更通知，请在上方卡片确认更新。`
+      : undefined
   });
 };
 

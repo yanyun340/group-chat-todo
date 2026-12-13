@@ -17,6 +17,7 @@ import { handleMcpRequest } from './mcp.js';
 import { runAssistantStream } from './assistant.js';
 import { validateAudioPayload, resolveASRProvider, transcribeAudio } from './asr.js';
 import { extractAll, normalize } from '../src/rules/extractor.js';
+import { detectChatChanges, filterRedundantExtractedItems } from '../src/rules/changes.js';
 import { ensureDueDates } from '../src/rules/dates.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -546,6 +547,19 @@ export function createAppServer(options = {}) {
         }
         const groupId = String(payload.groupId || 'default').trim() || 'default';
         const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
+        const existingItems = Array.isArray(payload.existingItems)
+          ? payload.existingItems
+            .slice(0, 200)
+            .filter((it) => it && typeof it === 'object' && typeof it.id === 'string' && typeof it.text === 'string')
+            .map((it) => ({
+              id: String(it.id).slice(0, 64),
+              text: String(it.text).slice(0, 200),
+              deadline: typeof it.deadline === 'string' ? it.deadline.slice(0, 40) : null,
+              dueDate: typeof it.dueDate === 'string' ? it.dueDate.slice(0, 16) : null,
+              groupId: typeof it.groupId === 'string' ? it.groupId.slice(0, 48) : 'default',
+              done: it.done === true
+            }))
+          : [];
 
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -564,7 +578,11 @@ export function createAppServer(options = {}) {
             const truncated = text.length > maxChars;
             const clipped = truncated ? text.slice(0, maxChars) : text;
             const local = extractAll(clipped);
-            const items = local.items.map((it) => ({ ...it, groupId, origin: it.origin || 'rule' }));
+            const changes = detectChatChanges(clipped, existingItems, { groupId });
+            const items = filterRedundantExtractedItems(
+              local.items.map((it) => ({ ...it, groupId, origin: it.origin || 'rule' })),
+              changes
+            );
             sendSSE(res, 'step', {
               stage: 'prefilter',
               status: 'done',
@@ -579,13 +597,19 @@ export function createAppServer(options = {}) {
             for (const item of items) {
               sendSSE(res, 'item', { item });
             }
+            if (changes.length) {
+              sendSSE(res, 'changes', { changes });
+            }
             sendSSE(res, 'step', {
               stage: 'verify',
               status: 'done',
-              summary: `本地规则直接提取 ${items.length} 条待办`
+              summary: changes.length
+                ? `本地规则提取 ${items.length} 条待办，并检测到 ${changes.length} 条群聊变更`
+                : `本地规则直接提取 ${items.length} 条待办`
             });
             sendSSE(res, 'done', {
               total: items.length,
+              changes: changes.length,
               dropped: 0,
               dupes: local.deduped,
               usedModel: 'local-rules',
@@ -606,6 +630,7 @@ export function createAppServer(options = {}) {
         const result = await runExtractPipeline({
           text,
           groupId,
+          existingItems,
           customAI,
           config,
           fetchImpl,
@@ -617,6 +642,7 @@ export function createAppServer(options = {}) {
         if (!result.aborted) {
           sendSSE(res, 'done', {
             total: result.items.length,
+            changes: Array.isArray(result.changes) ? result.changes.length : 0,
             dropped: result.dropped,
             dupes: result.dupes,
             usedModel: result.usedModel,

@@ -1,5 +1,6 @@
 // 话里有事 v2 三步流式 Agent 管线（规则预筛 -> AI SSE 流式提取 -> 逐字原文证据校验）
 import { extractAll, parseHeaderLine, normalize } from '../src/rules/extractor.js';
+import { detectChatChanges, filterRedundantExtractedItems } from '../src/rules/changes.js';
 import { verifyAIItem, parseAndVerifyAIItems } from '../src/rules/evidence.js';
 import { buildAIExtractPrompt } from '../src/rules/prompts.js';
 import {
@@ -107,6 +108,7 @@ function createIncrementalItemScanner() {
 export async function runExtractPipeline({
   text,
   groupId = 'default',
+  existingItems = [],
   customAI = null,
   config = {},
   onEvent = () => {},
@@ -151,8 +153,11 @@ export async function runExtractPipeline({
     stats: prefilterStats
   });
 
+  const detectedChanges = detectChatChanges(chat, existingItems, { groupId });
+
   const emitLocalFallback = (reason, { resetStream = false } = {}) => {
-    const items = local.items.map((it) => ({ ...it, groupId, origin: it.origin || 'rule' }));
+    const rawItems = local.items.map((it) => ({ ...it, groupId, origin: it.origin || 'rule' }));
+    const items = filterRedundantExtractedItems(rawItems, detectedChanges);
     onEvent('step', {
       stage: 'llm',
       status: 'skipped',
@@ -162,13 +167,19 @@ export async function runExtractPipeline({
     for (const item of items) {
       onEvent('item', { item });
     }
+    if (detectedChanges.length) {
+      onEvent('changes', { changes: detectedChanges });
+    }
     onEvent('step', {
       stage: 'verify',
       status: 'done',
-      summary: `本地规则直接提取 ${items.length} 条待办`
+      summary: detectedChanges.length
+        ? `本地规则提取 ${items.length} 条待办，并检测到 ${detectedChanges.length} 条群聊变更`
+        : `本地规则直接提取 ${items.length} 条待办`
     });
     return {
       items,
+      changes: detectedChanges,
       dropped: 0,
       dupes: local.deduped,
       droppedSamples: [],
@@ -262,6 +273,9 @@ export async function runExtractPipeline({
         for (const obj of objs) {
           const verified = verifyAIItem(obj, chat, { origin: 'ai-text' });
           if (!verified) continue;
+          if (detectedChanges.length && !filterRedundantExtractedItems([verified], detectedChanges).length) {
+            continue;
+          }
           const key = normalize(verified.text);
           if (emittedByKey.has(key)) continue;
           verified.groupId = groupId;
@@ -323,7 +337,8 @@ export async function runExtractPipeline({
   }
 
   // 复用增量阶段已推送条目的同一 id，避免 SSE 下发 id 与返回值 id 分裂
-  const finalItems = parsed.items.map((it) => {
+  const verifiedFiltered = filterRedundantExtractedItems(parsed.items, detectedChanges);
+  const finalItems = verifiedFiltered.map((it) => {
     const key = normalize(it.text);
     const prev = emittedByKey.get(key);
     const item = prev ? { ...it, id: prev.id, groupId } : { ...it, groupId };
@@ -333,6 +348,10 @@ export async function runExtractPipeline({
     }
     return item;
   });
+
+  if (detectedChanges.length) {
+    onEvent('changes', { changes: detectedChanges });
+  }
 
   if (parsed.dropped > 0) {
     onEvent('hallucination', {
@@ -345,14 +364,15 @@ export async function runExtractPipeline({
     stage: 'verify',
     status: 'done',
     summary: parsed.dropped > 0
-      ? `校验通过 ${finalItems.length} 条，已拦截 ${parsed.dropped} 条无依据幻觉`
-      : `全部 ${finalItems.length} 条均通过逐字原文校验`,
+      ? `校验通过 ${finalItems.length} 条，已拦截 ${parsed.dropped} 条无依据幻觉${detectedChanges.length ? `，另检测到 ${detectedChanges.length} 条变更` : ''}`
+      : `全部 ${finalItems.length} 条均通过逐字原文校验${detectedChanges.length ? `，另检测到 ${detectedChanges.length} 条群聊变更` : ''}`,
     passed: finalItems.length,
     dropped: parsed.dropped
   });
 
   return {
     items: finalItems,
+    changes: detectedChanges,
     dropped: parsed.dropped,
     dupes: parsed.dupes,
     droppedSamples: parsed.droppedSamples,

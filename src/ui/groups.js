@@ -67,6 +67,7 @@ export function initGroups(ctx) {
     disarmDelete();
     // 切群前中止在途提取/识图流，防止 A 群流式结果串写进 B 群 rawChat
     ctx.ai?.cancelPending?.();
+    ctx.changes?.hide?.();
     syncChatToActiveGroup(state, dom.chatEl);
     state.activeGroupId = nextId;
     if (state.selectMode) exitSelectMode();
@@ -166,6 +167,7 @@ export function initGroups(ctx) {
     }
     disarmDelete();
     ctx.ai?.cancelPending?.();
+    ctx.changes?.hide?.();
     syncChatToActiveGroup(state, dom.chatEl);
     const now = Date.now();
     const g = {
