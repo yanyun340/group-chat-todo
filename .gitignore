@@ -10,5 +10,6 @@ submission/*.bundle
 data/
 .vscode/
 
-# 本地视频剪辑工程目录
+# 本地视频剪辑工程目录与本机快捷脚本
 传智杯剪辑/
+启动本地预览.bat

@@ -1,5 +1,27 @@
 // 逐字原文证据校验与幻觉拦截（前后端共用，纯 ESM）
-import { parseLine, normalize, extractConditions } from './extractor.js';
+import { parseLine, parseHeaderLine, labelKind, normalize, extractConditions } from './extractor.js';
+
+function findNearestSpeaker(chat, lineNo, maxLookback = 15) {
+  const lines = String(chat || '').split(/\r?\n/);
+  const startIdx = Math.min(lines.length - 1, Math.max(0, lineNo - 2));
+  const minIdx = Math.max(0, startIdx - maxLookback + 1);
+  for (let i = startIdx; i >= minIdx; i--) {
+    const line = String(lines[i] || '').trim();
+    if (!line) continue;
+    const header = parseHeaderLine(line);
+    if (header) return header;
+    const parsed = parseLine(line);
+    if (parsed && parsed.speaker) return parsed.speaker;
+  }
+  return '';
+}
+
+function getNearbyContext(chat, lineNo, maxLookback = 15) {
+  const lines = String(chat || '').split(/\r?\n/);
+  const endIdx = Math.min(lines.length, Math.max(0, lineNo));
+  const startIdx = Math.max(0, endIdx - maxLookback - 1);
+  return lines.slice(startIdx, endIdx).join('\n');
+}
 
 /**
  * 核对 evidence 是否逐字出现在原文 chat 中。
@@ -33,11 +55,17 @@ export function verifyAIItem(it, chat, opts = {}) {
   const info = raw ? parseLine(raw) : null;
   let source = info && info.speaker ? info.speaker : '';
   if (!source && it.source) {
-    const guessed = String(it.source).trim().slice(0, 20);
-    if (guessed && raw.indexOf(guessed) >= 0) source = guessed;
+    const guessed = String(it.source).trim().slice(0, 24);
+    if (guessed && labelKind(guessed) === null) {
+      const nearby = getNearbyContext(chat, lineNo, 15);
+      if (nearby.indexOf(guessed) >= 0) source = guessed;
+    }
+  }
+  if (!source) {
+    source = findNearestSpeaker(chat, lineNo, 15);
   }
 
-  let deadline = String(it.deadline || '').trim().slice(0, 16);
+  let deadline = String(it.deadline || '').trim().slice(0, 32);
   if (deadline && evidence.indexOf(deadline) < 0 && raw.indexOf(deadline) < 0) deadline = '';
 
   const type = ['task', 'reminder', 'request', 'note'].includes(it.type) ? it.type : 'task';

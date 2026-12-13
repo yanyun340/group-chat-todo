@@ -29,10 +29,13 @@ import {
   CONDITION_HEAD_RE
 } from './constants.js';
 
+// 通知字段前常见的 Emoji / 装饰符号 / 序号前缀（避免「⏰时间：」「📍地点：」被误认成群友昵称）
+const LABEL_DECOR_RE = /^[\s\p{Extended_Pictographic}\p{Emoji_Presentation}\uFE0F\u200D•·▪▫▶►◆◇■□★☆※\-—–_【】\[\]()（）①-⑩\d.、]+/u;
+
 export function labelKind(head) {
-  const h = String(head).trim();
-  if (!LABEL_RE.test(h)) return null;
-  return NOTE_LABELS.indexOf(h) >= 0 ? h : '';
+  const cleaned = String(head || '').trim().replace(LABEL_DECOR_RE, '').trim();
+  if (!cleaned || !LABEL_RE.test(cleaned)) return null;
+  return NOTE_LABELS.indexOf(cleaned) >= 0 ? cleaned : '';
 }
 
 // 微信/QQ 电脑端多选复制时常见的「昵称 2026-12-06 09:15」或「昵称 09:15:00」独立头行
