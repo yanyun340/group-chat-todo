@@ -3381,6 +3381,127 @@ html.intro-force .intro { display: grid; }
   gap: 6px;
 }
 
+.assistant-voice-status[hidden] {
+  display: none !important;
+}
+
+.assistant-voice-status {
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  background: var(--surface-sunken);
+  border-top: 1.5px solid var(--border-soft);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.assistant-voice-status.is-recording {
+  color: var(--text);
+}
+
+.assistant-voice-status.is-recording::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex-shrink: 0;
+  animation: voicePulse 1.2s var(--ease-out) infinite;
+}
+
+.assistant-voice-status.is-transcribing {
+  color: var(--text);
+}
+
+.assistant-voice-status.is-warn {
+  color: var(--danger);
+  background: var(--surface-card);
+}
+
+.assistant-voice-btn[hidden] {
+  display: none !important;
+}
+
+.assistant-voice-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  flex-shrink: 0;
+  padding: 0;
+  background: var(--surface-field);
+  color: var(--text);
+  border: 2px solid var(--border);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .assistant-voice-btn:hover:not(:disabled):not(.is-recording) {
+    background: var(--selected-surface);
+    color: var(--selected-text);
+  }
+}
+
+.assistant-voice-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.assistant-voice-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.assistant-voice-btn__dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  opacity: 0;
+  transform: scale(0.6);
+  pointer-events: none;
+}
+
+.assistant-voice-btn.is-recording {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: var(--surface-sunken);
+}
+
+.assistant-voice-btn.is-recording .assistant-voice-btn__dot {
+  opacity: 1;
+  transform: scale(1);
+  animation: voicePulse 1.2s var(--ease-out) infinite;
+}
+
+@keyframes voicePulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.35;
+    transform: scale(0.75);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-voice-btn {
+    transition: none;
+  }
+  .assistant-voice-status.is-recording::before,
+  .assistant-voice-btn.is-recording .assistant-voice-btn__dot {
+    animation: none;
+  }
+}
+
 .assistant-form {
   display: flex;
   gap: 8px;

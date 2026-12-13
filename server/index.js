@@ -15,6 +15,7 @@ import { generateDigest } from './digest.js';
 import { runBenchmark } from './eval.js';
 import { handleMcpRequest } from './mcp.js';
 import { runAssistantStream } from './assistant.js';
+import { validateAudioPayload, resolveASRProvider, transcribeAudio } from './asr.js';
 import { extractAll, normalize } from '../src/rules/extractor.js';
 import { ensureDueDates } from '../src/rules/dates.js';
 
@@ -319,11 +320,13 @@ export function createAppServer(options = {}) {
           ok: true,
           version: '2.0.0',
           hasServerKey: Boolean(config.deepseekApiKey),
+          hasAsr: Boolean(config.asrApiKey),
           defaultModel: config.aiModel,
           quota: limiter.getQuota(ip),
           limits: {
             maxTextChars: config.maxTextChars,
             maxImageBytes: config.maxImageBytes,
+            maxAudioBytes: config.maxAudioBytes,
             evalServerSampleSize: config.evalServerSampleSize
           }
         });
@@ -926,6 +929,72 @@ export function createAppServer(options = {}) {
         });
         res.end();
         return;
+      }
+
+      if (pathname === '/api/assistant/transcribe' && method === 'POST') {
+        const bodyLimit = Math.ceil((config.maxAudioBytes || 2 * 1024 * 1024) * 1.5) + 64 * 1024;
+        const raw = await readBody(req, bodyLimit);
+        let payload;
+        try {
+          payload = JSON.parse(raw || '{}');
+        } catch {
+          return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
+        }
+
+        const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
+        // 先校验音频载荷与 ASR 配置，确认合法再扣减免费额度（避免非法请求白烧额度）
+        const audioCheck = validateAudioPayload({
+          audioBase64: payload.audioBase64,
+          mimeType: payload.mimeType,
+          maxBytes: config.maxAudioBytes
+        });
+        if (!audioCheck.ok) {
+          return sendJSON(res, audioCheck.status || 400, { ok: false, error: audioCheck.error });
+        }
+
+        const resolved = resolveASRProvider(customAI, config, { allowLoopback });
+        if (!resolved.ok || !resolved.provider) {
+          return sendJSON(res, 400, { ok: false, error: resolved.error || '未配置云端语音转写服务' });
+        }
+
+        // 消耗服务端 ASR_API_KEY 时统一计入限流，防止公网刷接口
+        if (!resolved.provider.isCustom) {
+          const check = limiter.consume(ip);
+          if (!check.allowed) {
+            return sendJSON(res, check.status || 429, {
+              ok: false,
+              error: check.reason || '今日免费语音体验额度已用完，可在 AI 设置填入自有硅基流动 Key 继续使用',
+              quota: check.quota
+            });
+          }
+        }
+
+        const abortCtrl = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) abortCtrl.abort();
+        });
+
+        try {
+          const result = await transcribeAudio({
+            audioBase64: payload.audioBase64,
+            mimeType: payload.mimeType,
+            customAI,
+            config,
+            fetchImpl,
+            signal: abortCtrl.signal,
+            allowLoopback
+          });
+          return sendJSON(res, 200, {
+            ok: true,
+            text: result.text,
+            usedModel: result.usedModel
+          });
+        } catch (err) {
+          return sendJSON(res, err?.status || 502, {
+            ok: false,
+            error: err?.message || '语音转写失败'
+          });
+        }
       }
 
       if (pathname === '/api/mcp' && method === 'POST') {

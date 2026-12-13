@@ -28,9 +28,17 @@ services:
         value: "6000"
       - key: MAX_IMAGE_BYTES
         value: "1572864"
+      - key: MAX_AUDIO_BYTES
+        value: "2097152"
+      - key: ASR_BASE_URL
+        value: https://api.siliconflow.cn/v1
+      - key: ASR_MODEL
+        value: FunAudioLLM/SenseVoiceSmall
       - key: EVAL_SERVER_SAMPLE_SIZE
         value: "6"
       - key: DEEPSEEK_API_KEY
+        sync: false
+      - key: ASR_API_KEY
         sync: false
       - key: INGEST_TOKEN
         sync: false

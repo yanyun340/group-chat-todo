@@ -31,10 +31,14 @@ export function getConfig(overrides = {}) {
     deepseekApiKey: String(overrides.deepseekApiKey ?? process.env.DEEPSEEK_API_KEY ?? '').trim(),
     aiBaseUrl: String(overrides.aiBaseUrl ?? process.env.AI_BASE_URL ?? 'https://api.deepseek.com/v1').trim().replace(/\/+$/, ''),
     aiModel: String(overrides.aiModel ?? process.env.AI_MODEL ?? 'deepseek-flash').trim(),
+    asrApiKey: String(overrides.asrApiKey ?? process.env.ASR_API_KEY ?? '').trim(),
+    asrBaseUrl: String(overrides.asrBaseUrl ?? process.env.ASR_BASE_URL ?? 'https://api.siliconflow.cn/v1').trim().replace(/\/+$/, ''),
+    asrModel: String(overrides.asrModel ?? process.env.ASR_MODEL ?? 'FunAudioLLM/SenseVoiceSmall').trim(),
     dailyIpLimit: num(overrides.dailyIpLimit ?? process.env.DAILY_IP_LIMIT, 8),
     dailyGlobalLimit: num(overrides.dailyGlobalLimit ?? process.env.DAILY_GLOBAL_LIMIT, 100),
     maxTextChars: num(overrides.maxTextChars ?? process.env.MAX_TEXT_CHARS, 6000),
     maxImageBytes: num(overrides.maxImageBytes ?? process.env.MAX_IMAGE_BYTES, 1572864),
+    maxAudioBytes: num(overrides.maxAudioBytes ?? process.env.MAX_AUDIO_BYTES, 2 * 1024 * 1024),
     ingestToken: String(overrides.ingestToken ?? process.env.INGEST_TOKEN ?? '').trim(),
     trustProxy: overrides.trustProxy !== undefined
       ? Boolean(overrides.trustProxy)

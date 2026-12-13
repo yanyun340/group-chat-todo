@@ -701,6 +701,7 @@ export function initAI(ctx) {
       persistAIConfig();
       closeAIDialog();
       updateAIUI();
+      if (typeof ctx.onAIConfigChange === 'function') ctx.onAIConfigChange(aiConfig);
       if (!aiReady()) {
         setAINote('已保存，但没有填 API Key——AI 提取仍不可用，继续使用本地规则。', 'warn');
       } else if (dom.chatEl.value.trim()) {

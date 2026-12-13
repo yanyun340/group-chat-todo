@@ -638,7 +638,24 @@
 
       <div class="assistant-log" id="assistant-log" role="log" aria-live="polite"></div>
 
+      <p class="assistant-voice-status" id="assistant-voice-status" hidden role="status" aria-live="polite"></p>
+
       <form class="assistant-form" id="assistant-form">
+        <button
+          type="button"
+          class="assistant-voice-btn"
+          id="assistant-voice"
+          hidden
+          aria-label="语音输入"
+          aria-pressed="false"
+          title="点击开始语音输入"
+        >
+          <svg class="assistant-voice-btn__icon" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false">
+            <path d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M19 11a7 7 0 0 1-14 0M12 18v3M8 21h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span class="assistant-voice-btn__dot" aria-hidden="true"></span>
+        </button>
         <input
           type="text"
           id="assistant-input"

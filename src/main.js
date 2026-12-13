@@ -185,7 +185,9 @@ const dom = {
   assistantLogEl: document.getElementById('assistant-log'),
   assistantFormEl: document.getElementById('assistant-form'),
   assistantInputEl: document.getElementById('assistant-input'),
-  assistantSendBtn: document.getElementById('assistant-send')
+  assistantSendBtn: document.getElementById('assistant-send'),
+  assistantVoiceBtn: document.getElementById('assistant-voice'),
+  assistantVoiceStatusEl: document.getElementById('assistant-voice-status')
 };
 
 const state = createAppState();
@@ -425,7 +427,7 @@ dom.evalOpenAiBtn?.addEventListener('click', () => {
   dom.aiCancelBtn?.click();
   evalCtrl.open();
 });
-initAssistant({
+const assistantCtrl = initAssistant({
   state,
   dom,
   getCustomAI,
@@ -500,6 +502,7 @@ initAssistant({
   },
   announce
 });
+ctx.onAIConfigChange = () => assistantCtrl.refreshVoiceAvailability();
 
 impl.doExtract = async function doExtract() {
   if (state.selectMode) ctx.exitSelectMode();
@@ -560,7 +563,9 @@ aiCtrl.updateAIUI();
 reserveScrollbarGutter();
 
 // 异步与轻量 Node.js 后端对齐（离线或静态模式自动静默忽略）
-aiCtrl.probeServerHealth();
+aiCtrl.probeServerHealth().then(() => {
+  assistantCtrl.refreshVoiceAvailability();
+});
 persistence.hydrateFromServer(() => {
   ctx.renderGroups();
   ctx.renderAll();
