@@ -15,7 +15,7 @@
 | **M3** | 多模态群聊截图识别（`deepseek-flash` Vision `Ctrl+V`/拖拽）+ `.txt`/`.json` 文件拖入 | 12/11 – 12/12 | `server/vision.js`, `src/ui/ingest.js`, `tests/vision.test.js` | `done` | 会话 A |
 | **M4** | 日程闭环：`.ics` 导出 + 冲突扎堆提醒 + 一键行动简报 Markdown + `POST /api/ingest` Webhook | 12/13 – 12/14 | `server/ics.js`, `server/digest.js`, `src/ui/calendar.js`, `tests/server-api.test.js` | `done` | 会话 B |
 | **M5** | 自然语言日程助手 + 轻量 MCP Server（`server/mcp.js`）+ 规则 vs AI 自动化评测面板 | 12/15 – 12/17 | `server/assistant.js`, `server/mcp.js`, `server/eval.js`, `eval/benchmark.json`, `src/ui/assistant.js`, `src/ui/eval.js`, `tests/mcp.test.js` | `done` | 会话 C |
-| **Phase 2** | 云端部署（Render，10 元封顶子 Key + 限流 + 多访客隔离）+ Editorial UI / PWA / PiP 悬浮窗 + `README.md` + 3 条 v2 Prompt 链 + 11 页 PDF | 12/18 – 12/22 | `render.yaml`, `manifest.json`, `sw.js`, `src/ui/floating.js`, `README.md`, `docs/prompt-log/*`, `submission/*` | `done` | `2946205` / `c78f0cd` / `f9b6df5` / `8fc9ca8` |
+| **Phase 2** | 云端部署（Render，10 元封顶子 Key + 限流 + 多访客隔离）+ Editorial UI / 墨夜三主题 / 语音 ASR / PWA / PiP + 全栈深度除虫 + 群聊变更检测 + 可控 Action Agent + 40 样本消融评测 + 9 条 Prompt 链 + PDF 重建 | 12/18 – 12/22 | `render.yaml`, `manifest.json`, `sw.js`, `server/*`, `src/*`, `eval/benchmark.json`, `scripts/run-eval.mjs`, `README.md`, `docs/prompt-log/*`, `submission/*` | `done` | `2946205` → `9b40d4a` |
 | **Phase 3** | 录剪 5–8 分钟 1080p 演示视频（含 ≥2 分钟真实 AI 协同录屏）+ 全量终验 + 提前 1 天提交 | 12/23 – 12/26 | 视频成片与提交包 | `pending` | — |
 
 > **状态约定**：`pending`（待开始） / `in_progress`（进行中，必须写明当前会话标识防止重复开发） / `blocked`（阻塞，需在交接日志说明原因） / `done`（已完成并通过验证）。
@@ -89,9 +89,10 @@
 | `/api/workspaces` | `GET` | `{ revision, updatedAt, activeGroupId, groups: GroupWorkspace[], items: TodoItem[] }` |
 | `/api/workspaces` | `PUT` | 携带 `baseRevision`/`syncedAt`/`deletedIds` 同步保存到 `data/store.json`，若服务端已被 `/api/ingest` 或 `/api/mcp` 推进版本则自动无损合并外部新条目 |
 | `/api/ai/test` | `POST` | 请求 `{ customAI }`；服务端代理测试自定义模型连通性（含 SSRF 校验，绝不借用服务端 Key） |
-| `/api/extract/stream` | `POST` (SSE) | 请求 `{ text, groupId, customAI? }`；SSE 事件：`step` / `thought` / `item` / `hallucination` / `done` / `fallback` |
+| `/api/extract/stream` | `POST` (SSE) | 请求 `{ text, groupId, existingItems?, customAI? }`；SSE 事件：`step` / `thought` / `item` / `changes` / `hallucination` / `done` / `fallback` |
 | `/api/extract/vision` | `POST` (SSE) | 请求 `{ imageDataUrl, groupId, customAI? }`；走 `deepseek-flash` 识图并输出同格式 SSE |
-| `/api/assistant/chat` | `POST` (SSE) | 请求 `{ message, groupId?, history?, customAI? }`；推送 `delta` / `refs` / `done` |
+| `/api/assistant/chat` | `POST` (SSE) | 请求 `{ message, groupId?, items?, groups?, history?, customAI? }`；推送 `delta` / `refs` / `drafts` / `actions` / `done` |
+| `/api/assistant/transcribe` | `POST` | 请求 `{ audioBase64, mimeType, customAI? }`；云端 ASR（硅基流动 SenseVoiceSmall / OpenAI Whisper）语音转写 |
 | `/api/digest` | `POST` | 请求 `{ scope: "today"|"week"|"all", groupId? }`；返回 `{ markdown, stats }` |
 | `/api/export/ics` | `POST` | 请求 `{ itemIds?, groupId? }`；返回 `text/calendar; charset=utf-8` 附件 |
 | `/api/ingest` | `POST` | Header `Authorization: Bearer <INGEST_TOKEN>`（本地可免）；Body `{ text, groupId?, source? }`；入库并返回提取摘要 |
@@ -152,61 +153,57 @@ group-chat-todo/
 ├── sample-chat.txt             # 合成群聊样本
 ├── PRD.md                      # 需求边界与验收标准（v2）
 ├── AGENTS.md                   # AI 协作者规则
-├── src/                        # 前端原生 ES Modules（拆自原 3469 行 app.js）
-│   ├── main.js                 # 应用启动与事件装配
+├── src/                        # 前端原生 ES Modules（22 个模块，零构建）
+│   ├── main.js                 # 应用启动、事件装配与 3 群动态演示包装载
 │   ├── rules/
-│   │   ├── constants.js        # 词表、正则、标签规则
-│   │   ├── dates.js            # 日期解析与锚定
-│   │   ├── extractor.js        # 行解析、拆条、规则提取
+│   │   ├── constants.js        # 词表、正则、标签规则与多服务商 AI 预设
+│   │   ├── dates.js            # 日期解析与锚定（支持闰年/时刻区间排除）
+│   │   ├── extractor.js        # 行解析、拆条、规则提取与整行级防注入
+│   │   ├── changes.js          # 群聊延期/改期/取消状态演化检测
+│   │   ├── demo-pack.js        # 3 群 9 条纯合成动态演示包
+│   │   ├── normalizer.js       # 前后端唯一字段白名单与长度清洗源
 │   │   ├── prompts.js          # 前后端共享提取 Prompt 唯一源
-│   │   └── evidence.js         # 逐字原文证据校验与幻觉拦截（前后端共用）
+│   │   └── evidence.js         # 逐字原文证据校验、幻觉与注入拦截（前后端共用）
 │   ├── store/
-│   │   └── state.js            # 多群状态管理、X-Workspace-Id 透传、服务端同步与 localStorage 兜底
+│   │   └── state.js            # 多群状态管理、X-Workspace-Id 透传、防脑裂版本合并与 localStorage 兜底
 │   ├── ai/
 │   │   └── client.js           # SSE 流式消费、自定义模型配置与直连回退
 │   └── ui/
-│       ├── list.js             # 待办台、多选、拖拽排序、垃圾桶与撤销
-│       ├── detail.js           # 解析面板、高亮、打开原文、排期与转正
-│       ├── calendar.js         # 月历、冲突提醒、手动添加、.ics 导出与行动简报
+│       ├── list.js             # 待办台、统计卡快捷筛选、关键词搜索、多选、拖拽与撤销
+│       ├── detail.js           # 解析面板、就地改标题保原文、高亮、排期与转正
+│       ├── calendar.js         # 月历、冲突提醒与「✦ 助手错峰」、.ics 导出与行动简报
+│       ├── changes.js          # 群聊变更提醒卡片（Human-in-the-Loop 一键确认）
 │       ├── groups.js           # 多群空间切换、新建/重命名/删除群聊
 │       ├── floating.js         # Document PiP 今明待办置顶悬浮窗（与主页面双向同步）
 │       ├── pipeline.js         # 三步流式 Agent 进度与思考可视化卡片
-│       ├── ingest.js           # 截图 Ctrl+V 压缩粘贴与 .txt/.json 拖入
-│       ├── assistant.js        # 自然语言日程助手抽屉
-│       ├── eval.js             # 规则 vs AI 评测对比面板
-│       └── theme.js            # 双主题圆形展开与开屏控制
-├── server/                     # 零外部依赖 Node.js 后端（12 个模块）
+│       ├── ingest.js           # 截图 Ctrl+V 压缩、Canvas 合成「试例图」与 .txt/.json 拖入
+│       ├── assistant.js        # 双轨语音可控 Action Agent 抽屉（新建/完成/改期/转正卡片）
+│       ├── eval.js             # 40 样本 10 场景规则 vs AI 评测与 3 路消融面板
+│       └── theme.js            # 纸白 / 牛皮纸 / 墨夜三主题切换与开屏控制
+├── server/                     # 零外部依赖 Node.js 后端（13 个模块）
 │   ├── index.js                # HTTP 静态托管 + API 路由 + 公网多访客隔离
 │   ├── env.js                  # 零依赖 .env 解析与配置加载
-│   ├── llm.js                  # 统一上游模型网关、密钥隔离与 SSRF 防护
-│   ├── storage.js              # 多群 JSON 持久化（串行事务锁 + flush）
+│   ├── llm.js                  # 统一上游模型网关、密钥隔离、IPv6 全段 SSRF 与 DNS 防护
+│   ├── storage.js              # 多群 JSON 持久化（串行事务锁 + 单次损坏备份）
 │   ├── ratelimit.js            # 单 IP / 全局每日额度熔断
-│   ├── agent.js                # 三步流式 Agent 编排
+│   ├── agent.js                # 三步流式 Agent 编排 + 变更事件推送 + 防注入清洗
 │   ├── vision.js               # deepseek-flash 多模态识图
-│   ├── assistant.js            # 自然语言日程助手
+│   ├── asr.js                  # 云端 ASR 语音转写服务（SenseVoiceSmall / Whisper）
+│   ├── assistant.js            # 可控日程 Action Agent（[[TODO_ACTIONS]] + 离线错峰）
 │   ├── ics.js                  # RFC 5545 .ics 生成器
 │   ├── digest.js               # 行动简报 Markdown 生成器
-│   ├── eval.js                 # 评测运行器
+│   ├── eval.js                 # 40 样本 10 场景评测与 3 路消融运行器
 │   └── mcp.js                  # 轻量 JSON-RPC 2.0 MCP Server
-├── manifest.json / sw.js       # 零依赖 PWA 桌面独立窗口清单与离线预缓存 Service Worker
+├── scripts/run-eval.mjs        # 离线基准评测与 3 路消融 CLI（npm run eval:benchmark）
+├── manifest.json / sw.js       # 零依赖 PWA 桌面独立窗口清单与离线预缓存 Service Worker（v14）
 ├── icons/                      # 品牌应用图标（SVG / 192px / 512px）
 ├── render.yaml                 # Render 一键部署配置
 ├── eval/
-│   └── benchmark.json          # 36 条纯合成标注评测集（9 大场景）
-├── tests/                      # 52 项 node --test 自动化测试套件（10 个测试文件）
-│   ├── rules.test.js
-│   ├── evidence.test.js
-│   ├── agent.test.js
-│   ├── vision.test.js
-│   ├── ics-digest.test.js
-│   ├── eval.test.js
-│   ├── floating.test.js
-│   ├── audit-fixes.test.js
-│   ├── server-api.test.js
-│   └── mcp.test.js
+│   └── benchmark.json          # 40 条纯合成标注评测集（10 大场景，含防提示词注入）
+├── tests/                      # 93 项 node --test 自动化测试套件（14 个测试文件）
 └── docs/
     ├── V2-PLAN.md              # 本文件（多会话共享活文档）
-    └── prompt-log/             # 省赛 4 条 + 国赛新增 3+ 条完整 Prompt 链
+    └── prompt-log/             # 省赛 4 条 + 国赛新增 5 条（共 9 条）完整 Prompt 链
 ```
 
 ---
@@ -238,3 +235,4 @@ group-chat-todo/
 | 2026-12-06 19:46 | Phase 2A 云端部署与公网实测 | 新增 `render.yaml` 部署至 `https://group-chat-todo.onrender.com`（Singapore 节点 + Node 22 + `TRUST_PROXY=1` + `deepseek-flash` + `INGEST_TOKEN`），公网 HTTPS 实测 6/6 全通：`/api/health`、`POST /api/ingest` 未授权 HTTP 401 拦截、三步流式思考提取、多模态微信截图 Vision 识图、日程助手流式问答与超限平滑降级 | **Phase 2A 完成**，下一步进入 **Phase 2B（更新 `README.md`、沉淀 Prompt 链、跑真实规则 vs AI 全量评测数据、升级 ≤30 页 PDF 文档）** | `2946205` |
 | 2026-12-06 19:59 | Phase 2B 文档与 PDF 交付 | 优化 `src/ui/assistant.js` 气泡安全富文本渲染；全面升级 `README.md` 为国赛 v2 10 分钟复现指南并更新 `demo.png`；沉淀 3 条国赛 v2 完整 Prompt 链（`05`–`07`，合计 7 条）；升级 `submission/作品介绍文档.html` 并嵌入 8 张 v2 实测截图，生成 11 页 `submission/话里有事-作品介绍文档.pdf`（3,931 KB），经 `pymupdf` 逐页抽查修复架构图与截图裁切；`npm test` 42/42 全通 | **Phase 2B 完成**，继续补充 Editorial UI、PWA 与桌面悬浮窗 | `c78f0cd` |
 | 2026-12-07 21:20 | 二次全栈集成与安全深度审核加固 | 针对首次审核后 14 个新提交完成 P0–P3 清零：① `POST /api/mcp` 接入 `X-Workspace-Id` 访客隔离与全局空间 `INGEST_TOKEN` 鉴权 + `maxTextChars` 校验；② `getClientIp` 按边缘头与 `TRUST_PROXY_HOPS` 防 XFF 首段伪造；③ `pruneWorkspaceFilesIfNeeded` 串行化并配合 `storage.flush()` 消除并发竞态；④ 导出并全量透传前端 `X-Workspace-Id` 至 `/api/export/ics`、`/api/digest`、`/api/assistant/chat`；⑤ 统一 `focusItem` 修复 Document PiP 悬浮窗跨群串写原文、双向勾选同步与跨零点刷新；⑥ `sw.js` 升级 `v3` 全量预缓存 18 个 `src/` 模块并支持 `/?source=pwa` 离线导航回退，`manifest.json` 拆分 `any`/`maskable`；同步 `README.md`、`docs/V2-PLAN.md` 与 `.gitignore`，`npm test` 增至 **52/52 全通** | **二次全栈审核与加固完成**，进入 **Phase 3（录剪 5–8 分钟 1080p 演示视频并终验提交）** | `4388ec9` / `2fbd0ce` / `e1a2045` |
+| 2026-12-13 17:15 | 国赛冲刺全面升级与冷启动三轮盲审收官 | ① 后端/规则/前端历史 P0–P2 Bug 清零（含 IPv6 8×16-bit 全段 SSRF & DNS 防护、反代伪造头、单次损坏备份、8 项日期边界与时刻区间排除、墨夜主题对比度与 390px 0px 溢出）；② 新增群聊延期/改期/取消状态演化检测（`src/rules/changes.js` + `src/ui/changes.js` + SSE `event: changes`）；③ 语音日程助手升级为可控 Action Agent（`create`/`complete`/`reschedule`/`promote` 确认卡片 + 局部 DOM 刷新）并联动日历 **`✦ 助手错峰`**；④ 新增 3 群 9 条动态「多群演示包」、Canvas 合成「试例图」、统计卡快捷筛选、列表关键词搜索与详情就地改标题保原文；⑤ 评测集扩展至 **40 条 10 类**（新增 4 条防注入对抗 + 严格全对口径 + 三道防注入闭环 + `scripts/run-eval.mjs` 3 路消融 CLI）；⑥ 经冷启动独立只读子智能体全栈盲审，修复 Split-Brain 覆写、RFC 8215 NAT64、MCP 防误删访客文件、Vision 严格模式变量与 4 处次级 UI 时间戳遗漏；⑦ 完成 14/14 真机无头 Chromium 三主题/390px 移动端 E2E（0 报错）、93/93 自动化测试、新增 Prompt 链 `08`/`09`（共 9 条）并同步文档与重建 PDF | **国赛软件与书面文档交付就绪**，剩余 **Phase 3（录剪 5–8 分钟 1080p 演示视频与打包提交）** | `1cf2443` → `9b40d4a` |
