@@ -9,10 +9,11 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <title>话里有事 · 群聊待办提取器</title>
   <script>
-    // 在样式生效前落主题，避免刷新时先闪一下纸白再变牛皮纸。
+    // 在样式生效前落主题，避免刷新时闪白。
     try {
-      if (localStorage.getItem('group-chat-todo:theme') === 'kraft') {
-        document.documentElement.setAttribute('data-theme', 'kraft');
+      var savedTheme = localStorage.getItem('group-chat-todo:theme');
+      if (savedTheme === 'kraft' || savedTheme === 'ink') {
+        document.documentElement.setAttribute('data-theme', savedTheme);
       }
     } catch (e) { /* 隐私模式忽略 */ }
 
@@ -104,9 +105,9 @@
           <span class="topbar__btn-icon" aria-hidden="true">⇅</span>
           <span>备份</span>
         </button>
-        <button type="button" id="theme-toggle" class="theme-toggle" aria-pressed="false" title="切换纸白 / 牛皮纸主题">
+        <button type="button" id="theme-toggle" class="theme-toggle" title="切换主题（纸白 / 牛皮纸 / 墨夜）">
           <span class="theme-toggle__swatch" aria-hidden="true"></span>
-          <span>牛皮纸</span>
+          <span data-theme-label>纸白</span>
         </button>
       </span>
     </span>

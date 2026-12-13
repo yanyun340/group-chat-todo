@@ -145,9 +145,10 @@
   --ease-flip-out: cubic-bezier(0.11, 0, 0.5, 0);
   --ease-flip-in: cubic-bezier(0.5, 1, 0.89, 0.67);
 
-  /* 主题切换按钮上的双色小方块：纸白 / 牛皮纸，不随当前主题变 */
+  /* 主题切换按钮上的主题色小方块（随当前主题变化） */
   --theme-swatch-a: #F4EFE6;
   --theme-swatch-b: #D8C7A6;
+  --theme-swatch-cur: #F4EFE6;
 }
 
 /* ============================================================
@@ -205,6 +206,81 @@
   --load-1: #E3D3B2;
   --load-2: #DCC79C;
   --load-3: #D1B77F;
+
+  --theme-swatch-cur: #D8C7A6;
+}
+
+/* ============================================================
+   主题：墨夜（暖炭黑纸感深色主题）
+   只重映射语义层，组件规则不动；适配深色浏览器与悬浮窗顶栏。
+   ============================================================ */
+:root[data-theme="ink"] {
+  color-scheme: dark;
+
+  --ink-rgb: 237, 230, 218;          /* #EDE6DA 象牙暖白文字 */
+  --white-rgb: 23, 22, 20;           /* #171614 反色块上的深炭文字 */
+
+  --surface: #171614;                /* 暖炭黑纸底 */
+  --surface-card: #211F1C;           /* 深炭卡纸 */
+  --surface-sunken: #2B2824;         /* 凹陷面 / 周末 / 次级底 */
+  --surface-field: #1B1917;
+  --surface-field-focus: #26231F;
+  --surface-strong: #EDE6DA;         /* 主按钮 / 选中标签：暖象牙反色块 */
+  --surface-on-strong: #26231F;
+
+  --text: #EDE6DA;
+  --text-muted: #A9A091;
+  --text-on-strong: #171614;
+  --text-on-strong-muted: #524B41;
+
+  --border: #5E574D;                 /* 暖炭描边，克制不刺眼 */
+  --border-soft: rgba(237, 230, 218, 0.16);
+  --border-on-strong: #171614;
+  --hairline-on-strong: rgba(23, 22, 20, 0.35);
+
+  --accent: #82A6F2;                 /* 星夜蓝 */
+  --accent-2: #4A3C1E;               /* 深琥珀卡纸底：配暖白字 8.4:1 */
+  --accent-2-soft: #322A1B;
+  --accent-3: #DF7D69;               /* 暖陶红 */
+  --focus-ring: var(--accent);
+
+  --danger: #F07E6E;                 /* 柔和警示红 */
+  --warn: #E8A84C;                   /* 暖琥珀提醒 */
+  --success: #6CC292;                /* 青灰绿 */
+  --notice: #EB935E;
+
+  --status-todo: #2A4A3A;            /* 深青绿 chip 底：暖白字 7.6:1 */
+  --status-todo-marker: #6CC292;     /* 左侧状态条 / 数据条：亮青绿 */
+  --status-todo-on-strong: #2E6B45;
+  --status-confirm: #52301C;         /* 深暖橙 chip 底：暖白字 8.5:1 */
+  --status-confirm-on-strong: #A84114;
+  --status-done: rgba(237, 230, 218, 0.22);
+  --status-done-on-strong: #6B6358;
+  --status-overdue: #F07E6E;
+  --status-overdue-surface: #33211E;
+  --status-overdue-on-strong: #9E2718;
+  --status-overdue-marker-on-strong: #C33523;
+  --status-weekend: #DF7D69;
+  --control-checked: #5FA882;
+
+  --selected-surface: var(--surface-strong);
+  --selected-text: var(--text-on-strong);
+  --selected-muted: var(--text-on-strong-muted);
+  --selected-accent: #DFB958;
+
+  --open-surface: #252B38;           /* 深靛青打开态 */
+  --open-muted: #A9B5CC;
+  --open-accent: var(--accent);
+
+  --data-1: #82A6F2;
+  --data-2: #DF7D69;
+  --data-3: #6CC292;
+
+  --load-1: #26231C;
+  --load-2: #312B1E;
+  --load-3: #3E341F;
+
+  --theme-swatch-cur: #171614;
 }
 
 * { box-sizing: border-box; }
@@ -322,7 +398,7 @@ body {
   height: 11px;
   border: 1px solid var(--border);
   border-radius: 2px;
-  background: linear-gradient(90deg, var(--theme-swatch-a) 50%, var(--theme-swatch-b) 50%);
+  background: var(--theme-swatch-cur);
 }
 @media (hover: hover) and (pointer: fine) {
   .theme-toggle:hover,
@@ -359,8 +435,14 @@ body {
 
 /* 拖拽点阵在牛皮纸上 0.3 低于 3:1；hover 仍保持更实的 0.7。 */
 :root[data-theme="kraft"] .drag { opacity: 0.55; }
+:root[data-theme="ink"] .drag { opacity: 0.55; }
+:root[data-theme="ink"] .dialog__backdrop,
+:root[data-theme="ink"] .assistant-drawer__backdrop {
+  background: rgba(10, 9, 8, 0.64);
+}
 @media (hover: hover) and (pointer: fine) {
-  :root[data-theme="kraft"] .drag:hover { opacity: 0.7; }
+  :root[data-theme="kraft"] .drag:hover,
+  :root[data-theme="ink"] .drag:hover { opacity: 0.8; }
 }
 
 /* ---- 主容器：左右留白故意不相等 ---- */
@@ -3691,13 +3773,16 @@ html.intro-force .intro { display: grid; }
 .pip-head__tools {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  gap: 5px;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
 .pip-badge {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   padding: 2px 7px;
   font-size: 11.5px;
   font-weight: 700;
@@ -3710,7 +3795,9 @@ html.intro-force .intro { display: grid; }
 .pip-pill {
   appearance: none;
   -webkit-appearance: none;
-  padding: 2px 8px;
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 2px 7px;
   font-family: var(--mono);
   font-size: 11.5px;
   line-height: 1.45;
@@ -3721,6 +3808,14 @@ html.intro-force .intro { display: grid; }
   cursor: pointer;
   transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out),
               background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+.pip-pill[data-pip-action="scope"] {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pip-pill[aria-pressed="true"] {

@@ -183,8 +183,11 @@ export function initFloating(ctx) {
   function syncTheme() {
     if (!isOpen()) return;
     const theme = document.documentElement.getAttribute('data-theme');
-    if (theme === 'kraft') pipWin.document.documentElement.setAttribute('data-theme', 'kraft');
-    else pipWin.document.documentElement.removeAttribute('data-theme');
+    if (theme === 'kraft' || theme === 'ink') {
+      pipWin.document.documentElement.setAttribute('data-theme', theme);
+    } else {
+      pipWin.document.documentElement.removeAttribute('data-theme');
+    }
   }
 
   function injectStyles(win) {
@@ -195,8 +198,11 @@ export function initFloating(ctx) {
 
     // 首帧立刻同步主题属性与底色，避免窗口弹出瞬间闪纯白
     const theme = document.documentElement.getAttribute('data-theme');
-    if (theme === 'kraft') doc.documentElement.setAttribute('data-theme', 'kraft');
-    else doc.documentElement.removeAttribute('data-theme');
+    if (theme === 'kraft' || theme === 'ink') {
+      doc.documentElement.setAttribute('data-theme', theme);
+    } else {
+      doc.documentElement.removeAttribute('data-theme');
+    }
 
     copyStylesToDocument(doc, document);
   }
@@ -388,7 +394,7 @@ export function initFloating(ctx) {
       if (hasDocPiP) {
         try {
           win = await window.documentPictureInPicture.requestWindow({
-            width: 340,
+            width: 368,
             height: 460
           });
         } catch {
@@ -399,7 +405,7 @@ export function initFloating(ctx) {
 
       if (!win) {
         fallback = true;
-        win = window.open('', 'group-chat-todo-floating', 'popup,width=340,height=460');
+        win = window.open('', 'group-chat-todo-floating', 'popup,width=368,height=460');
         if (!win) {
           if (setHint) setHint('浏览器拦截了悬浮小窗，请允许本页弹出窗口后重试。', 'warn');
           syncButton();

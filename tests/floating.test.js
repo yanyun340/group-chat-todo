@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { selectUpcomingItems, applyFloatingItemAction, copyStylesToDocument } from '../src/ui/floating.js';
+import { nextThemeName } from '../src/ui/theme.js';
 import { getWorkspaceHeaders } from '../src/store/state.js';
 
 const SAMPLE = [
@@ -125,4 +126,11 @@ test('copyStylesToDocument 同步内联同源样式规则并仅对跨域样式�
   assert.match(appended[0].textContent, /\.pip-body/);
   assert.equal(appended[1].tag, 'link');
   assert.equal(appended[1].href, 'https://fonts.googleapis.com/css2?family=Noto');
+});
+
+test('nextThemeName 按 paper -> kraft -> ink -> paper 稳定循环切换', () => {
+  assert.equal(nextThemeName('paper'), 'kraft');
+  assert.equal(nextThemeName('kraft'), 'ink');
+  assert.equal(nextThemeName('ink'), 'paper');
+  assert.equal(nextThemeName('unknown'), 'paper');
 });

@@ -31,7 +31,7 @@
     'uniform vec2 u_res;',
     'uniform float u_time;',
     'uniform vec2 u_mouse;',
-    'uniform float u_theme;',       // 0 = 纸白，1 = 牛皮纸
+    'uniform float u_theme;',       // 0 = 纸白，1 = 牛皮纸，2 = 墨夜
     'float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}',
     'float noise(vec2 p){',
     '  vec2 i=floor(p),f=fract(p);',
@@ -43,22 +43,25 @@
     '  vec2 uv=gl_FragCoord.xy/u_res.xy;',
     '  vec2 p=vec2(uv.x*u_res.x/u_res.y,uv.y);',
     '  float t=u_time*0.06;',           // 极慢漂移
-    '  vec3 paper=mix(vec3(0.957,0.937,0.902),vec3(0.847,0.780,0.651),u_theme);', // 暖纸 #F4EFE6 → 牛皮纸 #D8C7A6
-    '  vec3 c1=mix(vec3(0.851,0.714,0.290),vec3(0.780,0.604,0.180),u_theme);',    // 芥末黄 → 赭黄
-    '  vec3 c2=mix(vec3(0.231,0.298,0.620),vec3(0.184,0.290,0.549),u_theme);',    // 靛蓝 → 深靛蓝
-    '  vec3 c3=mix(vec3(0.796,0.431,0.369),vec3(0.659,0.271,0.184),u_theme);',    // 陶土 → 砖红
-    '  vec3 c4=mix(vec3(0.455,0.698,0.576),vec3(0.369,0.549,0.388),u_theme);',    // 灰绿 → 鼠尾草绿
+    '  float k=clamp(u_theme,0.,1.);',
+    '  float dk=clamp(u_theme-1.,0.,1.);',
+    '  vec3 paper=mix(mix(vec3(0.957,0.937,0.902),vec3(0.847,0.780,0.651),k),vec3(0.090,0.086,0.078),dk);',
+    '  vec3 c1=mix(mix(vec3(0.851,0.714,0.290),vec3(0.780,0.604,0.180),k),vec3(0.560,0.440,0.180),dk);',
+    '  vec3 c2=mix(mix(vec3(0.231,0.298,0.620),vec3(0.184,0.290,0.549),k),vec3(0.220,0.320,0.580),dk);',
+    '  vec3 c3=mix(mix(vec3(0.796,0.431,0.369),vec3(0.659,0.271,0.184),k),vec3(0.540,0.260,0.210),dk);',
+    '  vec3 c4=mix(mix(vec3(0.455,0.698,0.576),vec3(0.369,0.549,0.388),k),vec3(0.220,0.420,0.330),dk);',
+    '  float glow=mix(1.0,0.58,dk);',   // 墨夜模式压低晕染强度，深底保持沉静护眼
     '  vec3 col=paper;',
     '  float d;vec2 q;',
-    '  q=p+vec2(sin(t*1.2),cos(t*.9))*.5;d=length(q-vec2(.30,.35));col=mix(col,c1,smoothstep(.75,0.,d)*.22);',
-    '  q=p+vec2(cos(t),sin(t*1.3))*.6;d=length(q-vec2(1.35,.70));col=mix(col,c2,smoothstep(.85,0.,d)*.18);',
-    '  q=p+vec2(sin(t*.8),cos(t*1.1))*.5;d=length(q-vec2(.90,1.30));col=mix(col,c3,smoothstep(.80,0.,d)*.16);',
-    '  q=p+vec2(cos(t*1.2),sin(t*.7))*.55;d=length(q-vec2(1.60,.20));col=mix(col,c4,smoothstep(.70,0.,d)*.18);',
+    '  q=p+vec2(sin(t*1.2),cos(t*.9))*.5;d=length(q-vec2(.30,.35));col=mix(col,c1,smoothstep(.75,0.,d)*.22*glow);',
+    '  q=p+vec2(cos(t),sin(t*1.3))*.6;d=length(q-vec2(1.35,.70));col=mix(col,c2,smoothstep(.85,0.,d)*.18*glow);',
+    '  q=p+vec2(sin(t*.8),cos(t*1.1))*.5;d=length(q-vec2(.90,1.30));col=mix(col,c3,smoothstep(.80,0.,d)*.16*glow);',
+    '  q=p+vec2(cos(t*1.2),sin(t*.7))*.55;d=length(q-vec2(1.60,.20));col=mix(col,c4,smoothstep(.70,0.,d)*.18*glow);',
     '  vec2 m=vec2(u_mouse.x*u_res.x/u_res.y,u_mouse.y);',
     '  float dm=length(p-m);',
-    '  col=mix(col,c1,smoothstep(.7,0.,dm)*.28);',   // 鼠标附近芥末黄微光
+    '  col=mix(col,c1,smoothstep(.7,0.,dm)*.28*glow);',   // 鼠标附近琥珀微光
     '  float n=noise(p*300.);',
-    '  col+=(n-.5)*.025;',              // 细纸噪点
+    '  col+=(n-.5)*mix(.025,.018,dk);',  // 细纸噪点
     '  gl_FragColor=vec4(col,1.);',
     '}'
   ].join('\n');
@@ -113,7 +116,8 @@
     gl.uniform2f(uRes, canvas.width, canvas.height);
     gl.uniform1f(uTime, time);
     gl.uniform2f(uMouse, mouse[0], mouse[1]);
-    gl.uniform1f(uTheme, document.documentElement.getAttribute('data-theme') === 'kraft' ? 1 : 0);
+    var th = document.documentElement.getAttribute('data-theme');
+    gl.uniform1f(uTheme, th === 'ink' ? 2 : (th === 'kraft' ? 1 : 0));
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 

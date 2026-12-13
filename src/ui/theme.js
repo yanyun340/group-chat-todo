@@ -1,34 +1,47 @@
-// 双主题切换（纸白 / 牛皮纸圆形展开）与开屏动画控制
+// 三主题循环切换（纸白 → 牛皮纸 → 墨夜，带圆形展开动效）与开屏动画控制
 
 const THEME_KEY = 'group-chat-todo:theme';
-const THEME_META = { paper: '#F4EFE6', kraft: '#D8C7A6' };
+const THEME_ORDER = ['paper', 'kraft', 'ink'];
+const THEME_META = { paper: '#F4EFE6', kraft: '#D8C7A6', ink: '#171614' };
+const THEME_LABEL = { paper: '纸白', kraft: '牛皮纸', ink: '墨夜' };
+
+export function nextThemeName(current) {
+  const idx = THEME_ORDER.indexOf(current);
+  return THEME_ORDER[(idx + 1) % THEME_ORDER.length];
+}
 
 export function initTheme(themeToggleBtn) {
   const themeMetaEl = document.querySelector('meta[name="theme-color"]');
+  const labelEl = themeToggleBtn ? themeToggleBtn.querySelector('[data-theme-label]') : null;
 
   function currentTheme() {
-    return document.documentElement.getAttribute('data-theme') === 'kraft' ? 'kraft' : 'paper';
+    const attr = document.documentElement.getAttribute('data-theme');
+    return THEME_ORDER.includes(attr) ? attr : 'paper';
   }
 
   function reflectTheme(theme) {
-    const kraft = theme === 'kraft';
+    const next = nextThemeName(theme);
     if (themeToggleBtn) {
-      themeToggleBtn.setAttribute('aria-pressed', kraft ? 'true' : 'false');
-      themeToggleBtn.setAttribute('title', kraft ? '切换到纸白主题' : '切换到牛皮纸主题');
+      if (labelEl) labelEl.textContent = THEME_LABEL[theme] || '纸白';
+      themeToggleBtn.setAttribute('title', `当前：${THEME_LABEL[theme]}，点击切换到${THEME_LABEL[next]}主题`);
+      themeToggleBtn.setAttribute('aria-label', `当前主题：${THEME_LABEL[theme]}，点击切换到${THEME_LABEL[next]}`);
     }
-    if (themeMetaEl) themeMetaEl.setAttribute('content', THEME_META[theme]);
+    if (themeMetaEl) themeMetaEl.setAttribute('content', THEME_META[theme] || THEME_META.paper);
   }
 
   function applyTheme(theme) {
-    if (theme === 'kraft') document.documentElement.setAttribute('data-theme', 'kraft');
-    else document.documentElement.removeAttribute('data-theme');
+    if (theme === 'kraft' || theme === 'ink') {
+      document.documentElement.setAttribute('data-theme', theme);
+    } else {
+      document.documentElement.removeAttribute('data-theme');
+    }
     reflectTheme(theme);
     try { localStorage.setItem(THEME_KEY, theme); } catch { /* 隐私模式忽略 */ }
     document.dispatchEvent(new CustomEvent('themechange', { detail: { theme } }));
   }
 
   function toggleTheme(e) {
-    const next = currentTheme() === 'kraft' ? 'paper' : 'kraft';
+    const next = nextThemeName(currentTheme());
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (!document.startViewTransition || reduce) {
