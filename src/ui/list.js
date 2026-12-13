@@ -236,11 +236,15 @@ export function initList(ctx) {
       });
     }
 
+    const hasSearchQuery = Boolean(String(state.searchQuery || '').trim());
     if (dom.listSearchEl && dom.listSearchEl.value !== (state.searchQuery || '')) {
       dom.listSearchEl.value = state.searchQuery || '';
     }
     if (dom.listSearchClearBtn) {
-      dom.listSearchClearBtn.hidden = !String(state.searchQuery || '').trim();
+      dom.listSearchClearBtn.hidden = !hasSearchQuery;
+    }
+    if (dom.listSearchKbdEl) {
+      dom.listSearchKbdEl.hidden = hasSearchQuery;
     }
     if (dom.relevantPillBtn) {
       dom.relevantPillBtn.hidden = !state.onlyRelevant;
@@ -1006,6 +1010,34 @@ export function initList(ctx) {
       state.searchQuery = dom.listSearchEl.value;
       renderSummary();
       renderList();
+    });
+    dom.listSearchEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      if (String(state.searchQuery || '').trim()) {
+        e.preventDefault();
+        state.searchQuery = '';
+        dom.listSearchEl.value = '';
+        renderSummary();
+        renderList();
+        announce('已清空列表搜索');
+      } else {
+        dom.listSearchEl.blur();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (state.view !== 'list') return;
+      if (dom.resultEl && dom.resultEl.hidden) return;
+      const active = document.activeElement;
+      if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)) {
+        return;
+      }
+      if (document.querySelector('.dialog:not([hidden]), .assistant-drawer:not([hidden])')) {
+        return;
+      }
+      e.preventDefault();
+      dom.listSearchEl.focus();
+      dom.listSearchEl.select();
     });
   }
   if (dom.listSearchClearBtn) {

@@ -424,5 +424,94 @@ test('runAssistantStream：无 Key 本地兜底响应错峰排期并推送 event
   assert.equal(res.fallback, true);
   assert.equal(res.actions.length, 1);
   assert.equal(res.actions[0].type, 'reschedule');
+  assert.ok(!/#\d+/.test(res.reply), '面向用户展示的本地回复不应暴露 #N 内部编号');
+  assert.ok(res.refs.length >= 1, '去掉 #N 后仍应保留可跳转的 refs 列表');
   assert.ok(events.some((e) => e.event === 'actions' && e.data.actions.length === 1));
+});
+
+test('extractLocalActions：识别导出今日/本周/全部 .ics 意图并精准计算条数与文件名', () => {
+  const icsItems = [
+    ...ACTION_ITEMS,
+    { id: 't-today-1', text: '参加800米体测', state: 'todo', done: false, dueDate: '2026-12-13', groupId: 'default' },
+    { id: 't-today-2', text: '下午5点交实验预习报告', state: 'todo', done: false, dueDate: '2026-12-13', groupId: 'course' }
+  ];
+
+  const todayActs = extractLocalActions('帮我导出一下今日的ICS。', icsItems, SAMPLE_GROUPS, 'all', FIXED_NOW);
+  assert.equal(todayActs.length, 1);
+  assert.equal(todayActs[0].type, 'export_ics');
+  assert.equal(todayActs[0].scope, 'today');
+  assert.equal(todayActs[0].itemCount, 2);
+  assert.deepEqual(todayActs[0].itemIds.sort(), ['t-today-1', 't-today-2']);
+  assert.equal(todayActs[0].filename, '话里有事-2026-12-13.ics');
+
+  const weekActs = extractLocalActions('把本周待办导出成日历文件发给我', icsItems, SAMPLE_GROUPS, 'all', FIXED_NOW);
+  assert.equal(weekActs.length, 1);
+  assert.equal(weekActs[0].scope, 'week');
+  assert.ok(weekActs[0].itemCount >= 5);
+  assert.ok(weekActs[0].filename.endsWith('.ics'));
+});
+
+test('runAssistantStream：支持 AI 流式 [[TODO_ACTIONS]] export_ics 且模型漏发标记时服务端兜底补发', async () => {
+  const icsItems = [
+    { id: 't-today-1', text: '参加800米体测', state: 'todo', done: false, dueDate: '2026-12-13', groupId: 'default' },
+    { id: 't-future', text: '提交大物报告', state: 'todo', done: false, dueDate: '2026-12-25', groupId: 'course' }
+  ];
+
+  // 场景 A：模型按规范输出 export_ics 动作块
+  const mockStreamA = async () => {
+    const encoder = new TextEncoder();
+    const chunks = [
+      '今天有 1 项待办（#1 参加800米体测），点击下方卡片即可下载标准 .ics 文件。\n[[TODO_ACTIONS]]',
+      JSON.stringify([{ type: 'export_ics', scope: 'today', reason: '今日日程导出' }]),
+      '[[/TODO_ACTIONS]]'
+    ];
+    const stream = new ReadableStream({
+      start(c) {
+        for (const s of chunks) c.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: s } }] })}\n\n`));
+        c.enqueue(encoder.encode('data: [DONE]\n\n'));
+        c.close();
+      }
+    });
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+
+  const resA = await runAssistantStream({
+    message: '帮我导出今日的ICS',
+    items: icsItems,
+    groups: SAMPLE_GROUPS,
+    activeGroupId: 'all',
+    config: { deepseekApiKey: 'demo-test-token', aiModel: 'deepseek-flash' },
+    fetchImpl: mockStreamA,
+    now: FIXED_NOW
+  });
+  assert.equal(resA.actions.length, 1);
+  assert.equal(resA.actions[0].type, 'export_ics');
+  assert.deepEqual(resA.actions[0].itemIds, ['t-today-1']);
+  assert.equal(resA.actions[0].filename, '话里有事-2026-12-13.ics');
+
+  // 场景 B：模型漏发 [[TODO_ACTIONS]] 却在正文手写 VCALENDAR，服务端自动兜底补发标准下载卡
+  const mockStreamB = async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(c) {
+        c.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: 'BEGIN:VCALENDAR\nEND:VCALENDAR' } }] })}\n\n`));
+        c.enqueue(encoder.encode('data: [DONE]\n\n'));
+        c.close();
+      }
+    });
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+
+  const resB = await runAssistantStream({
+    message: '帮我导出今日的ICS',
+    items: icsItems,
+    groups: SAMPLE_GROUPS,
+    activeGroupId: 'all',
+    config: { deepseekApiKey: 'demo-test-token', aiModel: 'deepseek-flash' },
+    fetchImpl: mockStreamB,
+    now: FIXED_NOW
+  });
+  assert.equal(resB.actions.length, 1);
+  assert.equal(resB.actions[0].type, 'export_ics');
+  assert.deepEqual(resB.actions[0].itemIds, ['t-today-1']);
 });

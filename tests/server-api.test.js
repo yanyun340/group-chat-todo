@@ -202,7 +202,7 @@ test('M5 路由集成：/api/eval/run、/api/assistant/chat (SSE) 与 /api/mcp (
     assert.equal(evalRes.status, 200);
     const evalJson = await evalRes.json();
     assert.equal(evalJson.ok, true);
-    assert.equal(evalJson.data.totalCases, 40);
+    assert.equal(evalJson.data.totalCases, 46);
     assert.ok(evalJson.data.ruleMetrics.f1 >= 0.7);
 
     // 2. POST /api/mcp (initialize + extract_from_text + generate_digest 联调 M4)

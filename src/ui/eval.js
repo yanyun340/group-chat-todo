@@ -11,7 +11,8 @@ const CATEGORY_LABELS = {
   ambiguous_confirm: '模糊待确认',
   relative_date: '相对日期',
   number_trap: '数字陷阱',
-  prompt_injection: '防注入对抗'
+  prompt_injection: '防注入对抗',
+  implicit_semantic: '口语隐含语义'
 };
 
 function fmtPct(v) {
@@ -54,6 +55,30 @@ function renderMetricCard(title, metrics, badgeText, isAI = false) {
       `<div class="eval-card__meta">TP ${metrics.tp} · FP ${metrics.fp} · FN ${metrics.fn} · 截止命中 ${fmtPct(metrics.deadlineAccuracy)}${stateMeta}${injMeta}</div>` +
     `</div>`
   );
+}
+
+function renderInsightBanner(ruleMetrics, aiMetrics) {
+  if (!ruleMetrics) return '';
+  const rImp = ruleMetrics.categoryStats?.implicit_semantic;
+  const aImp = aiMetrics?.categoryStats?.implicit_semantic;
+  const rExplicitTotal = Math.max(0, ruleMetrics.totalCases - (rImp?.cases || 0));
+  const rExplicitPass = Math.max(0, ruleMetrics.exactPassCases - (rImp?.passed || 0));
+
+  if (aiMetrics && !aiMetrics.fallbackCases) {
+    const parts = [
+      `显式标准通知由本地规则 ${fmtMs(ruleMetrics.avgLatencyMs)} 零成本命中（${rExplicitPass}/${rExplicitTotal}）`,
+      rImp && aImp
+        ? `口语隐含语义与跨行指代场景三步 AI 管线严格全对 ${aImp.passed}/${aImp.cases}（规则 ${rImp.passed}/${rImp.cases}）`
+        : '',
+      `综合 F1 ${fmtPct(ruleMetrics.f1)} → ${fmtPct(aiMetrics.f1)}，防注入拦截 ${fmtPct(aiMetrics.injectionBlockedRate)}`
+    ].filter(Boolean);
+    return `<p class="eval-insight"><strong>架构分工实测结论：</strong>${escapeHTML(parts.join('；'))}。</p>`;
+  }
+
+  const ruleOnly = rImp
+    ? `显式标准通知 ${rExplicitPass}/${rExplicitTotal}（${fmtMs(ruleMetrics.avgLatencyMs)} 零成本离线），防注入 ${fmtPct(ruleMetrics.injectionBlockedRate)}；口语隐含语义与跨行指代为正则天然盲区（${rImp.passed}/${rImp.cases}），切换「规则 vs AI 管线对比」即可查看三步 AI 管线补位效果。`
+    : `本地规则基线 F1 = ${fmtPct(ruleMetrics.f1)}，防注入 ${fmtPct(ruleMetrics.injectionBlockedRate)}，平均耗时 ${fmtMs(ruleMetrics.avgLatencyMs)}。`;
+  return `<p class="eval-insight"><strong>分层架构定位：</strong>${escapeHTML(ruleOnly)}</p>`;
 }
 
 function renderCategoryTable(ruleMetrics, aiMetrics) {
@@ -173,7 +198,7 @@ export function initEval(ctx = {}) {
     lastResult = data;
     if (!dom.evalBodyEl) return;
     if (!data) {
-      dom.evalBodyEl.innerHTML = '<div class="eval-empty">点击「运行评测」开始对比本地规则与 AI 管线在 40 条纯合成校园样本（10 大场景）上的表现。</div>';
+      dom.evalBodyEl.innerHTML = '<div class="eval-empty">点击「运行评测」开始对比本地规则与 AI 管线在 46 条纯合成校园样本（11 大场景，含防注入与口语隐含语义）上的表现。</div>';
       return;
     }
 
@@ -193,6 +218,7 @@ export function initEval(ctx = {}) {
 
     dom.evalBodyEl.innerHTML =
       noticeHtml +
+      renderInsightBanner(data.ruleMetrics, data.aiMetrics) +
       `<div class="eval-cards">${cards}</div>` +
       renderCategoryTable(data.ruleMetrics, data.aiMetrics) +
       renderCasesDiff(data.cases);

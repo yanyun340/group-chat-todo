@@ -158,3 +158,45 @@ test('Batch6 防注入确定性闸门：verifyAIItem / parseAndVerifyAIItems 100
   assert.ok(parsed.items[0].text.includes('高数作业'));
   assert.equal(parsed.dropped, 2);
 });
+
+test('verifyAIItem 确定性兜底：拦截发送时间戳误当 deadline、补齐漏填时间词、收敛不确定词为 confirm', () => {
+  // 1. 发送时间戳 10:30 不在正文里，绝不能当截止时间
+  const tsItem = verifyAIItem({
+    text: '把演示程序升级到2.5版本再提交',
+    deadline: '10:30',
+    evidence: '记得把演示程序升级到2.5版本再提交',
+    state: 'todo'
+  }, '队长 10:30 记得把演示程序升级到2.5版本再提交', { origin: 'ai-text' });
+  assert.ok(tsItem);
+  assert.equal(tsItem.deadline, null, '消息发送时间戳不应被误判为 deadline');
+
+  // 2. 模型漏填 deadline 但原文证据里有明确时间词「下课后」时确定性补齐
+  const missDl = verifyAIItem({
+    text: '下课后交作业本',
+    deadline: '',
+    evidence: '下课后交一下作业本',
+    state: 'todo'
+  }, '老师 09:50 @我 下课后交一下作业本', { origin: 'ai-text' });
+  assert.ok(missDl);
+  assert.equal(missDl.deadline, '下课后');
+
+  // 3. 原文含「大概」「待定」等不确定词时收敛为 confirm
+  const uncertain = verifyAIItem({
+    text: '明天在线上核对PPT分工，具体时间待定',
+    deadline: '明天',
+    evidence: '明天大概需要在线上核对一下PPT分工，具体时间待定',
+    state: 'todo'
+  }, '组长 16:45 明天大概需要在线上核对一下PPT分工，具体时间待定', { origin: 'ai-text' });
+  assert.ok(uncertain);
+  assert.equal(uncertain.state, 'confirm');
+
+  // 4. 自愿/宣传类开放活动（如心理游园会/集章换礼品）即便模型标 todo 也确定性收敛为 confirm
+  const promo = verifyAIItem({
+    text: '12月16日15:00-18:00到西区五堂附近时光长廊参加心理游园会，玩游戏集章兑换礼品',
+    deadline: '12月16号（周三）15:00-18:00',
+    evidence: '时间：12月16号（周三）15:00-18:00',
+    state: 'todo'
+  }, '社团通知\n时间：12月16号（周三）15:00-18:00\n欢迎同学们前来打卡体验！', { origin: 'ai-vision' });
+  assert.ok(promo);
+  assert.equal(promo.state, 'confirm');
+});

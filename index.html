@@ -263,8 +263,17 @@
             </div>
 
             <div class="list-search js-list-only" id="list-search-wrap">
-              <input type="search" id="list-search" class="list-search__input" placeholder="按事项、发言人、截止时间或群名搜索…" maxlength="80" autocomplete="off" aria-label="搜索待办列表">
-              <button type="button" id="list-search-clear" class="btn btn--ghost btn--xs" hidden aria-label="清空搜索">清空</button>
+              <div class="list-search__box">
+                <label class="list-search__icon" for="list-search" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="15" height="15" focusable="false">
+                    <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2.2"/>
+                    <path d="m20 20-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                  </svg>
+                </label>
+                <input type="search" id="list-search" class="list-search__input" placeholder="输入关键词筛选待办（事项 / 发言人 / 截止时间 / 群名）" maxlength="80" autocomplete="off" aria-label="搜索待办列表">
+                <kbd class="list-search__kbd" id="list-search-kbd" aria-hidden="true" title="按 / 键快速搜索">/</kbd>
+                <button type="button" id="list-search-clear" class="list-search__clear" hidden aria-label="清空搜索">清空</button>
+              </div>
               <button type="button" id="relevant-pill" class="list-search__pill" hidden aria-label="取消仅看与你相关筛选">仅看与你相关 ×</button>
             </div>
 
@@ -440,7 +449,7 @@
 
     <footer class="foot">
       <p>演示数据均为合成数据 · 默认本地规则离线可用；配置 AI 后提取内容发往对应模型接口（不逆向读取微信/QQ）</p>
-      <button type="button" id="eval-open" class="foot__link" title="运行 40 条合成样本规则 vs AI 基准评测">40 样本基准评测</button>
+      <button type="button" id="eval-open" class="foot__link" title="运行 46 条合成样本规则 vs AI 基准评测">46 样本基准评测</button>
     </footer>
   </main>
 
@@ -639,7 +648,7 @@
       <div class="eval-head">
         <div>
           <h2 class="dialog__title" id="eval-dialog__title">规则 vs AI 评测面板</h2>
-          <p class="dialog__body dialog__body--sm">基于 40 条 100% 纯合成校园群聊标注样本（10 大场景，含防提示词注入对抗），量化对比本地规则与三步 AI 管线的 Precision / Recall / F1、严格全对率与幻觉拦截率。</p>
+          <p class="dialog__body dialog__body--sm">基于 46 条 100% 纯合成校园群聊标注样本（11 大场景，含防提示词注入对抗与口语化隐含语义），量化对比本地规则与三步 AI 管线的 Precision / Recall / F1、严格全对率与幻觉拦截率。</p>
         </div>
       </div>
 

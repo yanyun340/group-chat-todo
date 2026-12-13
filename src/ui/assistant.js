@@ -157,7 +157,10 @@ export function createVoiceController({
 }
 
 function formatBubbleText(text) {
-  return escapeHTML(String(text || ''))
+  const cleaned = String(text || '')
+    // 温和清除上游模型偶尔惯性输出的内部编号前缀（如「#2 高数作业」「**#2 高数作业**」），保持正文阅读纯净
+    .replace(/(^|[\n（(「【\s*]|-\s+)#\d{1,2}\s+(?=[\u4e00-\u9fa5A-Za-z0-9「《])/g, '$1');
+  return escapeHTML(cleaned)
     .replace(/\*\*([^*\n]+?)\*\*/g, '<strong>$1</strong>')
     .replace(/`([^`\n]+?)`/g, '<code>$1</code>')
     .replace(/\n/g, '<br>');
@@ -166,13 +169,13 @@ function formatBubbleText(text) {
 function renderRefsHTML(refs) {
   if (!Array.isArray(refs) || !refs.length) return '';
   const chips = refs.map((r) =>
-    `<button type="button" class="assistant-ref" data-ref-id="${escapeHTML(r.id)}">` +
-      `<span class="assistant-ref__tag">${escapeHTML(r.refTag || '#')}</span>` +
+    `<button type="button" class="assistant-ref" data-ref-id="${escapeHTML(r.id)}" title="点击跳转到该待办并查看原文解析">` +
       `<span class="assistant-ref__text">${escapeHTML(r.text || '')}</span>` +
-      `<span class="assistant-ref__due">${escapeHTML(r.dueDate || r.deadline || '未排期')}</span>` +
+      `<span class="assistant-ref__due mono">${escapeHTML(r.dueDate || r.deadline || '未排期')}</span>` +
+      `<span class="assistant-ref__go">查看<span class="assistant-ref__arrow" aria-hidden="true">↗</span></span>` +
     `</button>`
   );
-  return `<div class="assistant-refs">${chips.join('')}</div>`;
+  return `<div class="assistant-refs" aria-label="相关待办快捷跳转">${chips.join('')}</div>`;
 }
 
 function renderMsgMeta(msg) {
@@ -455,6 +458,7 @@ export function initAssistant(ctx = {}) {
     completeItem,
     rescheduleItem,
     promoteItem,
+    exportIcs,
     announce = () => {}
   } = ctx;
   const history = [];
@@ -499,6 +503,28 @@ export function initAssistant(ctx = {}) {
           duplicated: false
         };
       }
+      if (type === 'export_ics') {
+        const itemIds = Array.isArray(a?.itemIds) ? a.itemIds.map(String).filter(Boolean) : [];
+        if (!itemIds.length) return null;
+        return {
+          type: 'export_ics',
+          scope: String(a?.scope || 'all'),
+          date: typeof a?.date === 'string' && isValidDateKey(a.date) ? a.date.trim() : '',
+          groupId: String(a?.groupId || 'all'),
+          groupName: String(a?.groupName || '全部群'),
+          itemIds,
+          itemCount: Number(a?.itemCount) || itemIds.length,
+          rangeLabel: String(a?.rangeLabel || '已选待办').trim(),
+          filename: String(a?.filename || '话里有事-待办.ics').trim(),
+          calendarName: String(a?.calendarName || '话里有事 · 群聊待办').trim(),
+          previewTitles: Array.isArray(a?.previewTitles) ? a.previewTitles.slice(0, 4) : [],
+          reason: String(a?.reason || '').trim(),
+          status: 'pending',
+          downloading: false,
+          appliedNote: '',
+          errorNote: ''
+        };
+      }
       if (type === 'complete' || type === 'reschedule' || type === 'promote') {
         const targetId = String(a?.targetId || '').trim();
         const targetText = String(a?.targetText || a?.text || '').trim();
@@ -525,6 +551,8 @@ export function initAssistant(ctx = {}) {
 
   function actionBadgeMeta(type) {
     switch (type) {
+      case 'export_ics':
+        return { cls: 'assistant-action__badge--export', label: '⬇ 导出日历 (.ics)', btn: '下载 .ics 文件' };
       case 'complete':
         return { cls: 'assistant-action__badge--complete', label: '✓ 标记完成', btn: '确认完成' };
       case 'reschedule':
@@ -560,6 +588,17 @@ export function initAssistant(ctx = {}) {
       }
 
       if (act.status === 'applied') {
+        if (act.type === 'export_ics') {
+          const summary = act.appliedNote || `已下载 ${act.filename}（${act.itemCount} 条待办）`;
+          return (
+            `<div class="assistant-draft assistant-draft--done" data-msg-idx="${msgIdx}" data-action-idx="${aIdx}">` +
+              `<div class="assistant-draft__done-row">` +
+                `<span class="assistant-draft__done-text">✓ ${escapeHTML(summary)}</span>` +
+                `<button type="button" class="btn btn--ghost btn--xs" data-action-redownload="${msgIdx}:${aIdx}"${act.downloading ? ' disabled' : ''}>${act.downloading ? '生成中…' : '再次下载'}</button>` +
+              `</div>` +
+            `</div>`
+          );
+        }
         const jumpId = act.type === 'create' ? act.addedId : act.targetId;
         const summary = act.appliedNote || (act.type === 'create'
           ? `${act.duplicated ? '清单中已有' : '已加入待办与日历'}：${act.text}`
@@ -577,7 +616,9 @@ export function initAssistant(ctx = {}) {
       }
 
       if (act.status === 'dismissed') {
-        const title = act.type === 'create' ? act.text : act.targetText;
+        const title = act.type === 'create'
+          ? act.text
+          : (act.type === 'export_ics' ? act.filename : act.targetText);
         return (
           `<div class="assistant-draft assistant-draft--dismissed" data-msg-idx="${msgIdx}" data-action-idx="${aIdx}">` +
             `<span class="assistant-draft__muted">已忽略：${escapeHTML(title)}</span>` +
@@ -586,6 +627,34 @@ export function initAssistant(ctx = {}) {
       }
 
       const meta = actionBadgeMeta(act.type);
+
+      if (act.type === 'export_ics') {
+        const previewHTML = (act.previewTitles || []).length
+          ? `<ul class="assistant-export__list">` +
+              act.previewTitles.map((p) =>
+                `<li>${escapeHTML(p.text || '')}${p.dueDate ? ` <span class="mono">(${escapeHTML(p.dueDate)})</span>` : ''}</li>`
+              ).join('') +
+              (act.itemCount > act.previewTitles.length ? `<li>… 等共 ${act.itemCount} 项</li>` : '') +
+            `</ul>`
+          : '';
+        return (
+          `<div class="assistant-draft" data-msg-idx="${msgIdx}" data-action-idx="${aIdx}">` +
+            `<div class="assistant-action__head">` +
+              `<span class="assistant-action__badge ${meta.cls}">${meta.label}</span>` +
+              `<span class="assistant-action__group">${escapeHTML(act.rangeLabel)} · ${act.itemCount} 项</span>` +
+            `</div>` +
+            `<div class="assistant-action__target mono">${escapeHTML(act.filename)}</div>` +
+            previewHTML +
+            (act.errorNote
+              ? `<p class="assistant-action__reason assistant-export__err">${escapeHTML(act.errorNote)}</p>`
+              : (act.reason ? `<p class="assistant-action__reason">${escapeHTML(act.reason)}</p>` : '')) +
+            `<div class="assistant-draft__actions">` +
+              `<button type="button" class="btn btn--ghost btn--xs" data-action-dismiss="${msgIdx}:${aIdx}"${act.downloading ? ' disabled' : ''}>忽略</button>` +
+              `<button type="button" class="btn btn--primary btn--xs" data-action-confirm="${msgIdx}:${aIdx}"${act.downloading ? ' disabled' : ''}>${act.downloading ? '生成中…' : meta.btn}</button>` +
+            `</div>` +
+          `</div>`
+        );
+      }
 
       if (act.type === 'create') {
         const groupOptions = groups.map((g) =>
@@ -969,10 +1038,41 @@ export function initAssistant(ctx = {}) {
     return false;
   }
 
+  async function runExportIcsAction(act, msgIdx) {
+    if (!act || act.type !== 'export_ics' || act.downloading) return false;
+    if (typeof exportIcs !== 'function') return false;
+    act.downloading = true;
+    act.errorNote = '';
+    patchMessageActions(msgIdx);
+    try {
+      const res = await exportIcs(act);
+      act.downloading = false;
+      if (!res || res.ok === false) {
+        act.errorNote = res?.error || '导出 .ics 失败，请稍后重试';
+        patchMessageActions(msgIdx);
+        return false;
+      }
+      act.status = 'applied';
+      const usedName = res.filename || act.filename;
+      act.appliedNote = `已下载 ${usedName}（${act.itemCount} 条待办）`;
+      patchMessageActions(msgIdx);
+      return true;
+    } catch (err) {
+      act.downloading = false;
+      act.errorNote = err?.message || '导出 .ics 失败，请稍后重试';
+      patchMessageActions(msgIdx);
+      return false;
+    }
+  }
+
   function confirmSingleAction(msgIdx, actionIdx) {
     const msg = history[msgIdx];
     const act = msg && Array.isArray(msg.actions) ? msg.actions[actionIdx] : null;
     if (!act || act.status !== 'pending') return;
+    if (act.type === 'export_ics') {
+      runExportIcsAction(act, msgIdx);
+      return;
+    }
     executeAction(act);
     patchMessageActions(msgIdx);
   }
@@ -983,6 +1083,10 @@ export function initAssistant(ctx = {}) {
     let appliedCount = 0;
     for (const act of msg.actions) {
       if (act.status !== 'pending') continue;
+      if (act.type === 'export_ics') {
+        runExportIcsAction(act, msgIdx);
+        continue;
+      }
       if (executeAction(act)) appliedCount += 1;
     }
     if (appliedCount > 0) {
@@ -1224,6 +1328,15 @@ export function initAssistant(ctx = {}) {
     if (confirmBtn) {
       const [mIdx, aIdx] = String(confirmBtn.getAttribute('data-action-confirm') || '').split(':').map(Number);
       confirmSingleAction(mIdx, aIdx);
+      return;
+    }
+    const redownloadBtn = e.target.closest('[data-action-redownload]');
+    if (redownloadBtn) {
+      const [mIdx, aIdx] = String(redownloadBtn.getAttribute('data-action-redownload') || '').split(':').map(Number);
+      const act = history[mIdx]?.actions?.[aIdx];
+      if (act && act.type === 'export_ics') {
+        runExportIcsAction(act, mIdx);
+      }
       return;
     }
     const dismissBtn = e.target.closest('[data-action-dismiss]');

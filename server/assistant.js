@@ -34,6 +34,7 @@ const COMPLETE_DONE_TRAIL_RE = /^(?:我的)?(.+?)(?:已经|已)(?:(?:交完|做�
 const RESCHEDULE_CMD_RE = /(?:把|将)?(.+?)(?:改期到|改期至|改到|改为|延期到|延期至|延至|推迟到|推迟至|推到|挪到|调整到|调整为|提前到|提前至)(.+)$/;
 const PROMOTE_CMD_RE = /^(?:请|麻烦)?(?:帮我)?(?:把|将)?(.+?)(?:全部|都)?(?:转正|转为正式待办|转为待办|确认为正式待办|确认为待办|确认成正式待办|确认转正)[。！!\s]*$/;
 const PROMOTE_ALL_RE = /(?:所有|全部|这些).{0,4}待确认/;
+const EXPORT_ICS_INTENT_RE = /(?:导出|下载|发给我|发我|生成|给我|来一份|做一份|转成|转换成|存成|打包).{0,16}(?:\.?ics|日历文件|日程文件|日历导入)|(?:\.?ics|日历文件|日程文件).{0,10}(?:导出|下载|发给我|发我|生成|给我)/i;
 
 function resolveItemDueDate(it, fallbackTs) {
   if (typeof it?.dueDate === 'string' && isValidDateKey(it.dueDate)) {
@@ -359,6 +360,103 @@ function actionsToDrafts(actions) {
     }));
 }
 
+function buildExportIcsAction(raw, ctx, nowTs) {
+  const open = Array.isArray(ctx?.open) ? ctx.open : [];
+  if (!open.length) return null;
+  const groups = Array.isArray(ctx?.groups) ? ctx.groups : [];
+  const todayBase = keyToDate(ctx.today) || startOfDay(new Date(nowTs));
+  const tomorrow = dayKey(addDays(todayBase, 1));
+
+  let scope = String(raw?.scope || 'all').trim().toLowerCase();
+  let date = typeof raw?.date === 'string' && isValidDateKey(raw.date) ? raw.date.trim() : null;
+  if (!['today', 'tomorrow', 'week', 'date', 'all', 'items'].includes(scope)) {
+    scope = date ? 'date' : 'all';
+  }
+  if (scope === 'today') date = ctx.today;
+  if (scope === 'tomorrow') date = tomorrow;
+  if (scope === 'date' && !date) scope = 'all';
+
+  let group = null;
+  if (typeof raw?.groupId === 'string' && raw.groupId.trim() && raw.groupId.trim() !== 'all') {
+    group = groups.find((g) => g.id === raw.groupId.trim()) || null;
+  }
+  if (!group && typeof raw?.groupName === 'string' && raw.groupName.trim()) {
+    group = groups.find((g) => g.name === raw.groupName.trim()) || null;
+  }
+
+  let matched = open.slice();
+  if (group) {
+    matched = matched.filter((it) => it.groupId === group.id);
+  }
+
+  const explicitRefTags = Array.isArray(raw?.refTags) ? raw.refTags.map((t) => String(t || '').trim()).filter(Boolean) : [];
+  const explicitTargetIds = Array.isArray(raw?.targetIds) ? raw.targetIds.map((t) => String(t || '').trim()).filter(Boolean) : [];
+  if (explicitRefTags.length || explicitTargetIds.length) {
+    const tagSet = new Set(explicitRefTags);
+    const idSet = new Set(explicitTargetIds);
+    const picked = matched.filter((it) => idSet.has(String(it.id)) || tagSet.has(String(it.refTag)));
+    if (picked.length) {
+      matched = picked;
+      if (scope === 'all') scope = 'items';
+    }
+  }
+
+  if (scope === 'today' || scope === 'tomorrow' || scope === 'date') {
+    matched = matched.filter((it) => it.dueDate === date);
+  } else if (scope === 'week') {
+    matched = matched.filter((it) => it.dueDate && it.dueDate >= ctx.today && it.dueDate <= ctx.weekEnd);
+  } else if (scope === 'all') {
+    const scheduled = matched.filter((it) => Boolean(it.dueDate));
+    matched = scheduled.length ? scheduled : matched;
+  }
+
+  if (!matched.length) return null;
+
+  let rangeLabel = '全部已排期待办';
+  let fileSlug = '全部待办';
+  if (scope === 'today') {
+    rangeLabel = `今日（${ctx.today}）`;
+    fileSlug = ctx.today;
+  } else if (scope === 'tomorrow') {
+    rangeLabel = `明日（${tomorrow}）`;
+    fileSlug = tomorrow;
+  } else if (scope === 'date' && date) {
+    rangeLabel = date;
+    fileSlug = date;
+  } else if (scope === 'week') {
+    rangeLabel = `本周（${ctx.today} ~ ${ctx.weekEnd}）`;
+    fileSlug = `本周-${ctx.today}`;
+  } else if (scope === 'items') {
+    rangeLabel = `指定 ${matched.length} 项待办`;
+    fileSlug = `精选-${ctx.today}`;
+  }
+  if (group) {
+    rangeLabel = `${group.name} · ${rangeLabel}`;
+  }
+
+  const filename = `话里有事-${fileSlug}.ics`;
+  const calendarName = group ? `话里有事 · ${group.name}` : `话里有事 · ${rangeLabel}`;
+
+  return {
+    type: 'export_ics',
+    scope,
+    date: date || null,
+    groupId: group ? group.id : 'all',
+    groupName: group ? group.name : '全部群',
+    itemIds: matched.map((it) => it.id),
+    itemCount: matched.length,
+    rangeLabel,
+    filename,
+    calendarName,
+    previewTitles: matched.slice(0, 4).map((it) => ({
+      refTag: it.refTag,
+      text: it.text,
+      dueDate: it.dueDate || null
+    })),
+    reason: String(raw?.reason || `标准 RFC 5545 日历文件，可直接导入手机或电脑系统日历`).trim().slice(0, 120)
+  };
+}
+
 function normalizeActions(rawList, { ctx, activeGroupId = 'default', now = new Date(), rawMessage = '' } = {}) {
   if (!Array.isArray(rawList) || !rawList.length) return [];
   const baseDate = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
@@ -371,6 +469,19 @@ function normalizeActions(rawList, { ctx, activeGroupId = 'default', now = new D
   for (const raw of rawList) {
     if (!raw || typeof raw !== 'object') continue;
     const type = String(raw.type || '').trim().toLowerCase();
+
+    if (type === 'export_ics') {
+      const built = buildExportIcsAction(raw, ctx, nowTs);
+      if (built) {
+        const key = `export_ics::${built.scope}::${built.date || ''}::${built.groupId}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          actions.push(built);
+        }
+      }
+      if (actions.length >= 8) break;
+      continue;
+    }
 
     if (type === 'create') {
       const normalized = normalizeDrafts([raw], { groups, activeGroupId, now: baseDate, rawMessage });
@@ -582,6 +693,46 @@ export function extractLocalActions(message, itemsOrCtx = [], groups = [], activ
   const baseDate = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
   const nowTs = baseDate.getTime();
 
+  // 0. 导出标准 .ics 日历文件
+  if (EXPORT_ICS_INTENT_RE.test(msg)) {
+    const matchedGroup = matchGroupInText(msg, ctx.groups);
+    let scope = 'all';
+    let date = null;
+    if (/今天|今日|当天/.test(msg)) {
+      scope = 'today';
+    } else if (/明天|明日/.test(msg)) {
+      scope = 'tomorrow';
+    } else if (/本周|这周|这一周|未来7天|未来七天|近期|最近一周/.test(msg)) {
+      scope = 'week';
+    } else {
+      const isoMatch = msg.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+      if (isoMatch && isValidDateKey(isoMatch[1])) {
+        scope = 'date';
+        date = isoMatch[1];
+      } else {
+        const tm = msg.match(TIME_RE);
+        if (tm) {
+          const r = resolveDeadline(tm[0], nowTs);
+          if (r && r.date) {
+            scope = 'date';
+            date = r.date;
+          }
+        }
+      }
+    }
+    const targetItem = scope === 'all' && !/全部|所有|整个/.test(msg)
+      ? findBestMatchingItem(msg, ctx.indexed)
+      : null;
+    const act = buildExportIcsAction({
+      scope: targetItem ? 'items' : scope,
+      date,
+      groupId: matchedGroup ? matchedGroup.id : 'all',
+      targetIds: targetItem ? [targetItem.id] : [],
+      reason: '由本地标准 RFC 5545 引擎生成，点击即可直接下载并导入系统日历'
+    }, ctx, nowTs);
+    if (act) return [act];
+  }
+
   // 1. 冲突日一键错峰
   if (STAGGER_INTENT_RE.test(msg)) {
     let reqDate = null;
@@ -759,33 +910,54 @@ function buildContextSummary(items, groups, now = new Date()) {
   };
 }
 
-function pickReferencedItems(replyText, indexed, query) {
+function pickReferencedItems(replyText, indexed, query, actions = []) {
   const found = [];
   const seen = new Set();
+  const pushIfNew = (it) => {
+    if (!it || !it.id || seen.has(it.id)) return;
+    seen.add(it.id);
+    found.push(it);
+  };
 
-  // 1. 优先匹配回答中显式提到的 #N 编号
-  const tagMatches = String(replyText || '').matchAll(/#(\d+)/g);
-  for (const m of tagMatches) {
-    const idx = Number(m[1]) - 1;
-    if (idx >= 0 && idx < indexed.length) {
-      const it = indexed[idx];
-      if (!seen.has(it.id)) {
-        seen.add(it.id);
-        found.push(it);
+  // 1. 优先纳入本次结构化动作明确关联的待办条目
+  for (const act of Array.isArray(actions) ? actions : []) {
+    if (!act) continue;
+    if (act.targetId) {
+      pushIfNew(indexed.find((it) => it.id === act.targetId));
+    }
+    if (Array.isArray(act.itemIds)) {
+      for (const id of act.itemIds) {
+        pushIfNew(indexed.find((it) => it.id === id));
+        if (found.length >= 6) break;
       }
     }
   }
 
-  // 2. 补充匹配回答或问题中直接提及的待办关键词
-  if (found.length < 5) {
+  // 2. 兼容回答中若出现的 #N 编号
+  const tagMatches = String(replyText || '').matchAll(/#(\d+)/g);
+  for (const m of tagMatches) {
+    const idx = Number(m[1]) - 1;
+    if (idx >= 0 && idx < indexed.length) {
+      pushIfNew(indexed[idx]);
+    }
+  }
+
+  // 3. 按正文与提问中的待办名称/核心词召回（支持去掉 #N 后自然语言提及）
+  if (found.length < 6) {
     const hay = `${replyText || ''} ${query || ''}`;
+    const normHay = normalize(hay);
     for (const it of indexed) {
       if (it.done || seen.has(it.id)) continue;
-      const snippet = String(it.text || '').slice(0, 12);
-      if (snippet.length >= 3 && hay.includes(snippet)) {
-        seen.add(it.id);
-        found.push(it);
-        if (found.length >= 5) break;
+      const rawText = String(it.text || '').trim();
+      const snippet = rawText.slice(0, 12);
+      const normTitle = normalize(rawText);
+      const coreHit = normTitle.length >= 4 && (
+        normHay.includes(normTitle)
+        || normHay.includes(normTitle.slice(0, Math.min(8, normTitle.length)))
+      );
+      if ((snippet.length >= 3 && hay.includes(snippet)) || coreHit) {
+        pushIfNew(it);
+        if (found.length >= 6) break;
       }
     }
   }
@@ -806,7 +978,7 @@ function buildLocalFallbackReply(message, ctx, activeGroupId, now) {
   const q = String(message || '').trim();
   const { today, weekEnd, open } = ctx;
 
-  // 优先识别可控动作意图（错峰 / 改期 / 完成 / 转正 / 新增待办）
+  // 优先识别可控动作意图（导出ICS / 错峰 / 改期 / 完成 / 转正 / 新增待办）
   const actions = extractLocalActions(q, ctx, ctx.groups, activeGroupId, now);
   if (actions.length) {
     const drafts = actionsToDrafts(actions);
@@ -823,6 +995,21 @@ function buildLocalFallbackReply(message, ctx, activeGroupId, now) {
       return { reply: lines.join('\n'), refs: [], drafts, actions };
     }
 
+    if (actions.length === 1 && actions[0].type === 'export_ics') {
+      const act = actions[0];
+      const lines = [
+        `已为你准备好 **${act.rangeLabel}** 的标准日历文件 \`${act.filename}\`（共 ${act.itemCount} 项待办），直接点击下方卡片的「下载 .ics 文件」即可导入系统日历：`
+      ];
+      for (const p of act.previewTitles || []) {
+        lines.push(`- ${p.text}${p.dueDate ? `（${p.dueDate}）` : ''}`);
+      }
+      if (act.itemCount > (act.previewTitles || []).length) {
+        lines.push(`- … 等共 ${act.itemCount} 项`);
+      }
+      const refs = ctx.indexed.filter((x) => act.itemIds.includes(x.id)).slice(0, 6);
+      return { reply: lines.join('\n'), refs, drafts: [], actions };
+    }
+
     const lines = [
       STAGGER_INTENT_RE.test(q)
         ? `已生成 ${actions.length} 条错峰排期建议，核对下方动作卡后点确认即可同步调整清单与日历：`
@@ -831,11 +1018,11 @@ function buildLocalFallbackReply(message, ctx, activeGroupId, now) {
     const refs = [];
     for (const act of actions) {
       if (act.type === 'complete') {
-        lines.push(`- ${act.refTag} 标记完成「${act.targetText}」`);
+        lines.push(`- 标记完成「${act.targetText}」`);
       } else if (act.type === 'reschedule') {
-        lines.push(`- ${act.refTag}「${act.targetText}」：${act.oldDueDate || '未排期'} → **${act.newDueDate}**`);
+        lines.push(`- 「${act.targetText}」：${act.oldDueDate || '未排期'} → **${act.newDueDate}**`);
       } else if (act.type === 'promote') {
-        lines.push(`- ${act.refTag} 将「${act.targetText}」转为正式待办`);
+        lines.push(`- 将「${act.targetText}」转为正式待办`);
       }
       const matched = ctx.indexed.find((x) => x.id === act.targetId);
       if (matched) refs.push(matched);
@@ -866,7 +1053,7 @@ function buildLocalFallbackReply(message, ctx, activeGroupId, now) {
   }
   const conflicts = Array.from(dayMap.entries()).filter(([, list]) => list.length >= 3);
 
-  const fmt = (it) => `- ${it.refTag} ${it.text}（${it.dueDate || it.deadline || '未排期'} · ${it.groupName}）`;
+  const fmt = (it) => `- ${it.text}（${it.dueDate || it.deadline || '未排期'} · ${it.groupName}）`;
 
   if (/冲突|扎堆|哪天最忙|挤/.test(q)) {
     if (!conflicts.length) {
@@ -979,19 +1166,21 @@ export async function runAssistantStream({
       const systemPrompt = [
         '你是「话里有事」的可控日程 Action Agent。你可以：',
         'A. 基于下面提供的真实待办清单回答查询、优先级与冲突问题（严禁编造清单里不存在的任务或截止日期）。',
-        'B. 当用户明确要求执行操作（新增待办、标记完成、改期/错峰排期、待确认转正）时，给出简明建议并在回复末尾附上动作卡片块，由用户点击确认后才生效。',
+        'B. 当用户明确要求执行操作（新增待办、标记完成、改期/错峰排期、待确认转正、导出标准 .ics 日历文件）时，给出简明建议并在回复末尾附上动作卡片块，由用户点击确认后才生效。',
         `今天日期：${ctx.today}（${ctx.todayWeekday}）。`,
         `已有群聊空间：${groupNamesText}。`,
         '回答要求：',
-        '1. 结论先行，简洁实用；提到清单中已有待办时顺手带上编号（如 #1、#2）。',
-        '2. 仅当用户明确要求新增/完成/改期/错峰/转正时，在回复最后另起一行附上动作块（普通查询绝对不要附带）：',
+        '1. 结论先行，简洁实用；在自然语言正文里直接写待办名称即可，不要输出 #1、#2 这类内部编号（编号仅用于末尾动作块的 refTag 字段）。',
+        '2. 仅当用户明确要求新增/完成/改期/错峰/转正/导出ICS时，在回复最后另起一行附上动作块（普通查询绝对不要附带）：',
         `${ACTION_START}[` +
           `{"type":"create","text":"简洁事项","deadline":"原时间表达或null","dueDate":"YYYY-MM-DD或null","groupName":"群名或null"},` +
           `{"type":"complete","refTag":"#1","reason":"已完成说明"},` +
           `{"type":"reschedule","refTag":"#2","newDueDate":"YYYY-MM-DD","reason":"改期/错峰原因"},` +
-          `{"type":"promote","refTag":"#3","reason":"转为正式待办原因"}` +
+          `{"type":"promote","refTag":"#3","reason":"转为正式待办原因"},` +
+          `{"type":"export_ics","scope":"today|tomorrow|week|date|all","date":"YYYY-MM-DD或null","groupName":"群名或null","refTags":["#1"],"reason":"导出说明"}` +
         `]${ACTION_END}`,
         '3. 针对已有待办的操作必须引用下方清单中真实存在的 refTag（如 #1）；多条操作放进同一数组；不要在正文里解释动作块格式。',
+        '4. 当用户要求导出 .ics / 日历文件时，严禁在正文里手写 BEGIN:VCALENDAR 源码，只需用 1-2 句话说明包含哪些待办并在末尾附上 export_ics 动作块，系统会自动生成可直接下载的标准 .ics 卡片。',
         '',
         '当前未完成待办清单：',
         ctx.summaryText
@@ -1109,6 +1298,7 @@ export async function runAssistantStream({
         // 若小模型未按标记输出但用户明确要求执行动作（新增/错峰/改期/完成/转正），用本地规则补出确认卡片
         const localFallbackActions = extractLocalActions(userMsg, ctx, ctx.groups, activeGroupId, now);
         const explicitActionSignal = EXPLICIT_ADD_RE.test(userMsg)
+          || EXPORT_ICS_INTENT_RE.test(userMsg)
           || STAGGER_INTENT_RE.test(userMsg)
           || COMPLETE_CMD_RE.test(userMsg)
           || COMPLETE_DONE_LEAD_RE.test(userMsg)
@@ -1116,7 +1306,7 @@ export async function runAssistantStream({
           || RESCHEDULE_CMD_RE.test(userMsg)
           || PROMOTE_CMD_RE.test(userMsg)
           || PROMOTE_ALL_RE.test(userMsg)
-          || /已为你|帮你记|添加到待办|确认加入|错峰|改期|标记完成|转为正式待办/.test(finalReply);
+          || /已为你|帮你记|添加到待办|确认加入|错峰|改期|标记完成|转为正式待办|BEGIN:VCALENDAR|\.ics/i.test(finalReply);
         if (localFallbackActions.length && explicitActionSignal) {
           actions = localFallbackActions;
         }
@@ -1127,7 +1317,7 @@ export async function runAssistantStream({
       if (finalReply || actions.length) {
         const replyOut = finalReply || `已为你整理出 ${actions.length} 条待确认操作，请核对下方卡片后确认执行。`;
         if (!finalReply) onEvent('delta', { delta: replyOut });
-        const refs = pickReferencedItems(replyOut, ctx.indexed, userMsg);
+        const refs = pickReferencedItems(replyOut, ctx.indexed, userMsg, actions);
         onEvent('refs', { refs });
         if (drafts.length) onEvent('drafts', { drafts });
         if (actions.length) onEvent('actions', { actions });

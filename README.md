@@ -2,7 +2,7 @@
 
 > 轻量全栈 · 零外部依赖 · 原生支持 PWA 独立桌面窗口安装
 
-**把群聊文字、微信/QQ 截图或聊天记录导出文件放进来**，系统通过「**本地规则预筛（含防提示词注入）+ `deepseek-flash` SSE 流式思考推理 + 逐字原文证据防幻觉校验**」自动抽出待办、截止时间与**群聊延期/取消变更提醒**，并提供**多群空间管理、3 群动态演示包、月历扎堆冲突预警与 `✦ 助手错峰`、RFC 5545 `.ics` 导出、行动简报、双轨语音可控日程 Action Agent、Document PiP 置顶悬浮窗、纸白/牛皮纸/墨夜三主题、轻量 MCP 接口与 40 样本 10 场景防注入消融评测**。
+**把群聊文字、微信/QQ 截图或聊天记录导出文件放进来**，系统通过「**本地规则预筛（含防提示词注入）+ `deepseek-flash` SSE 流式思考推理 + 逐字原文证据防幻觉校验**」自动抽出待办、截止时间与**群聊延期/取消变更提醒**，并提供**多群空间管理、3 群动态演示包、月历扎堆冲突预警与 `✦ 助手错峰`、RFC 5545 `.ics` 导出（含助手对话直发下载卡）、行动简报、双轨语音可控日程 Action Agent、Document PiP 置顶悬浮窗、纸白/牛皮纸/墨夜三主题、轻量 MCP 接口与 46 样本 11 场景防注入及口语隐含语义消融评测**。
 
 - **在线体验**：<https://group-chat-todo.onrender.com>
   > 公网按浏览器自动隔离工作空间（互不串待办），支持 Chrome / Edge 地址栏一键安装为独立桌面应用（PWA）；内置每日单 IP 20 次免费 AI 体验额度（Render 配置），超限自动平滑降级本地规则，也可在「⚙ AI」填入自有 Key 或本地 Ollama 无限制使用。
@@ -16,18 +16,18 @@
 
 | 维度 | v1.0（纯前端单页） | v2.0（轻量全栈 · 零外部依赖） |
 |---|---|---|
-| **架构与工程化** | 单文件 `app.js`（3,469 行）+ `localStorage` | `src/` 22 个原生 ES Modules + `server/` 13 个零依赖 Node.js 模块 + 事务化防脑裂持久化 + 公网多访客隔离 + **93 项 `node --test` 自动化测试** |
+| **架构与工程化** | 单文件 `app.js`（3,469 行）+ `localStorage` | `src/` 22 个原生 ES Modules + `server/` 13 个零依赖 Node.js 模块 + 事务化防脑裂持久化 + 公网多访客隔离 + **96 项 `node --test` 自动化测试** |
 | **提取与状态演化** | 规则引擎 + 一次性阻塞式可选 AI | **三步 SSE 流式 Agent 管线**（规则预筛 + 三道防提示词注入 + 逐字原文证据校验 100% 拦截幻觉）+ **群聊延期/改期/取消自动关联变更提醒卡（Human-in-the-Loop）** |
 | **输入形态与零门槛体验** | 仅纯文本粘贴 | **`Ctrl+V` 微信/QQ 截图 Vision 识图**（含浏览器 Canvas 零依赖「试例图」）+ **`.txt`/`.json` 拖入** + **3 群 9 条动态「多群演示包」** + `POST /api/ingest` Webhook |
 | **多群与日程闭环** | 单清单 + 基础月历 | **多群空间 + 统计卡快捷筛选 + 关键词搜索 + 详情就地改标题保原文** + **月历扎堆冲突预警 & `✦ 助手错峰`** + **`.ics` 导出** + **Markdown 行动简报** + **Document PiP 悬浮窗** + **纸白/牛皮纸/墨夜三主题** |
 | **智能交互与生态** | 无 | **双轨语音可控日程 Action Agent**（Web Speech + 硅基流动/OpenAI 云端 ASR；支持 `create`/`complete`/`reschedule`/`promote` 确认卡片与离线一键错峰）+ **JSON-RPC 2.0 MCP Server**（stdio + HTTP `/api/mcp`，4 个工具） |
-| **量化评测与安全** | 人工抽查 | **内置 40 条纯合成标注基准集（10 大场景，含 4 条防提示词注入对抗）**、严格全对口径与 `npm run eval:benchmark` **3 路消融 CLI**；IPv6 全段 SSRF/DNS 防护与冷启动盲审回归锁定 |
+| **量化评测与安全** | 人工抽查 | **内置 46 条纯合成标注基准集（11 大场景，含防提示词注入对抗与口语化隐含语义）**、严格全对口径与 `npm run eval:benchmark` **3 路消融 CLI**；IPv6 全段 SSRF/DNS 防护与冷启动盲审回归锁定 |
 
 ---
 
 ## 十分钟极速复现指南
 
-**零构建、零 `npm install`、零外部数据库**。只需本机装有 Node.js `>=18`（推荐 Node 20/22），不配 API Key 也能完整跑完离线功能、40 样本基准评测与 93 项自动化测试。
+**零构建、零 `npm install`、零外部数据库**。只需本机装有 Node.js `>=18`（推荐 Node 20/22），不配 API Key 也能完整跑完离线功能、46 样本基准评测与 96 项自动化测试。
 
 ### 环境要求
 
@@ -46,7 +46,7 @@ cd group-chat-todo
 npm test
 ```
 
-预期：`93/93` 项测试全部通过（覆盖提取规则与时刻区间排除、原文证据防幻觉与防注入闸门、群聊延期/取消状态演化检测、可控语音日程 Action Agent 与错峰排期、云端 ASR 转写、SSE 流式 Agent、Vision 多模态校验、3 群动态演示包、40 样本 10 场景评测与 3 路消融、`.ics` 与行动简报、MCP 协议与隔离防误删、Document PiP 悬浮窗联动、PWA 离线壳契约、多群防脑裂合并同步、IPv6 全段 SSRF/DNS 防护、反代 IP 防伪造与限流）。
+预期：`96/96` 项测试全部通过（覆盖提取规则与时刻区间排除、原文证据防幻觉/防时间戳误判与防注入闸门、群聊延期/取消状态演化检测、可控语音日程 Action Agent 与直发 `.ics` 下载卡、云端 ASR 转写、SSE 流式 Agent、Vision 多模态校验、3 群动态演示包、46 样本 11 场景评测与 3 路消融、`.ics` 与行动简报、MCP 协议与隔离防误删、Document PiP 悬浮窗联动、PWA 离线壳契约、多群防脑裂合并同步、IPv6 全段 SSRF/DNS 防护、反代 IP 防伪造与限流）。
 
 也可一键运行离线基准评测 CLI：
 
@@ -71,7 +71,7 @@ npm start
 2. **日历冲突 + 可控 Action Agent 错峰闭环**：切到「▦ 日历」查看同日 ≥3 条扎堆红框预警 → 点 **`✦ 助手错峰`** 自动拉起语音日程助手并生成可调日期的 `↻ 调整排期` 确认卡片 → 点「确认改期」后日历冲突自动解除；亦可切换「纸白 / 牛皮纸 / 墨夜」三主题、导出 `.ics`、生成 Markdown 行动简报或弹出「⧉ 悬浮窗」。
 3. **多模态截图与文件导入**：点击输入台右下角「**试例图**」（浏览器 Canvas 现场合成微信群截图）或按 `Ctrl+V` 贴入截图、拖入 `.txt` / `.json`，体验 Vision 识图与识别原文自动回填。
 4. **三步流式管线与降级**：配置 Key 后点「AI 提取」，实时观看 `01 规则预筛 → 02 流式推理（思考流） → 03 证据校验` 三步进度卡及右侧「AI 判定说明」。故意填错 Key 或断网时，自动平滑降级本地规则。
-5. **40 样本 10 场景量化评测**：在页面底部点「**40 样本基准评测**」或运行 `npm run eval:benchmark`（本地规则实测 **Precision 100.0% / Recall 100.0% / F1 100.0% / 严格全对 40/40 / 截止命中 100.0% / 状态准确 100.0% / 防注入 100.0% / 平均耗时 ~0.2 ms**；配置自有 Key 后支持 `--mode=ablation` 一键跑 Local Rules vs Raw LLM vs Full Pipeline 三路消融对比）。
+5. **46 样本 11 场景量化评测**：在页面底部点「**46 样本基准评测**」或运行 `npm run eval:benchmark`。真实全量对比实测：**本地规则引擎**在 10 类显式通知上 `40/40 (100%)`、防注入 `100%`、耗时 `0.2 ms`，整体 **F1 = 93.0%（41/46）**；**三步 AI 管线（`deepseek-flash`）**攻克口语隐含语义与跨行指代盲区，实测 **Precision 100.0% / Recall 100.0% / F1 100.0% / 严格全对 45/46 / 状态准确 100.0% / 防注入 100.0%**，顶部自动输出分层架构实测结论。
 
 ### 7:00 – 9:00｜Cursor / Claude Desktop 3 行接入 MCP Server
 
@@ -112,7 +112,7 @@ npm start
 | `DAILY_GLOBAL_LIMIT` | `100` | 服务端体验 Key 全局每日硬限流次数 |
 | `MAX_TEXT_CHARS` | `6000` | 单次 AI 提取文本字符上限 |
 | `MAX_IMAGE_BYTES` | `1572864` | 单次 Vision 截图体积上限（1.5 MB） |
-| `EVAL_SERVER_SAMPLE_SIZE` | `6` | 使用服务端免费体验 Key 跑 AI 对比评测时的抽样条数（自有 Key 为全量 40 条） |
+| `EVAL_SERVER_SAMPLE_SIZE` | `6` | 使用服务端免费体验 Key 跑 AI 对比评测时的抽样条数（自有 Key 为全量 46 条） |
 | `TRUST_PROXY_HEADER` | 空 | 可选，云端反代边缘单值 IP 头白名单（如 `cf-connecting-ip`），未配置时不信任伪造边缘头 |
 | `ASR_API_KEY` | 空 | 可选，云端语音转写 Key（默认硅基流动 SenseVoiceSmall 免费额度），未配置自动回退浏览器语音 |
 | `INGEST_TOKEN` | 空 | 全局默认空间公网访问口令（覆盖 `POST /api/ingest`、公网全局 `POST /api/mcp` 与公网全局 `/api/workspaces` 读写；支持 `Authorization: Bearer` / `X-Ingest-Token`，未设置时公网仅允许带 `X-Workspace-Id` 的独立访客空间，本机环回始终放行） |
@@ -142,15 +142,15 @@ group-chat-todo/
 │   ├── ics.js / digest.js  # RFC 5545 .ics 日历生成与 Markdown 行动简报
 │   ├── assistant.js        # 可控日程 Action Agent（[[TODO_ACTIONS]] + 离线一键错峰）
 │   ├── mcp.js              # JSON-RPC 2.0 MCP Server（stdio + HTTP 复用）
-│   ├── eval.js             # 40 样本 10 场景评测与 3 路消融引擎
+│   ├── eval.js             # 46 样本 11 场景评测与 3 路消融引擎
 │   ├── storage.js          # data/store.json 串行事务锁与单次损坏备份
 │   ├── ratelimit.js        # 单 IP + 全局每日硬熔断限流器
 │   └── env.js              # 零依赖 .env 解析与配置加载
-├── scripts/run-eval.mjs    # 离线 40 样本基准与 3 路消融评测 CLI
+├── scripts/run-eval.mjs    # 离线 46 样本基准与 3 路消融评测 CLI
 ├── manifest.json / sw.js   # 零依赖 PWA 独立桌面窗口配置与静态壳 Service Worker
 ├── icons/                  # 品牌应用图标（SVG / 192px / 512px）
-├── eval/benchmark.json     # 40 条 100% 纯合成校园群聊标注评测集（10 大场景，含防注入对抗）
-├── tests/                  # 93 项原生 node --test 自动化测试（14 个测试文件）
+├── eval/benchmark.json     # 46 条 100% 纯合成校园群聊标注评测集（11 大场景，含防注入与口语隐含语义）
+├── tests/                  # 96 项原生 node --test 自动化测试（14 个测试文件）
 ├── docs/
 │   ├── V2-PLAN.md          # v2.0 架构演进活文档、接口契约与迭代日志
 │   └── prompt-log/         # AI 协作完整 Prompt 链（v1.0 4 条 + v2.0 5 条，共 9 条）

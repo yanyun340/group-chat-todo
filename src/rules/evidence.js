@@ -4,10 +4,15 @@ import {
   parseHeaderLine,
   labelKind,
   normalize,
+  findTime,
   extractConditions,
   extractInlineConditions,
   looksLikePromptInjection
 } from './extractor.js';
+import { OPTIONAL_PROMO_RE, MANDATORY_RE } from './constants.js';
+
+const UNCERTAIN_STATE_RE = /(?:大概|也许|可能|待定|到时候再说|看大家有没有空)/;
+const MANDATORY_STATE_RE = /(?:务必|必须|须在|请于|请在)/;
 
 function findNearestSpeaker(chat, lineNo, maxLookback = 15) {
   const lines = String(chat || '').split(/\r?\n/);
@@ -79,13 +84,37 @@ export function verifyAIItem(it, chat, opts = {}) {
     source = findNearestSpeaker(chat, lineNo, 15);
   }
 
+  const lineBody = info && typeof info.content === 'string' ? info.content : raw;
+  const lineHeader = lineBody && raw.endsWith(lineBody)
+    ? raw.slice(0, raw.length - lineBody.length)
+    : '';
+
   let deadline = String(it.deadline || '').trim().slice(0, 40);
   if (deadline && evidence.indexOf(deadline) < 0 && raw.indexOf(deadline) < 0 && nearby.indexOf(deadline) < 0) {
     deadline = '';
   }
+  // 防止模型把聊天消息开头的发送时间戳（如「队长 10:30 …」里的 10:30）误判为截止时间
+  if (deadline && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(deadline) && lineHeader.includes(deadline) && !lineBody.includes(deadline)) {
+    deadline = '';
+  }
+  // 模型留空 deadline 但原文证据里明确出现有效时间词（如「下课后」，经 findTime 自动排除 2.5 版本号/分数/课节）时确定性补齐
+  if (!deadline) {
+    const timeHit = findTime(evidence);
+    if (timeHit && timeHit[0]) {
+      deadline = String(timeHit[0]).trim().slice(0, 40);
+    }
+  }
 
   const type = ['task', 'reminder', 'request', 'note'].includes(it.type) ? it.type : 'task';
-  const state = ['todo', 'confirm'].includes(it.state) ? it.state : 'confirm';
+  let state = ['todo', 'confirm'].includes(it.state) ? it.state : 'confirm';
+  const stateSource = evidence || lineBody;
+  if (state === 'todo' && UNCERTAIN_STATE_RE.test(stateSource) && !MANDATORY_STATE_RE.test(stateSource)) {
+    state = 'confirm';
+  }
+  const promoCheckText = `${title}\n${stateSource}`;
+  if (state === 'todo' && OPTIONAL_PROMO_RE.test(promoCheckText) && !MANDATORY_RE.test(promoCheckText)) {
+    state = 'confirm';
+  }
   const relevant = it.relevant === true;
 
   let reasons = Array.isArray(it.reasons)

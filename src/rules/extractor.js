@@ -7,6 +7,8 @@ import {
   WEAK_WORDS,
   WEAK_SKIP_NEXT,
   WEAK_SKIP_PREV,
+  OPTIONAL_PROMO_RE,
+  MANDATORY_RE,
   IMPERATIVE_RE,
   NEG_PREFIX_RE,
   CANCEL_NOTICE_RE,
@@ -407,6 +409,12 @@ export function extract(content, source, noteIn) {
     highlights.push(weak);
   }
 
+  const optionalPromoMatch = !MANDATORY_RE.test(content) ? content.match(OPTIONAL_PROMO_RE) : null;
+  if (optionalPromoMatch) {
+    reasons.push('自愿/宣传类活动「' + optionalPromoMatch[0] + '」，需确认是否参加');
+    highlights.push(optionalPromoMatch[0]);
+  }
+
   if (!action && !deadline && !relevant && !reqWord) return null;
   // 纯列表导语（如「各位同学注意：」「通知如下：」）：无具体动作/时间/请求且以冒号结尾，不单独成条
   if (!action && !deadline && !reqWord && /[：:]\s*$/.test(content) && content.length <= 16) return null;
@@ -420,7 +428,7 @@ export function extract(content, source, noteIn) {
   else type = 'reminder';
 
   let state;
-  if (weak) state = 'confirm';
+  if (weak || optionalPromoMatch) state = 'confirm';
   else if (action && !actionInParen && (deadline || relevant || imperative || reqWord || /结束后|之后|以后/.test(content))) state = 'todo';
   else state = 'confirm';
 

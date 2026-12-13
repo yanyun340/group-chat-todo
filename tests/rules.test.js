@@ -137,3 +137,19 @@ test('Batch6 P2-1 回归：时刻区间（2-4点/8-10点/7-9点）与课节（�
   assert.equal(cls.items.length, 1);
   assert.equal(cls.items[0].deadline, null, '第1-2节不应误识别为 1月2日');
 });
+
+test('自愿/宣传类校园活动（游园会/打卡体验/领礼品）归入待确认，不误伤强制通知', () => {
+  const promo = extractAll([
+    '社团通知 18:30',
+    '12月16号15:00-18:00心理游园会，欢迎同学们前来打卡体验，集章兑换精美礼品！',
+    '学委 18:35 12月16号前务必提交实验报告，面向全体同学'
+  ].join('\n'));
+  const garden = promo.items.find((i) => i.text.includes('心理游园会') || i.text.includes('打卡体验'));
+  assert.ok(garden, '应提取出游园会条目');
+  assert.equal(garden.state, 'confirm', '自愿宣传类活动应进入待确认');
+  assert.ok(garden.reasons.some((r) => r.includes('自愿/宣传类活动')));
+
+  const report = promo.items.find((i) => i.text.includes('实验报告'));
+  assert.ok(report, '应提取出实验报告条目');
+  assert.equal(report.state, 'todo', '强制提交作业仍应保持 todo');
+});

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { validateImageDataUrl, runVisionPipeline } from '../server/vision.js';
+import { validateImageDataUrl, runVisionPipeline, buildVisionPrompt } from '../server/vision.js';
+import { buildAIExtractPrompt } from '../src/rules/prompts.js';
 import { createAppServer } from '../server/index.js';
 import { parseImportedChatFile } from '../src/ui/ingest.js';
 
@@ -216,5 +217,14 @@ test('POST /api/extract/vision 端到端 SSE 推送与限流硬熔断', async ()
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('文本与识图 Prompt 均明确将自愿/宣传类开放活动归入 confirm', () => {
+  const textPrompt = buildAIExtractPrompt('测试').system;
+  const visionPrompt = buildVisionPrompt();
+  for (const [label, prompt] of [['文本 Prompt', textPrompt], ['识图 Prompt', visionPrompt]]) {
+    assert.match(prompt, /游园会/, `${label} 应包含游园会等自愿宣传活动示例`);
+    assert.match(prompt, /面向全体师生.*confirm|confirm.*面向全体师生/s, `${label} 应明确面向全体师生的非强制活动归入 confirm`);
   }
 });

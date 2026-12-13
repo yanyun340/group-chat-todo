@@ -9,6 +9,7 @@ import {
   createAppState,
   createPersistence,
   getTargetGroupId,
+  getWorkspaceHeaders,
   scopedItems,
   initBackup
 } from './store/state.js';
@@ -44,6 +45,7 @@ const dom = {
   statConfirmEl: document.getElementById('stat-confirm'),
   statDoneEl: document.getElementById('stat-done'),
   listSearchEl: document.getElementById('list-search'),
+  listSearchKbdEl: document.getElementById('list-search-kbd'),
   listSearchClearBtn: document.getElementById('list-search-clear'),
   relevantPillBtn: document.getElementById('relevant-pill'),
   sideEl: document.getElementById('side'),
@@ -594,6 +596,41 @@ const assistantCtrl = initAssistant({
     ctx.renderAll();
     announce(`已将「${item.text.slice(0, 20)}」转为正式待办`);
     return { id: item.id, state: item.state };
+  },
+  exportIcs: async (act) => {
+    const safeName = String(act?.filename || '话里有事-待办.ics').replace(/[\\/:*?"<>|]/g, '-');
+    const filename = safeName.toLowerCase().endsWith('.ics') ? safeName : `${safeName}.ics`;
+    const resp = await fetch('/api/export/ics', {
+      method: 'POST',
+      headers: getWorkspaceHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        items: state.items,
+        itemIds: Array.isArray(act?.itemIds) ? act.itemIds : [],
+        groupId: act?.groupId || 'all',
+        calendarName: act?.calendarName || '话里有事 · 群聊待办',
+        includeDone: false
+      })
+    });
+    if (!resp.ok) {
+      let msg = `导出失败（HTTP ${resp.status}）`;
+      try {
+        const j = await resp.json();
+        if (j?.error) msg = j.error;
+      } catch { /* 非 JSON */ }
+      return { ok: false, error: msg };
+    }
+    const icsText = await resp.text();
+    const blob = new Blob([icsText], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    announce(`已下载日历文件：${filename}`);
+    return { ok: true, filename };
   },
   announce
 });

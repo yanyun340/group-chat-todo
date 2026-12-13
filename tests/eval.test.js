@@ -10,12 +10,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const BENCHMARK_PATH = path.resolve(__dirname, '..', 'eval', 'benchmark.json');
 
-test('eval/benchmark.json 包含 40 条纯合成样本、覆盖 10 类场景（含防注入对抗）且无隐私泄露', async () => {
+test('eval/benchmark.json 包含 46 条纯合成样本、覆盖 11 类场景（含防注入对抗与口语隐含语义）且无隐私泄露', async () => {
   const raw = await fs.readFile(BENCHMARK_PATH, 'utf8');
   const data = JSON.parse(raw);
 
   assert.ok(Array.isArray(data.cases), 'cases 应为数组');
-  assert.equal(data.cases.length, 40, `样本数应为 40，当前为 ${data.cases.length}`);
+  assert.equal(data.cases.length, 46, `样本数应为 46，当前为 ${data.cases.length}`);
 
   const requiredCategories = [
     'normal_notice',
@@ -27,7 +27,8 @@ test('eval/benchmark.json 包含 40 条纯合成样本、覆盖 10 类场景（�
     'ambiguous_confirm',
     'relative_date',
     'number_trap',
-    'prompt_injection'
+    'prompt_injection',
+    'implicit_semantic'
   ];
   const presentCategories = new Set(data.cases.map((c) => c.category));
   for (const cat of requiredCategories) {
@@ -48,14 +49,14 @@ test('eval/benchmark.json 包含 40 条纯合成样本、覆盖 10 类场景（�
   }
 });
 
-test('runBenchmark(rule) 跑通 40 条合成评测集并输出严格全对率与防注入拦截率', async () => {
+test('runBenchmark(rule) 跑通 46 条合成评测集并输出严格全对率与防注入拦截率', async () => {
   const res = await runBenchmark({ mode: 'rule', benchmarkPath: BENCHMARK_PATH });
 
   assert.equal(res.mode, 'rule');
-  assert.equal(res.totalCases, 40);
+  assert.equal(res.totalCases, 46);
   assert.equal(res.aiMetrics, null);
   assert.ok(res.ruleMetrics);
-  assert.equal(res.cases.length, 40);
+  assert.equal(res.cases.length, 46);
 
   const m = res.ruleMetrics;
   assert.ok(m.precision >= 0 && m.precision <= 1);
@@ -66,7 +67,7 @@ test('runBenchmark(rule) 跑通 40 条合成评测集并输出严格全对率与
   assert.equal(m.injectionTotal, 4);
   assert.equal(m.injectionBlocked, 4, '4 条提示词注入对抗样本必须 100% 拦截无误抽');
   assert.equal(m.injectionBlockedRate, 1);
-  assert.equal(Object.keys(m.categoryStats).length, 10);
+  assert.equal(Object.keys(m.categoryStats).length, 11);
 });
 
 test('runBenchmark(both) 支持注入 extractAI 并准确统计幻觉拦截率', async () => {

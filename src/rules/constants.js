@@ -37,6 +37,10 @@ export const WEAK_WORDS = [
 export const WEAK_SKIP_NEXT = { '想': '出到法象必方' };
 export const WEAK_SKIP_PREV = { '想': '思梦理感' };
 
+// 自愿/可选的宣传推广或开放式活动措辞（非强制参与，应归入「待确认」由用户决定）
+export const OPTIONAL_PROMO_RE = /(?:欢迎(?:大家|各位|同学们)?(?:前来|来|参与|报名|打卡|体验)|等你来(?:拿|玩|领|打卡|参加)?|来这里放松|自愿(?:参加|报名)|感兴趣(?:的同学)?|游园会|打卡体验|集章|兑换.{0,6}礼品|精美(?:好礼|礼品)|奖品丰富|先到先得|活动预告)/;
+export const MANDATORY_RE = /(?:务必|必须|须在|须于|需在|需于|全员(?:参加|到场|必到)|不得缺席|交作业|提交|缴费|考试|体测|普查|签字|核对|补选)/;
+
 export const IMPERATIVE_RE = /(?:请(?!问)|麻烦|务必|一定要|记得|别忘了|别忘|尽快|抓紧|须在|须于|需在|需于)/;
 export const NEG_PREFIX_RE = /(?:已经|已|不用|无需|不必|不需要|无须|没有|没|重复)(?:再)?/;
 export const CANCEL_NOTICE_RE = new RegExp(
@@ -79,7 +83,7 @@ export const CONDITION_HEAD_RE = /^(?:如果|若是|要是|万一|若|凡)/;
 export const STORAGE_KEY = 'group-chat-todo:v1';
 export const AI_CFG_KEY = 'group-chat-todo:ai';
 export const AI_CACHE_KEY = 'group-chat-todo:ai-cache';
-export const AI_PROMPT_VERSION = '4';
+export const AI_PROMPT_VERSION = '5';
 export const AI_MAX_CHAT = 12000;
 
 export const AI_PRESETS = {
