@@ -111,18 +111,33 @@ export function resolveDeadline(text, anchorTs) {
   m = s.match(/(\d{4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})\s*[日号]?/);
   if (m) return out(validDate(+m[1], +m[2], +m[3]), false);
 
-  // 10.21 / 10月21日 / 10/21
-  m = s.match(/(\d{1,2})\s*[.月/]\s*(\d{1,2})\s*[日号]?/);
+  // （明年/后年）10.21 / 10月21日 / 10/21 / 12-20（排除小数时刻/版本号如 3.5点 / 2.5版 / 88.5分 与时间范围 15:00-18:00）
+  m = s.match(/(明年|后年)?(?<![\d:])(1[0-2]|0?[1-9])\s*([.月/-])\s*(3[01]|[12]\d|0?[1-9])(?![\d:])\s*([日号])?/);
   if (m) {
-    const mo = +m[1];
-    const da = +m[2];
-    const y = base.getFullYear();
-    let d = validDate(y, mo, da);
-    if (!d) return null;
-    if (d.getTime() < base.getTime() - 180 * 86400000) {
-      d = validDate(y + 1, mo, da);
+    const sep = m[3];
+    const afterIdx = m.index + m[0].length;
+    const afterCh = s.charAt(afterIdx);
+    const looksLikeDecimalUnit = sep === '.' && !m[5] && afterCh && /[点分倍折元块米斤克升个次人岁%版度条项]/.test(afterCh);
+    if (!looksLikeDecimalUnit) {
+      const yearHint = m[1] || '';
+      const mo = +m[2];
+      const da = +m[4];
+      const baseYear = base.getFullYear() + (yearHint === '明年' ? 1 : yearHint === '后年' ? 2 : 0);
+      let d = validDate(baseYear, mo, da);
+      if (!d && mo === 2 && da === 29 && !yearHint) {
+        // 平年写「2月29日」时自动寻找最近闰年
+        for (let step = 1; step <= 4; step++) {
+          d = validDate(baseYear + step, 2, 29);
+          if (d) break;
+        }
+      }
+      if (!d) return null;
+      if (!yearHint && d.getTime() < base.getTime() - 180 * 86400000) {
+        const nextY = validDate(baseYear + 1, mo, da);
+        if (nextY) d = nextY;
+      }
+      return out(d, !yearHint);
     }
-    return out(d, true);
   }
 
   // 今天 / 明天 / 后天
@@ -131,9 +146,22 @@ export function resolveDeadline(text, anchorTs) {
   if (/明天|明日|明早|明晚|明儿/.test(s)) return out(addDays(base, 1), true);
   if (/今天|今日|今晚|今早/.test(s)) return out(base, true);
 
-  // 只有时段 + 钟点（晚上7点 / 下午两点半）：默认指今天。
-  if (/^(?:上午|下午|中午|晚上|凌晨|傍晚|早上|夜里)\s*(?:\d{1,2}[:：]\d{2}|(?:\d{1,2}|[一二三四五六七八九十两]{1,3})\s*点)/.test(s)) {
+  // 只有时段 + 钟点（晚上7点 / 下午两点半 / 下午3.5点）：默认指今天。
+  if (/^(?:上午|下午|中午|晚上|凌晨|傍晚|早上|夜里)\s*(?:\d{1,2}[:：]\d{2}|(?:\d{1,2}(?:\.\d)?|[一二三四五六七八九十两]{1,3})\s*点)/.test(s)) {
     return out(base, true);
+  }
+
+  // 下月15号 / 下个月5日 / 上个月20号 / 本月10日
+  m = s.match(/(这|本|下|上)个?月\s*(\d{1,2})\s*[日号]/);
+  if (m) {
+    const prefix = m[1];
+    const day = +m[2];
+    if (day < 1 || day > 31) return null;
+    let y = base.getFullYear();
+    let mo = base.getMonth() + (prefix === '下' ? 1 : prefix === '上' ? -1 : 0);
+    while (mo > 11) { mo -= 12; y++; }
+    while (mo < 0) { mo += 12; y--; }
+    return out(validDate(y, mo + 1, day), true);
   }
 
   // 月底 / 月初 / 本月底 / 下月底
@@ -151,22 +179,45 @@ export function resolveDeadline(text, anchorTs) {
     return out(new Date(base.getFullYear(), mo + 1, 0), true);
   }
 
-  // 周末
-  if (/周末/.test(s)) {
+  // 周末 / 下周末 / 上周末 / 下下周末
+  m = s.match(/(下下|这|本|下|上)?周末/);
+  if (m) {
+    const prefix = m[1] || '';
     const w = base.getDay();
+    const cur = (w + 6) % 7;
+    if (prefix === '下下') return out(addDays(base, 14 + 5 - cur), true);
+    if (prefix === '下') return out(addDays(base, 7 + 5 - cur), true);
+    if (prefix === '上') return out(addDays(base, -7 + 5 - cur), true);
     const delta = (w === 0 || w === 6) ? 0 : (6 - w);
     return out(addDays(base, delta), true);
   }
 
-  // 下下周 / 下下周三
-  m = s.match(/^下下(?:周|星期|礼拜)([一二三四五六日天])/);
+  // 周一到周五 / 下周一到周五 / 下周六周日：区间取最后一天作为截止日
+  m = s.match(/(下下|这|本|下|上)?(?:周|星期|礼拜)([一二三四五六日天])\s*[、和到至~-]?\s*(?:周|星期|礼拜)?([一二三四五六日天])/);
+  if (m) {
+    const prefix = m[1] || '';
+    const a = weekdayIndex(m[2]);
+    const b = weekdayIndex(m[3]);
+    if (a == null || b == null) return null;
+    const cur = (base.getDay() + 6) % 7;
+    let start;
+    if (prefix === '下下') start = addDays(base, 14 + a - cur);
+    else if (prefix === '下') start = addDays(base, 7 + a - cur);
+    else if (prefix === '上') start = addDays(base, -7 + a - cur);
+    else if (prefix === '这' || prefix === '本') start = addDays(base, a - cur);
+    else start = weekdayOccurrence(base, a);
+    return out(addDays(start, (b - a + 7) % 7), true);
+  }
+
+  // 下下周 / 下下周三（不要求 ^ 锚点，兼容「请于下下周三前」）
+  m = s.match(/下下(?:周|星期|礼拜)([一二三四五六日天])/);
   if (m) {
     const idx = weekdayIndex(m[1]);
     if (idx == null) return null;
     const cur = (base.getDay() + 6) % 7;
     return out(addDays(base, 14 + idx - cur), true);
   }
-  m = s.match(/^下下(?:周|星期|礼拜)(?:内|以内|之前|前|截止)?$/);
+  m = s.match(/下下(?:周|星期|礼拜)(?:内|以内|之内)?(?:之前|前|截止)?(?=$|[^\u4e00-\u9fa5])/);
   if (m) {
     const cur = (base.getDay() + 6) % 7;
     return out(addDays(base, 14 + 6 - cur), true);
@@ -178,16 +229,6 @@ export function resolveDeadline(text, anchorTs) {
     const cur = (base.getDay() + 6) % 7;
     const offset = m[1] === '下' ? 7 : m[1] === '上' ? -7 : 0;
     return out(addDays(base, offset + 6 - cur), true);
-  }
-
-  // 周一到周五 / 周六周日：区间取最后一天作为截止日
-  m = s.match(/(?:周|星期|礼拜)([一二三四五六日天])\s*[、和到至~-]?\s*(?:周|星期|礼拜)?([一二三四五六日天])/);
-  if (m) {
-    const a = weekdayIndex(m[1]);
-    const b = weekdayIndex(m[2]);
-    if (a == null || b == null) return null;
-    const start = weekdayOccurrence(base, a);
-    return out(addDays(start, (b - a + 7) % 7), true);
   }
 
   // 周五 / 下周一 / 本周日

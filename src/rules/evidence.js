@@ -1,5 +1,5 @@
 // 逐字原文证据校验与幻觉拦截（前后端共用，纯 ESM）
-import { parseLine, parseHeaderLine, labelKind, normalize, extractConditions } from './extractor.js';
+import { parseLine, parseHeaderLine, labelKind, normalize, extractConditions, extractInlineConditions } from './extractor.js';
 
 function findNearestSpeaker(chat, lineNo, maxLookback = 15) {
   const lines = String(chat || '').split(/\r?\n/);
@@ -28,14 +28,18 @@ function getNearbyContext(chat, lineNo, maxLookback = 15) {
  * 返回匹配位置信息，对不上则返回 null（判定为无证据幻觉）。
  */
 export function verifyEvidence(evidence, chat) {
-  const ev = String(evidence || '').trim();
-  const src = String(chat || '');
+  const ev = String(evidence || '').replace(/\r\n/g, '\n').trim();
+  const src = String(chat || '').replace(/\r\n/g, '\n');
   if (ev.length < 2) return null;
   const pos = src.indexOf(ev);
   if (pos < 0) return null;
-  const lines = src.split(/\r?\n/);
+  const lines = src.split('\n');
   const lineNo = src.slice(0, pos).split('\n').length;
   const raw = (lines[lineNo - 1] || '').trim();
+  const evNormLen = normalize(ev).length;
+  const rawNormLen = normalize(raw).length;
+  // 防止模型用 2 字泛词（如「通知」「大家」）绕过防幻觉校验：非极短整行原文至少 4 个有效字符
+  if (evNormLen < 4 && evNormLen < rawNormLen) return null;
   return { evidence: ev, pos, lineNo, raw };
 }
 
@@ -45,19 +49,19 @@ export function verifyEvidence(evidence, chat) {
 export function verifyAIItem(it, chat, opts = {}) {
   if (!it || typeof it !== 'object') return null;
 
-  const title = String(it.text || '').trim().replace(/\s+/g, ' ');
-  if (!title || title.length > 80) return null;
+  const title = String(it.text || '').trim().replace(/\s+/g, ' ').slice(0, 120);
+  if (!title) return null;
 
   const hit = verifyEvidence(it.evidence, chat);
   if (!hit) return null;
 
   const { evidence, lineNo, raw } = hit;
+  const nearby = getNearbyContext(chat, lineNo, 15);
   const info = raw ? parseLine(raw) : null;
   let source = info && info.speaker ? info.speaker : '';
   if (!source && it.source) {
     const guessed = String(it.source).trim().slice(0, 24);
     if (guessed && labelKind(guessed) === null) {
-      const nearby = getNearbyContext(chat, lineNo, 15);
       if (nearby.indexOf(guessed) >= 0) source = guessed;
     }
   }
@@ -65,8 +69,10 @@ export function verifyAIItem(it, chat, opts = {}) {
     source = findNearestSpeaker(chat, lineNo, 15);
   }
 
-  let deadline = String(it.deadline || '').trim().slice(0, 32);
-  if (deadline && evidence.indexOf(deadline) < 0 && raw.indexOf(deadline) < 0) deadline = '';
+  let deadline = String(it.deadline || '').trim().slice(0, 40);
+  if (deadline && evidence.indexOf(deadline) < 0 && raw.indexOf(deadline) < 0 && nearby.indexOf(deadline) < 0) {
+    deadline = '';
+  }
 
   const type = ['task', 'reminder', 'request', 'note'].includes(it.type) ? it.type : 'task';
   const state = ['todo', 'confirm'].includes(it.state) ? it.state : 'confirm';
@@ -82,6 +88,14 @@ export function verifyAIItem(it, chat, opts = {}) {
 
   const reasoning = typeof it.reasoning === 'string' ? it.reasoning.trim().slice(0, 160) : '';
 
+  const condSource = evidence || raw || title;
+  const conditions = extractConditions(condSource);
+  for (const c of extractInlineConditions(condSource)) {
+    if (!conditions.some((x) => x.when === c.when && x.then === c.then)) {
+      conditions.push(c);
+    }
+  }
+
   return {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     text: title,
@@ -91,7 +105,7 @@ export function verifyAIItem(it, chat, opts = {}) {
     type: type,
     state: state,
     done: false,
-    conditions: extractConditions(evidence || raw || title),
+    conditions,
     reasons: reasons,
     highlights: [evidence],
     evidence: evidence,

@@ -10,6 +10,7 @@ import {
   IMPERATIVE_RE,
   NEG_PREFIX_RE,
   CANCEL_NOTICE_RE,
+  PAST_COMPLETED_RE,
   QUESTION_END_RE,
   QUESTION_WORD_RE,
   TIME_RE,
@@ -54,14 +55,26 @@ export function parseHeaderLine(line) {
 export function parseLine(line) {
   line = String(line || '').trim();
   if (!line) return null;
-  let m = line.match(/^(.+?)\s+(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+)?(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)$/);
+  // 支持 YYYY-MM-DD / YYYY/MM/DD / YYYY年M月D日 混合头行
+  let m = line.match(/^(.+?)\s+(?:\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日号]?\s+)?(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)$/);
   if (m && NAME_RE.test(m[1].trim())) return { speaker: m[1].trim(), content: m[3].trim(), note: null };
+  // 排除 15:00 时刻开头、http(s):// URL 开头，以及本身含时间/动作词的正文冒号（如「明天下午3点前提交：高数作业」）
+  if (/^\d{1,2}:[0-5]\d(?::[0-5]\d)?(?:\s|$)/.test(line) || /^https?:\/\//i.test(line)) {
+    return { speaker: '', content: line, note: null };
+  }
   m = line.match(/^(.+?)[:：]\s*(.+)$/);
   if (m) {
     const head = m[1].trim();
     const kind = labelKind(head);
     if (kind !== null) return { speaker: '', content: line, note: kind || null };
-    if (NAME_RE.test(head)) return { speaker: head, content: m[2].trim(), note: null };
+    const headLooksLikeBody = /^https?$/i.test(head)
+      || /^\d+$/.test(head)
+      || Boolean(findTime(head))
+      || actionHits(head).length > 0
+      || /@/.test(head);
+    if (!headLooksLikeBody && NAME_RE.test(head)) {
+      return { speaker: head, content: m[2].trim(), note: null };
+    }
   }
   return { speaker: '', content: line, note: null };
 }
@@ -86,12 +99,14 @@ export function escapeHTML(s) {
 }
 
 export function isQuestion(text) {
-  if (QUESTION_END_RE.test(text)) return true;
-  if (!QUESTION_WORD_RE.test(text)) return false;
+  const s = String(text || '').trim();
+  if (QUESTION_END_RE.test(s)) return true;
+  const endsWithQMark = /[？?]\s*$/.test(s);
+  if (!QUESTION_WORD_RE.test(s) && !endsWithQMark) return false;
   for (const w of REQUEST_WORDS) {
-    if (text.indexOf(w) >= 0) return false;
+    if (s.indexOf(w) >= 0) return false;
   }
-  return !IMPERATIVE_RE.test(text);
+  return !IMPERATIVE_RE.test(s);
 }
 
 function actionSkip(text, word, i) {
@@ -164,7 +179,8 @@ function isNegatedAt(text, index) {
 }
 
 const NON_DATE_AFTER = '线楼院窗门车房馆床桌椅机柜架';
-const NON_DATE_UNIT_AFTER = '倍折元块米斤克升个次人岁%';
+const NON_DATE_UNIT_AFTER = '倍折元块米斤克升个次人岁%分版度条项点';
+const VAGUE_WEEK_RE = /^(?:这|本|下|上)周(?:内|以内|之内)?(?:之前|前|截止)?$/;
 
 function timeLooksLikeNonDate(text, m) {
   const s = m[0];
@@ -172,8 +188,8 @@ function timeLooksLikeNonDate(text, m) {
   const before = text.charAt(m.index - 1);
   if (after && /[日号]$/.test(s) && NON_DATE_AFTER.indexOf(after) >= 0) return true;
   if (/[日号]$/.test(s) && before === '第') return true;
-  if (after && /[./月]/.test(s) && NON_DATE_UNIT_AFTER.indexOf(after) >= 0) return true;
-  if (/^\d{1,3}[./月]\d{1,3}$/.test(s) && /^(?:小时|分钟|年)/.test(text.slice(m.index + s.length))) return true;
+  if (after && /[./月-]/.test(s) && NON_DATE_UNIT_AFTER.indexOf(after) >= 0) return true;
+  if (/^\d{1,3}[./月-]\d{1,3}$/.test(s) && /^(?:小时|分钟|年|版本)/.test(text.slice(m.index + s.length))) return true;
   if (before === '.' && /^[0-9]{1,3}(?:小时|分钟)/.test(s)) return true;
   return false;
 }
@@ -181,17 +197,24 @@ function timeLooksLikeNonDate(text, m) {
 export function findTime(text) {
   const re = new RegExp(TIME_RE.source, 'g');
   let m;
+  let fallbackVague = null;
   while ((m = re.exec(text))) {
-    if (!timeLooksLikeNonDate(text, m)) return m;
+    if (!timeLooksLikeNonDate(text, m)) {
+      if (VAGUE_WEEK_RE.test(m[0])) {
+        if (!fallbackVague) fallbackVague = m;
+      } else {
+        return m;
+      }
+    }
     if (m.index === re.lastIndex) re.lastIndex++;
   }
-  return null;
+  return fallbackVague;
 }
 
 function startsNewTimeTask(clause) {
   if (!clause || CONDITION_HEAD_RE.test(clause)) return false;
   const tm = findTime(clause);
-  if (!tm || tm.index > 2) return false;
+  if (!tm || tm.index > 6) return false;
   return actionHits(clause).length > 0;
 }
 
@@ -204,6 +227,9 @@ export function splitLongClauses(text) {
     if (ch === '（' || ch === '(') { depth++; continue; }
     if (ch === '）' || ch === ')') { if (depth) depth--; continue; }
     if ((ch !== '，' && ch !== ',') || depth) continue;
+    const prev = text.slice(last, i).trim();
+    // 条件从句（如「若已确定参加创新赛，请于本周六前提交…」）绝不在逗号处劈断
+    if (CONDITION_HEAD_RE.test(prev)) continue;
     const next = text.slice(i + 1).trim();
     if (!startsNewTimeTask(next)) continue;
     out.push(text.slice(last, i));
@@ -215,7 +241,11 @@ export function splitLongClauses(text) {
 
 export function splitSegments(content) {
   const out = [];
-  for (const hard of content.split(SPLIT_HARD_RE)) {
+  // 保留问号附着在前一句末尾（供 isQuestion 准确判定纯提问）
+  const hardParts = String(content || '')
+    .replace(/([？?]+)/g, '$1\n')
+    .split(/[。；！!;\n]/);
+  for (const hard of hardParts) {
     for (const soft of hard.split(SPLIT_SOFT_RE)) {
       for (const piece of splitLongClauses(soft)) {
         const seg = piece.trim().replace(LEAD_CONJ_RE, '').trim();
@@ -264,6 +294,17 @@ export function extract(content, source, noteIn) {
 
   if (isQuestion(content)) return null;
 
+  let reqWord = null;
+  for (const w of REQUEST_WORDS) {
+    if (content.includes(w)) { reqWord = w; break; }
+  }
+
+  let imperative = null;
+  const im = content.match(IMPERATIVE_RE);
+  if (im) imperative = im[0];
+
+  if (!reqWord && !imperative && CANCEL_NOTICE_RE.test(content)) return null;
+
   let note = noteIn === undefined ? null : noteIn;
   if (!note) {
     const lm = content.match(/^(.{1,6}?)[:：]/);
@@ -279,11 +320,6 @@ export function extract(content, source, noteIn) {
     highlights.push(deadline);
   }
 
-  let reqWord = null;
-  for (const w of REQUEST_WORDS) {
-    if (content.includes(w)) { reqWord = w; break; }
-  }
-
   const bare = content.replace(PAREN_RE, '');
   const bareHits = actionHits(bare);
   const bareOk = bareHits.filter((h) => !isNegatedAt(bare, h.index) && !isCompletedAt(bare, h));
@@ -297,7 +333,8 @@ export function extract(content, source, noteIn) {
     actionInParen = true;
   }
 
-  if (!action && bareHits.length && !reqWord && !deadline) return null;
+  // 所有动作均已被否定/已完成，或属于过去已办结汇报（即便带过去时间词「上周/昨天」也不误抽）
+  if (!action && !reqWord && !imperative && (bareHits.length > 0 || PAST_COMPLETED_RE.test(bare))) return null;
 
   if (action) {
     const actionKind = ACTIVITY_WORDS.indexOf(action) >= 0 ? '活动' : '关键词';
@@ -307,17 +344,10 @@ export function extract(content, source, noteIn) {
     if (!actionInParen) highlights.push(action);
   }
 
-  let imperative = null;
-  const im = content.match(IMPERATIVE_RE);
-  if (im) {
-    imperative = im[0];
-    if (imperative !== action) {
-      reasons.push('提醒语气「' + imperative + '」');
-      highlights.push(imperative);
-    }
+  if (imperative && imperative !== action) {
+    reasons.push('提醒语气「' + imperative + '」');
+    highlights.push(imperative);
   }
-
-  if (!reqWord && !imperative && CANCEL_NOTICE_RE.test(content)) return null;
 
   const conditions = extractConditions(content);
   extractInlineConditions(content).forEach((c) => {
@@ -353,7 +383,8 @@ export function extract(content, source, noteIn) {
   let weak = null;
   for (const w of WEAK_WORDS) {
     if (!weakHit(content, w)) continue;
-    if (w === '如果' && /如果[^。；]{1,40}就/.test(content)) continue;
+    // 条件规则句（如果…就 / 如果…需/须/请）属于确定性条件待办，不降级为模糊 confirm
+    if (w === '如果' && /如果[^。；]{1,40}(?:就|需|须|请|务必|必须)/.test(content)) continue;
     weak = w;
     break;
   }
@@ -363,6 +394,8 @@ export function extract(content, source, noteIn) {
   }
 
   if (!action && !deadline && !relevant && !reqWord) return null;
+  // 纯列表导语（如「各位同学注意：」「通知如下：」）：无具体动作/时间/请求且以冒号结尾，不单独成条
+  if (!action && !deadline && !reqWord && /[：:]\s*$/.test(content) && content.length <= 16) return null;
 
   const isNote = !!note || actionInParen;
 
@@ -374,7 +407,7 @@ export function extract(content, source, noteIn) {
 
   let state;
   if (weak) state = 'confirm';
-  else if (action && !actionInParen && (deadline || relevant || imperative)) state = 'todo';
+  else if (action && !actionInParen && (deadline || relevant || imperative || reqWord || /结束后|之后|以后/.test(content))) state = 'todo';
   else state = 'confirm';
 
   return {
@@ -417,7 +450,7 @@ export function extractAll(text) {
     const info = parseLine(rawLine);
     if (!info) continue;
     const speaker = info.speaker || pendingSpeaker;
-    pendingSpeaker = '';
+    if (info.speaker) pendingSpeaker = info.speaker;
 
     const segs = splitSegments(info.content);
     for (let i = 0; i < segs.length; i++) {

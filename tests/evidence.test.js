@@ -90,3 +90,35 @@ test('parseLine 过滤带 Emoji 的通知字段标签，verifyAIItem 向上回�
   assert.equal(item.source, '活动干事', '误填的字段标签应被过滤并回溯为真实发言人');
   assert.equal(item.deadline, '12月16号（周三）15:00-18:00', '完整时间段不应在 16 字符处被截断');
 });
+
+test('Batch2A 证据校验回归：兼容 CRLF、上下文 deadline、超长标题截断、内联条件与拦截 2 字泛词绕过', () => {
+  const crlfNotice = [
+    '活动干事 12:10 【志愿招募】',
+    '⏰时间：12月18日 14:00-16:00',
+    '请各位同学按时签到，如果下雨就改为线上宣讲'
+  ].join('\r\n');
+
+  // 1. CRLF 多行证据放行 + 跨行上下文保留 deadline + 提取内联条件 + 超长标题截断不判幻觉
+  const longTitle = '12月18日14:00-16:00参加校园志愿招募宣讲会并按时完成现场签到登记同时带好学生证和志愿服务手册'.repeat(2);
+  const ok = verifyAIItem({
+    text: longTitle,
+    deadline: '12月18日 14:00-16:00',
+    source: '活动干事',
+    type: 'task',
+    state: 'todo',
+    relevant: true,
+    evidence: '⏰时间：12月18日 14:00-16:00\n请各位同学按时签到，如果下雨就改为线上宣讲'
+  }, crlfNotice, { origin: 'ai-text' });
+  assert.ok(ok, 'CRLF 多行证据与超长标题应正常通过');
+  assert.equal(ok.deadline, '12月18日 14:00-16:00');
+  assert.ok(ok.text.length <= 120);
+  assert.equal(ok.conditions.length, 1);
+
+  // 2. 2 字泛词（「通知」）绝不能绕过防幻觉校验
+  const spoof = verifyAIItem({
+    text: '明天交一万字毕业论文',
+    deadline: '明天',
+    evidence: '通知'
+  }, '班长 09:00 通知：大家早上好', { origin: 'ai-text' });
+  assert.equal(spoof, null, '2 字泛词证据必须被拦截');
+});

@@ -2,15 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { extractAll, displayText } from '../src/rules/extractor.js';
+import { extractAll, displayText, parseLine } from '../src/rules/extractor.js';
 import { resolveDeadline, ensureDueDates } from '../src/rules/dates.js';
 
 const samplePath = path.resolve(process.cwd(), 'sample-chat.txt');
 const sampleText = fs.readFileSync(samplePath, 'utf8');
 
-test('sample-chat.txt 提取 8 条待办并合并 1 条重复高数作业', () => {
+test('sample-chat.txt 提取 7 条待办并合并 1 条重复高数作业（排除闲聊借笔记与取消通知）', () => {
   const res = extractAll(sampleText);
-  assert.equal(res.items.length, 8);
+  assert.equal(res.items.length, 7);
   assert.equal(res.deduped, 1);
 
   for (const item of res.items) {
@@ -19,9 +19,10 @@ test('sample-chat.txt 提取 8 条待办并合并 1 条重复高数作业', () =
     assert.ok(item.raw && item.raw.length > 0, `缺少原始行: ${item.text}`);
   }
 
-  // 取消通知与闲聊疑问句不应被提取
+  // 取消通知、闲聊疑问句与纯借笔记均不应被提取
   assert.equal(res.items.some((i) => i.text.includes('选修课取消')), false);
   assert.equal(res.items.some((i) => i.text.includes('中午一起吃饭吗')), false);
+  assert.equal(res.items.some((i) => i.text.includes('谁有上学期的高数笔记')), false);
 
   // 含糊措辞应进入待确认
   const lab = res.items.find((i) => i.text.includes('实验室'));
@@ -66,4 +67,47 @@ test('相对日期以导入时间为锚点稳定解析，相对事件留空进�
   ensureDueDates(items, anchor);
   assert.equal(items[0].dueDate, '2026-12-07');
   assert.equal(items[1].dueDate, null);
+});
+
+test('Batch2A 边界回归：parseLine 不误切时刻/URL/含冒号正文，两行头多行通知保留发言人', () => {
+  assert.equal(parseLine('15:00 开会，请大家准时参加').speaker, '');
+  assert.equal(parseLine('https://example.com 明天下午5点前记得填表').speaker, '');
+  assert.equal(parseLine('明天下午3点前提交：高数作业').speaker, '');
+  assert.equal(parseLine('班长 2026年12月6日 09:15 明天下午5点前交高数作业').speaker, '班长');
+
+  const colonTodo = extractAll('明天下午3点前提交：高数作业');
+  assert.equal(colonTodo.items.length, 1);
+  assert.ok(colonTodo.items[0].text.includes('高数作业'));
+
+  const multiLine = extractAll([
+    '班长 2026-12-06 09:15',
+    '各位同学注意：',
+    '1. 周三前交实验报告',
+    '2. 周五前交高数作业'
+  ].join('\n'));
+  assert.equal(multiLine.items.length, 2);
+  assert.equal(multiLine.items[0].source, '班长');
+  assert.equal(multiLine.items[1].source, '班长');
+});
+
+test('Batch2A 日期解析边界回归：闰年/下周末/星期区间/带前缀下下周/下月/明年/MM-DD/小数排除', () => {
+  const thu = new Date(2026, 11, 10, 10, 0, 0).getTime(); // 2026-12-10 周四
+  const mon = new Date(2026, 11, 7, 10, 0, 0).getTime();  // 2026-12-07 周一
+  const dec27 = new Date(2027, 11, 20, 10, 0, 0).getTime(); // 2027-12-20（平年跨闰年）
+  const aug = new Date(2026, 7, 15, 10, 0, 0).getTime();  // 2026-08-15
+  const dec03 = new Date(2026, 11, 3, 10, 0, 0).getTime(); // 2026-12-03
+
+  assert.equal(resolveDeadline('2月29日', dec27)?.date, '2028-02-29');
+  assert.equal(resolveDeadline('下周末', thu)?.date, '2026-12-19');
+  assert.equal(resolveDeadline('上周末', thu)?.date, '2026-12-05');
+  assert.equal(resolveDeadline('下周一到周五', mon)?.date, '2026-12-18');
+  assert.equal(resolveDeadline('下周六周日', mon)?.date, '2026-12-20');
+  assert.equal(resolveDeadline('请于下下周三', thu)?.date, '2026-12-23');
+  assert.equal(resolveDeadline('下月15号', dec03)?.date, '2027-01-15');
+  assert.equal(resolveDeadline('下个月5日', dec03)?.date, '2027-01-05');
+  assert.equal(resolveDeadline('明年10月1日', aug)?.date, '2027-10-01');
+  assert.equal(resolveDeadline('12-20', thu)?.date, '2026-12-20');
+  assert.equal(resolveDeadline('下午3.5点', thu)?.date, '2026-12-10');
+  assert.equal(resolveDeadline('2026-12-10', thu)?.date, '2026-12-10');
+  assert.equal(extractAll('同学甲 19:05 我这次模拟考拿了88.5分，离90分还差1.5分').items.length, 0);
 });
