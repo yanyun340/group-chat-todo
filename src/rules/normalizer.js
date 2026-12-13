@@ -110,6 +110,10 @@ export function sanitizeItem(raw, options = {}) {
     item.doneAt = null;
   }
 
+  if (typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)) {
+    item.updatedAt = raw.updatedAt;
+  }
+
   if (Array.isArray(raw.conditions)) {
     for (const c of raw.conditions.slice(0, 10)) {
       if (!c || typeof c !== 'object') continue;
@@ -134,14 +138,16 @@ export function sanitizeItem(raw, options = {}) {
     if (typeof raw.dueDateInferred === 'boolean') {
       item.dueDateInferred = raw.dueDateInferred;
     }
+    if (isManualDue) item.manualDue = false;
   } else if (typeof raw.dueDate === 'string' && isValidDateKey(raw.dueDate)) {
     item.dueDate = raw.dueDate.trim();
     item.dueDateSource = isManualDue ? 'manual' : 'auto';
     item.dueDateInferred = raw.dueDateInferred === true;
+    if (isManualDue) item.manualDue = true;
   } else if (isManualDue) {
     item.dueDateSource = 'manual';
+    item.manualDue = false;
   }
-  if (isManualDue) item.manualDue = true;
 
   return item;
 }

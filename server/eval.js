@@ -212,11 +212,12 @@ export function selectRepresentativeCases(benchCases, limit) {
   return picked;
 }
 
-async function runWithConcurrency(items, concurrency, worker) {
+async function runWithConcurrency(items, concurrency, worker, signal = null) {
   const limit = Math.max(1, Math.min(Number(concurrency) || 1, items.length || 1));
   let cursor = 0;
   const runners = Array.from({ length: limit }, async () => {
     while (cursor < items.length) {
+      if (signal?.aborted) break;
       const current = cursor++;
       await worker(items[current], current);
     }
@@ -234,7 +235,8 @@ export async function runBenchmark({
   benchmarkPath = DEFAULT_BENCHMARK_PATH,
   extractAI = null,
   aiSampleLimit = 0,
-  aiConcurrency = 1
+  aiConcurrency = 1,
+  signal = null
 } = {}) {
   const validMode = ['rule', 'ai', 'both'].includes(mode) ? mode : 'rule';
   if ((validMode === 'ai' || validMode === 'both') && typeof extractAI !== 'function') {
@@ -284,8 +286,10 @@ export async function runBenchmark({
     }
 
     await runWithConcurrency(aiTargets, aiConcurrency, async ({ index, c }) => {
+      if (signal?.aborted) return;
       const t0 = performance.now();
       const res = await extractAI(c.chat, { caseId: c.id, category: c.category });
+      if (signal?.aborted || res?.aborted) return;
       const latencyMs = performance.now() - t0;
       const score = scoreCase(res?.items || [], c.expected, {
         latencyMs,
@@ -297,7 +301,7 @@ export async function runBenchmark({
         fallback: Boolean(res?.fallback),
         droppedSamples: Array.isArray(res?.droppedSamples) ? res.droppedSamples : []
       };
-    });
+    }, signal);
 
     for (let i = 0; i < cases.length; i++) {
       if (cases[i].ai) {

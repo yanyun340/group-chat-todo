@@ -1,5 +1,5 @@
 // 话里有事 · 轻量 PWA Service Worker（零依赖 · 严格跳过 /api/ 与 SSE 流）
-const CACHE_NAME = 'hualiyoushi-shell-v11';
+const CACHE_NAME = 'hualiyoushi-shell-v12';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -35,7 +35,6 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then((cache) => cache.addAll(SHELL_ASSETS))
-      .catch(() => {})
       .then(() => self.skipWaiting())
   );
 });
@@ -69,9 +68,12 @@ self.addEventListener('fetch', (event) => {
         const exact = await caches.match(req);
         if (exact) return exact;
         if (req.mode === 'navigate') {
-          return (await caches.match(req, { ignoreSearch: true })) || caches.match('/index.html');
+          return (await caches.match(req, { ignoreSearch: true }))
+            || (await caches.match('/index.html'))
+            || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
         }
-        return caches.match(req, { ignoreSearch: true });
+        return (await caches.match(req, { ignoreSearch: true }))
+          || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
       })
   );
 });

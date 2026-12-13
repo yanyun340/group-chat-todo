@@ -23,6 +23,18 @@ async function renameWithRetry(src, dest, retries = 3) {
   }
 }
 
+async function readFileWithRetry(filePath, retries = 3) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fs.readFile(filePath, 'utf8');
+    } catch (err) {
+      const transient = err && (err.code === 'EPERM' || err.code === 'EBUSY' || err.code === 'EACCES');
+      if (!transient || attempt === retries) throw err;
+      await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+    }
+  }
+}
+
 export function createStorage(dataFile) {
   let queue = Promise.resolve();
 
@@ -33,14 +45,27 @@ export function createStorage(dataFile) {
     return task;
   }
 
-  async function readUnsafe() {
+  async function readUnsafe({ allowCorruptFallback = false } = {}) {
+    let raw;
     try {
-      const raw = await fs.readFile(dataFile, 'utf8');
-      return normalizeStore(JSON.parse(raw));
+      raw = await readFileWithRetry(dataFile);
     } catch (e) {
       if (e && e.code === 'ENOENT') return createDefaultStore();
-      console.warn('[storage] 读取或解析存储文件失败，已回退为空空间:', dataFile, e?.message || e);
-      return createDefaultStore();
+      if (allowCorruptFallback) {
+        console.warn('[storage] 读取存储文件失败，临时返回空空间:', dataFile, e?.message || e);
+        return createDefaultStore();
+      }
+      throw e;
+    }
+
+    try {
+      return normalizeStore(JSON.parse(raw));
+    } catch (e) {
+      const backup = `${dataFile}.corrupt.${Date.now()}`;
+      await fs.copyFile(dataFile, backup).catch(() => {});
+      console.warn('[storage] 存储文件 JSON 损坏，已备份至:', backup, e?.message || e);
+      if (allowCorruptFallback) return createDefaultStore();
+      throw new Error(`存储文件已损坏（已尝试备份至 ${path.basename(backup)}），为防止覆盖历史数据已中止本次写入`);
     }
   }
 
@@ -58,12 +83,12 @@ export function createStorage(dataFile) {
   }
 
   async function read() {
-    return readUnsafe();
+    return enqueue(() => readUnsafe({ allowCorruptFallback: true }));
   }
 
   async function write(payload) {
     return enqueue(async () => {
-      const current = await readUnsafe();
+      const current = await readUnsafe({ allowCorruptFallback: false });
       const now = Date.now();
       const nextRev = Math.max(current.revision || 0, Number.isInteger(payload?.revision) ? payload.revision : 0) + 1;
       const clean = normalizeStore({
@@ -82,7 +107,7 @@ export function createStorage(dataFile) {
    */
   async function update(mutator) {
     return enqueue(async () => {
-      const current = await readUnsafe();
+      const current = await readUnsafe({ allowCorruptFallback: false });
       const draft = await mutator(current);
       if (!draft) return current;
       const now = Date.now();

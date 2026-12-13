@@ -3,6 +3,7 @@ import { extractAll } from '../src/rules/extractor.js';
 import { parseAndVerifyAIItems } from '../src/rules/evidence.js';
 import {
   resolveLLMProvider,
+  assertSafeRemoteHost,
   createTimedAbort,
   consumeOpenAIChatStream,
   formatUpstreamHttpError
@@ -72,6 +73,7 @@ export async function runVisionPipeline({
   config = {},
   onEvent = () => {},
   fetchImpl = globalThis.fetch,
+  lookupImpl = null,
   signal = null,
   timeoutMs = 60000,
   allowLoopback = true
@@ -176,6 +178,12 @@ export async function runVisionPipeline({
   };
 
   try {
+    if (fetchImpl === globalThis.fetch || typeof lookupImpl === 'function') {
+      await assertSafeRemoteHost(provider.endpoint, {
+        allowLoopback,
+        ...(typeof lookupImpl === 'function' ? { lookupImpl } : {})
+      });
+    }
     const res = await fetchImpl(provider.endpoint, {
       method: 'POST',
       headers,

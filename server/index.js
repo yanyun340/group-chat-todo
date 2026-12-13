@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { loadDotEnv, getConfig } from './env.js';
 import { createStorage, createDefaultStore } from './storage.js';
 import { createRateLimiter } from './ratelimit.js';
-import { isLoopbackIp, resolveLLMProvider, createTimedAbort, formatUpstreamHttpError } from './llm.js';
+import { isLoopbackIp, resolveLLMProvider, assertSafeRemoteHost, createTimedAbort, formatUpstreamHttpError } from './llm.js';
 import { sendSSE, runExtractPipeline } from './agent.js';
-import { runVisionPipeline } from './vision.js';
+import { validateImageDataUrl, runVisionPipeline } from './vision.js';
 import { generateICS } from './ics.js';
 import { generateDigest } from './digest.js';
 import { runBenchmark } from './eval.js';
@@ -62,11 +62,14 @@ function sendJSON(res, status, data) {
   res.end(body);
 }
 
-function getClientIp(req, trustProxy = false, trustProxyHops = 1) {
+const ALLOWED_TRUST_PROXY_HEADERS = new Set(['cf-connecting-ip', 'true-client-ip']);
+
+function getClientIp(req, trustProxy = false, trustProxyHops = 1, trustProxyHeader = '') {
   if (trustProxy) {
-    // 优先使用边缘反向代理注入的单值真实客户端 IP 头，避免客户端伪造 X-Forwarded-For 首段
-    for (const hdr of ['cf-connecting-ip', 'true-client-ip']) {
-      const val = req.headers[hdr];
+    // 仅在部署运维显式指定信任的单值边缘头（如 Cloudflare 场景）时才读取该头，避免客户端伪造绕过限流与鉴权
+    const customHeader = String(trustProxyHeader || '').trim().toLowerCase();
+    if (ALLOWED_TRUST_PROXY_HEADERS.has(customHeader)) {
+      const val = req.headers[customHeader];
       if (typeof val === 'string' && val.trim()) {
         return val.trim();
       }
@@ -155,40 +158,69 @@ function resolveStaticPath(rootDir, pathname) {
  * 合并服务端并发外部写入（/api/ingest 或 /api/mcp），防止前端全量 PUT 覆盖丢失数据。
  */
 function mergeWorkspaceWithServer(current, payload) {
-  const clientGroups = Array.isArray(payload.groups) ? payload.groups.slice() : [];
+  const clientGroups = Array.isArray(payload.groups) ? payload.groups.map((g) => (g && typeof g === 'object' ? { ...g } : g)) : [];
   const deletedGroupSet = new Set(Array.isArray(payload.deletedGroupIds) ? payload.deletedGroupIds.map(String) : []);
-  const clientGroupIds = new Set(clientGroups.map((g) => g && g.id).filter(Boolean));
+  const clientGroupById = new Map(clientGroups.filter((g) => g && g.id).map((g) => [g.id, g]));
   const mergedGroups = clientGroups.slice();
-  for (const g of current.groups || []) {
-    if (g && g.id && !clientGroupIds.has(g.id) && !deletedGroupSet.has(String(g.id))) {
-      clientGroupIds.add(g.id);
-      mergedGroups.push(g);
-    }
-  }
-
-  const clientItems = Array.isArray(payload.items) ? payload.items.slice() : [];
-  const deletedSet = new Set(Array.isArray(payload.deletedIds) ? payload.deletedIds.map(String) : []);
-  const clientIds = new Set(clientItems.map((it) => it && String(it.id)).filter(Boolean));
-  const clientKeys = new Set(
-    clientItems.map((it) => (it?.groupId || 'default') + '::' + normalize(it?.text || ''))
-  );
   const clientSyncedAt = typeof payload.syncedAt === 'number' && Number.isFinite(payload.syncedAt)
     ? payload.syncedAt
     : 0;
+
+  for (const g of current.groups || []) {
+    if (!g || !g.id || deletedGroupSet.has(String(g.id))) continue;
+    const localG = clientGroupById.get(g.id);
+    if (!localG) {
+      clientGroupById.set(g.id, g);
+      mergedGroups.push(g);
+    } else if (typeof g.updatedAt === 'number' && g.updatedAt > clientSyncedAt && g.rawChat) {
+      const srvRaw = String(g.rawChat).trim();
+      const cliRaw = String(localG.rawChat || '').trim();
+      if (srvRaw && srvRaw !== cliRaw && !cliRaw.includes(srvRaw)) {
+        localG.rawChat = cliRaw ? `${cliRaw}\n${srvRaw}` : srvRaw;
+        localG.updatedAt = Math.max(localG.updatedAt || 0, g.updatedAt);
+      }
+    }
+  }
+
+  const clientItems = Array.isArray(payload.items) ? payload.items.map((it) => (it && typeof it === 'object' ? { ...it } : it)) : [];
+  const deletedSet = new Set(Array.isArray(payload.deletedIds) ? payload.deletedIds.map(String) : []);
+  const clientById = new Map(clientItems.filter((it) => it && it.id).map((it) => [String(it.id), it]));
+  const clientKeys = new Set(
+    clientItems.map((it) => (it?.groupId || 'default') + '::' + normalize(it?.text || ''))
+  );
 
   let mergedExternal = 0;
   const extras = [];
   for (const it of current.items || []) {
     if (!it || !it.id) continue;
     const idStr = String(it.id);
-    if (clientIds.has(idStr) || deletedSet.has(idStr)) continue;
+    if (deletedSet.has(idStr)) continue;
+    const localIt = clientById.get(idStr);
+    if (localIt) {
+      // 合并外部 MCP update_todo 对已有条目的更新（避免旧快照覆写）
+      const srvUpdated = typeof it.updatedAt === 'number' && Number.isFinite(it.updatedAt) ? it.updatedAt : 0;
+      const cliUpdated = typeof localIt.updatedAt === 'number' && Number.isFinite(localIt.updatedAt) ? localIt.updatedAt : 0;
+      if (srvUpdated > clientSyncedAt && srvUpdated > cliUpdated) {
+        if (typeof it.done === 'boolean') localIt.done = it.done;
+        if (it.doneAt !== undefined) localIt.doneAt = it.doneAt;
+        if (it.dueDate !== undefined) {
+          localIt.dueDate = it.dueDate;
+          localIt.dueDateSource = it.dueDateSource;
+          localIt.manualDue = it.manualDue;
+          localIt.dueDateInferred = it.dueDateInferred;
+        }
+        localIt.updatedAt = srvUpdated;
+        mergedExternal += 1;
+      }
+      continue;
+    }
     const key = (it.groupId || 'default') + '::' + normalize(it.text || '');
     if (clientKeys.has(key)) continue;
 
     const isExternalOrigin = it.origin === 'ingest' || it.origin === 'mcp';
     const isNewerThanClient = typeof it.importedAt === 'number' && it.importedAt > clientSyncedAt;
     if (isExternalOrigin || isNewerThanClient) {
-      clientIds.add(idStr);
+      clientById.set(idStr, it);
       clientKeys.add(key);
       extras.push(it);
       mergedExternal += 1;
@@ -212,6 +244,7 @@ export function createAppServer(options = {}) {
   const storage = createStorage(dataFile);
   const workspaceDir = path.join(path.dirname(dataFile), 'workspaces');
   const workspaceStorages = new Map();
+  const pendingWorkspaceLoads = new Map();
   const WORKSPACE_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
   const MAX_WORKSPACE_FILES = Number.isInteger(options.maxWorkspaces) && options.maxWorkspaces > 0
     ? options.maxWorkspaces
@@ -249,36 +282,81 @@ export function createAppServer(options = {}) {
     return task;
   }
 
-  async function resolveWorkspaceStorage(req, { createIfMissing = false } = {}) {
+  function parseWorkspaceHeader(req) {
     const rawId = String(req.headers['x-workspace-id'] || '').trim();
-    if (!rawId || rawId === 'default') return { ok: true, id: null, isGlobal: true, storage };
+    if (!rawId || rawId === 'default') return { ok: true, id: null, isGlobal: true };
     if (!WORKSPACE_ID_RE.test(rawId)) {
       return { ok: false, error: '无效的 X-Workspace-Id 格式' };
     }
-    let wsStorage = workspaceStorages.get(rawId);
-    if (wsStorage) {
+    return { ok: true, id: rawId, isGlobal: false };
+  }
+
+  async function resolveWorkspaceStorage(req, { createIfMissing = false } = {}) {
+    const parsed = parseWorkspaceHeader(req);
+    if (!parsed.ok) return parsed;
+    if (parsed.isGlobal) return { ok: true, id: null, isGlobal: true, storage };
+    const rawId = parsed.id;
+
+    const existing = workspaceStorages.get(rawId);
+    if (existing) {
       // 刷新 LRU 顺序
       workspaceStorages.delete(rawId);
-      workspaceStorages.set(rawId, wsStorage);
-      return { ok: true, id: rawId, isGlobal: false, storage: wsStorage };
+      workspaceStorages.set(rawId, existing);
+      return { ok: true, id: rawId, isGlobal: false, storage: existing };
     }
 
-    const wsFile = path.join(workspaceDir, `${rawId}.json`);
-    const exists = await fs.access(wsFile).then(() => true, () => false);
-    if (!exists && !createIfMissing) {
-      // 只读请求命中不存在的访客空间时直接返回空态，不占缓存也不建文件
-      return { ok: true, id: rawId, isGlobal: false, storage: null };
+    // 单飞初始化：避免同一 rawId 并发触发双 createStorage 实例绕过串行锁
+    const pendingKey = `${rawId}:${createIfMissing ? 'w' : 'r'}`;
+    if (pendingWorkspaceLoads.has(pendingKey)) {
+      return pendingWorkspaceLoads.get(pendingKey);
     }
-    if (!exists && createIfMissing) {
-      await pruneWorkspaceFilesIfNeeded(rawId, { targetCount: Math.max(0, MAX_WORKSPACE_FILES - 1) });
-    }
-    if (workspaceStorages.size >= MAX_WORKSPACE_FILES) {
-      const oldestKey = workspaceStorages.keys().next().value;
-      if (oldestKey) workspaceStorages.delete(oldestKey);
-    }
-    wsStorage = createStorage(wsFile);
-    workspaceStorages.set(rawId, wsStorage);
-    return { ok: true, id: rawId, isGlobal: false, storage: wsStorage };
+
+    const loadTask = (async () => {
+      // 写路径等待同 rawId 已有的读/写初始化任务，防止竞态创建
+      const otherKey = `${rawId}:${createIfMissing ? 'r' : 'w'}`;
+      if (pendingWorkspaceLoads.has(otherKey)) {
+        await pendingWorkspaceLoads.get(otherKey).catch(() => {});
+      }
+      const cachedAfterWait = workspaceStorages.get(rawId);
+      if (cachedAfterWait) {
+        workspaceStorages.delete(rawId);
+        workspaceStorages.set(rawId, cachedAfterWait);
+        return { ok: true, id: rawId, isGlobal: false, storage: cachedAfterWait };
+      }
+
+      const wsFile = path.join(workspaceDir, `${rawId}.json`);
+      const exists = await fs.access(wsFile).then(() => true, () => false);
+      if (!exists && !createIfMissing) {
+        return { ok: true, id: rawId, isGlobal: false, storage: null };
+      }
+      if (!exists && createIfMissing) {
+        await pruneWorkspaceFilesIfNeeded(rawId, { targetCount: Math.max(0, MAX_WORKSPACE_FILES - 1) });
+      }
+      const cachedAgain = workspaceStorages.get(rawId);
+      if (cachedAgain) {
+        workspaceStorages.delete(rawId);
+        workspaceStorages.set(rawId, cachedAgain);
+        return { ok: true, id: rawId, isGlobal: false, storage: cachedAgain };
+      }
+      if (workspaceStorages.size >= MAX_WORKSPACE_FILES) {
+        const oldestKey = workspaceStorages.keys().next().value;
+        if (oldestKey) {
+          const evicted = workspaceStorages.get(oldestKey);
+          workspaceStorages.delete(oldestKey);
+          if (evicted && typeof evicted.flush === 'function') {
+            await evicted.flush().catch(() => {});
+          }
+        }
+      }
+      const wsStorage = createStorage(wsFile);
+      workspaceStorages.set(rawId, wsStorage);
+      return { ok: true, id: rawId, isGlobal: false, storage: wsStorage };
+    })().finally(() => {
+      pendingWorkspaceLoads.delete(pendingKey);
+    });
+
+    pendingWorkspaceLoads.set(pendingKey, loadTask);
+    return loadTask;
   }
 
   async function readWorkspaceForRequest(req, { allowLoopback = true, endpointName = '/api/workspaces', readStore = true } = {}) {
@@ -300,11 +378,22 @@ export function createAppServer(options = {}) {
 
   const server = http.createServer(async (req, res) => {
     try {
-      const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      let url;
+      try {
+        const host = String(req.headers.host || 'localhost').trim() || 'localhost';
+        url = new URL(req.url || '/', `http://${host}`);
+      } catch {
+        return sendJSON(res, 400, { ok: false, error: '无效的请求路径或 Host 头' });
+      }
       const pathname = url.pathname;
       const method = (req.method || 'GET').toUpperCase();
-      const ip = getClientIp(req, config.trustProxy, config.trustProxyHops);
-      const allowLoopback = isLoopbackIp(ip);
+      const ip = getClientIp(req, config.trustProxy, config.trustProxyHops, config.trustProxyHeader);
+      const hasForwardedHeader = config.trustProxy && Boolean(
+        req.headers['x-forwarded-for'] ||
+        (ALLOWED_TRUST_PROXY_HEADERS.has(config.trustProxyHeader) && req.headers[config.trustProxyHeader])
+      );
+      // 仅物理直连本机环回且未携带反代转发头时允许环回特权；经反代转发的公网流量一律禁止 loopback 特权
+      const allowLoopback = isLoopbackIp(req.socket?.remoteAddress) && !hasForwardedHeader;
 
       // ---- API 路由 ----
       if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
@@ -339,9 +428,10 @@ export function createAppServer(options = {}) {
       }
 
       if (pathname === '/api/workspaces' && method === 'PUT') {
-        const ws = await resolveWorkspaceStorage(req, { createIfMissing: true });
-        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
-        if (ws.isGlobal && !allowLoopback) {
+        // 先校验工作区头、鉴权与请求体 JSON，再按需创建/淘汰磁盘文件，防止非法请求驱逐他人工作区
+        const wsHead = parseWorkspaceHeader(req);
+        if (!wsHead.ok) return sendJSON(res, 400, { ok: false, error: wsHead.error });
+        if (wsHead.isGlobal && !allowLoopback) {
           const authCheck = verifyIngestAuth(req, config, allowLoopback, '/api/workspaces');
           if (!authCheck.ok) return sendJSON(res, authCheck.status, { ok: false, error: authCheck.error });
         }
@@ -352,6 +442,12 @@ export function createAppServer(options = {}) {
         } catch {
           return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
         }
+        if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+          return sendJSON(res, 400, { ok: false, error: '工作区载荷必须为 JSON 对象' });
+        }
+
+        const ws = await resolveWorkspaceStorage(req, { createIfMissing: true });
+        if (!ws.ok) return sendJSON(res, 400, { ok: false, error: ws.error });
 
         const hasBaseRev = Number.isInteger(payload.baseRevision) && payload.baseRevision >= 0;
         let mergedExternal = 0;
@@ -399,6 +495,9 @@ export function createAppServer(options = {}) {
 
         const timedAbort = createTimedAbort(null, 15000, '连接测试超时');
         try {
+          if (fetchImpl === globalThis.fetch) {
+            await assertSafeRemoteHost(provider.endpoint, { allowLoopback });
+          }
           const upstream = await fetchImpl(provider.endpoint, {
             method: 'POST',
             headers,
@@ -461,12 +560,15 @@ export function createAppServer(options = {}) {
           const check = limiter.consume(ip);
           quotaRemaining = check.quota.ipRemaining;
           if (!check.allowed) {
-            const local = extractAll(text);
+            const maxChars = Number(config.maxTextChars) > 0 ? Number(config.maxTextChars) : 6000;
+            const truncated = text.length > maxChars;
+            const clipped = truncated ? text.slice(0, maxChars) : text;
+            const local = extractAll(clipped);
             const items = local.items.map((it) => ({ ...it, groupId, origin: it.origin || 'rule' }));
             sendSSE(res, 'step', {
               stage: 'prefilter',
               status: 'done',
-              summary: `本地规则预筛命中 ${items.length} 条候选`
+              summary: `本地规则预筛命中 ${items.length} 条候选${truncated ? `（已截取前 ${maxChars} 字）` : ''}`
             });
             sendSSE(res, 'step', {
               stage: 'llm',
@@ -488,6 +590,7 @@ export function createAppServer(options = {}) {
               dupes: local.deduped,
               usedModel: 'local-rules',
               fallback: true,
+              truncated,
               quotaRemaining: 0
             });
             res.end();
@@ -496,7 +599,9 @@ export function createAppServer(options = {}) {
         }
 
         const abortCtrl = new AbortController();
-        req.on('close', () => abortCtrl.abort());
+        res.on('close', () => {
+          if (!res.writableEnded) abortCtrl.abort();
+        });
 
         const result = await runExtractPipeline({
           text,
@@ -540,6 +645,9 @@ export function createAppServer(options = {}) {
         const groupId = String(payload.groupId || 'default').trim() || 'default';
         const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
 
+        // 先校验图片格式与体积，不合法时直接降级返回，绝不白烧免费额度
+        const imgCheck = validateImageDataUrl(imageDataUrl, config.maxImageBytes);
+
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
           'Cache-Control': 'no-cache, no-transform',
@@ -548,7 +656,7 @@ export function createAppServer(options = {}) {
         });
 
         let quotaRemaining = null;
-        if (!customAI && config.deepseekApiKey) {
+        if (imgCheck.ok && !customAI && config.deepseekApiKey) {
           const check = limiter.consume(ip);
           quotaRemaining = check.quota.ipRemaining;
           if (!check.allowed) {
@@ -570,7 +678,9 @@ export function createAppServer(options = {}) {
         }
 
         const abortCtrl = new AbortController();
-        req.on('close', () => abortCtrl.abort());
+        res.on('close', () => {
+          if (!res.writableEnded) abortCtrl.abort();
+        });
 
         const result = await runVisionPipeline({
           imageDataUrl,
@@ -782,9 +892,14 @@ export function createAppServer(options = {}) {
         let notice = '';
         let quotaExhausted = false;
 
+        const abortCtrl = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) abortCtrl.abort();
+        });
+
         if (mode === 'ai' || mode === 'both') {
           if (customAI) {
-            // 用户自填自有 Key：跑全量 36 条（3 并发提速）
+            // 用户自填自有 Key：跑全量样本（3 并发提速）
             aiSampleLimit = 0;
             aiConcurrency = 3;
             extractAI = async (chat) => runExtractPipeline({
@@ -793,6 +908,7 @@ export function createAppServer(options = {}) {
               customAI,
               config,
               fetchImpl,
+              signal: abortCtrl.signal,
               allowLoopback
             });
           } else if (config.deepseekApiKey) {
@@ -801,12 +917,15 @@ export function createAppServer(options = {}) {
             const allowedSlots = Math.min(config.evalServerSampleSize, q.ipRemaining, q.globalRemaining);
             if (allowedSlots <= 0) {
               quotaExhausted = true;
-              notice = '今日免费体验额度已用完，已仅返回全量本地规则评测；填入自有 API Key 可运行全量 36 条 AI 对比。';
+              notice = '今日免费体验额度已用完，已仅返回全量本地规则评测；填入自有 API Key 可运行全量 AI 对比。';
             } else {
               aiSampleLimit = allowedSlots;
               aiConcurrency = 2;
-              notice = `免费体验模式已按 9 大场景代表性抽样 ${allowedSlots} 条运行 AI 对比（按实际调用扣减额度）；填入自有 API Key 可解锁全量 36 条对比。`;
+              notice = `免费体验模式已按场景代表性抽样 ${allowedSlots} 条运行 AI 对比（按实际调用扣减额度）；填入自有 API Key 可解锁全量对比。`;
               extractAI = async (chat) => {
+                if (abortCtrl.signal.aborted) {
+                  return { items: [], dropped: 0, dupes: 0, droppedSamples: [], usedModel: 'aborted', fallback: false, aborted: true };
+                }
                 const check = limiter.consume(ip);
                 if (!check.allowed) {
                   return runExtractPipeline({
@@ -815,6 +934,7 @@ export function createAppServer(options = {}) {
                     customAI: null,
                     config: { ...config, deepseekApiKey: '' },
                     fetchImpl,
+                    signal: abortCtrl.signal,
                     allowLoopback
                   });
                 }
@@ -824,6 +944,7 @@ export function createAppServer(options = {}) {
                   customAI: null,
                   config,
                   fetchImpl,
+                  signal: abortCtrl.signal,
                   allowLoopback
                 });
               };
@@ -831,13 +952,14 @@ export function createAppServer(options = {}) {
           } else {
             // 无服务端 Key 且无自定义 Key：允许优雅降级本地规则运行
             aiSampleLimit = config.evalServerSampleSize;
-            notice = '当前未配置 API Key，AI 管线已自动降级为本地规则演示；填入自有 API Key 可运行全量 36 条真实 AI 对比。';
+            notice = '当前未配置 API Key，AI 管线已自动降级为本地规则演示；填入自有 API Key 可运行全量真实 AI 对比。';
             extractAI = async (chat) => runExtractPipeline({
               text: chat,
               groupId: 'eval',
               customAI: null,
               config: { ...config, deepseekApiKey: '' },
               fetchImpl,
+              signal: abortCtrl.signal,
               allowLoopback
             });
           }
@@ -853,8 +975,13 @@ export function createAppServer(options = {}) {
           benchmarkPath: path.join(rootDir, 'eval', 'benchmark.json'),
           extractAI: effectiveMode === 'rule' ? null : extractAI,
           aiSampleLimit,
-          aiConcurrency
+          aiConcurrency,
+          signal: abortCtrl.signal
         });
+        if (abortCtrl.signal.aborted) {
+          if (!res.writableEnded) res.end();
+          return;
+        }
         return sendJSON(res, 200, {
           ok: true,
           data: {
@@ -897,10 +1024,12 @@ export function createAppServer(options = {}) {
         const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
 
         let assistantConfig = config;
+        let forcedFallbackReason = '';
         if (!customAI && config.deepseekApiKey) {
           const check = limiter.consume(ip);
           if (!check.allowed) {
             assistantConfig = { ...config, deepseekApiKey: '' };
+            forcedFallbackReason = check.reason || '今日免费体验额度已用完，已自动切回本地日程顾问';
           }
         }
 
@@ -912,7 +1041,9 @@ export function createAppServer(options = {}) {
         });
 
         const abortCtrl = new AbortController();
-        req.on('close', () => abortCtrl.abort());
+        res.on('close', () => {
+          if (!res.writableEnded) abortCtrl.abort();
+        });
 
         await runAssistantStream({
           message,
@@ -925,6 +1056,7 @@ export function createAppServer(options = {}) {
           fetchImpl,
           signal: abortCtrl.signal,
           allowLoopback,
+          forcedFallbackReason,
           onEvent: (event, data) => sendSSE(res, event, data)
         });
         res.end();
@@ -1010,17 +1142,16 @@ export function createAppServer(options = {}) {
           });
         }
 
-        const isWriteTool = payload?.method === 'tools/call'
-          && (payload?.params?.name === 'extract_from_text' || payload?.params?.name === 'update_todo');
-        const ws = await resolveWorkspaceStorage(req, { createIfMissing: isWriteTool });
-        if (!ws.ok) {
+        // 先校验工作区头、全局鉴权与基础 JSON-RPC 结构，确认真实写工具且参数有效再 createIfMissing 淘汰
+        const wsHead = parseWorkspaceHeader(req);
+        if (!wsHead.ok) {
           return sendJSON(res, 400, {
             jsonrpc: '2.0',
             id: payload?.id ?? null,
-            error: { code: -32602, message: ws.error }
+            error: { code: -32602, message: wsHead.error }
           });
         }
-        if (ws.isGlobal) {
+        if (wsHead.isGlobal) {
           const authCheck = verifyIngestAuth(req, config, allowLoopback, '/api/mcp');
           if (!authCheck.ok) {
             return sendJSON(res, authCheck.status, {
@@ -1029,6 +1160,28 @@ export function createAppServer(options = {}) {
               error: { code: -32001, message: authCheck.error }
             });
           }
+        }
+
+        const toolName = payload?.method === 'tools/call' ? payload?.params?.name : '';
+        const toolArgs = payload?.params?.arguments && typeof payload.params.arguments === 'object'
+          ? payload.params.arguments
+          : {};
+        const validWriteExtract = toolName === 'extract_from_text'
+          && typeof toolArgs.text === 'string'
+          && Boolean(toolArgs.text.trim())
+          && toolArgs.text.trim().length <= config.maxTextChars;
+        const validWriteUpdate = toolName === 'update_todo'
+          && typeof toolArgs.id === 'string'
+          && Boolean(toolArgs.id.trim());
+        const isWriteTool = payload?.jsonrpc === '2.0' && (validWriteExtract || validWriteUpdate);
+
+        const ws = await resolveWorkspaceStorage(req, { createIfMissing: isWriteTool });
+        if (!ws.ok) {
+          return sendJSON(res, 400, {
+            jsonrpc: '2.0',
+            id: payload?.id ?? null,
+            error: { code: -32602, message: ws.error }
+          });
         }
 
         const mcpStorage = ws.storage || {

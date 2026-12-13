@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { validateBaseUrl, resolveLLMProvider } from '../server/llm.js';
+import { validateBaseUrl, assertSafeRemoteHost, resolveLLMProvider } from '../server/llm.js';
 import { createStorage, normalizeStore } from '../server/storage.js';
 import { sanitizeItem } from '../src/rules/normalizer.js';
 import { createAppServer } from '../server/index.js';
+import { runExtractPipeline } from '../server/agent.js';
 import { runAssistantStream } from '../server/assistant.js';
 import { handleMcpRequest } from '../server/mcp.js';
 import { scoreCase } from '../server/eval.js';
@@ -369,4 +370,212 @@ test('P2-1 & P2-4 回归：助手超过 80 条已完成待办仍能命中活跃�
   assert.equal(score.fn, 1);
   assert.equal(score.stateHit, 0);
   assert.equal(score.stateTotal, 1);
+});
+
+test('Batch1 P0-1/P0-2 安全回归：伪造 CF-Connecting-IP 无法绕过公网鉴权/SSRF/限流，且拦截尾随点与 DNS 私网解析', async () => {
+  // 1. validateBaseUrl 拦截 FQDN 尾随点、特殊 IPv4/IPv6 段与 AWS IPv6 IMDS
+  assert.equal(validateBaseUrl('http://metadata.google.internal./v1', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('http://metadata.goog./v1', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('http://[fd00:ec2::254]/latest', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('http://[fe81::1]/v1', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('http://localhost./v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://sub.localhost./v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://0.0.0.1/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://100.64.0.1/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://[::ffff:0:127.0.0.1]/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://[::127.0.0.1]/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://[::169.254.169.254]/v1', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('http://[64:ff9b::127.0.0.1]/v1', { allowLoopback: false }).ok, false);
+
+  // 2. assertSafeRemoteHost 校验 DNS 解析 IP，拦截 nip.io 等指向私网/云元数据
+  await assert.rejects(
+    () => assertSafeRemoteHost('https://evil.example/v1', {
+      allowLoopback: false,
+      lookupImpl: async () => [{ address: '127.0.0.1', family: 4 }]
+    }),
+    /内网地址|拦截/
+  );
+  await assert.rejects(
+    () => assertSafeRemoteHost('https://meta.example/v1', {
+      allowLoopback: true,
+      lookupImpl: async () => [{ address: '169.254.169.254', family: 4 }]
+    }),
+    /云元数据|拦截/
+  );
+  const okUrl = await assertSafeRemoteHost('https://api.deepseek.com/v1', {
+    allowLoopback: false,
+    lookupImpl: async () => [{ address: '104.18.26.90', family: 4 }]
+  });
+  assert.equal(okUrl, 'https://api.deepseek.com/v1');
+
+  // 3. TRUST_PROXY=1 未显式配置 TRUST_PROXY_HEADER 时，伪造 CF-Connecting-IP: 127.0.0.1 无法绕过公网鉴权与 SSRF
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-cf-spoof-'));
+  const { server } = createAppServer({
+    dataFile: path.join(dir, 'store.json'),
+    config: { deepseekApiKey: '', trustProxy: true, ingestToken: '' }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const spoofHeaders = {
+      'X-Forwarded-For': '203.0.113.9',
+      'CF-Connecting-IP': '127.0.0.1',
+      'Content-Type': 'application/json'
+    };
+    assert.equal((await fetch(`${base}/api/workspaces`, { headers: spoofHeaders })).status, 403);
+    const ssrfRes = await fetch(`${base}/api/ai/test`, {
+      method: 'POST',
+      headers: spoofHeaders,
+      body: JSON.stringify({
+        customAI: { provider: 'custom', baseUrl: 'http://10.0.0.1:8080/v1', model: 'm', key: 'k' }
+      })
+    });
+    assert.equal(ssrfRes.status, 400);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Batch1 P0-3/P0-4/P1-1/P1-5/P1-6 回归：损坏备份、防驱逐DoS、SSE断连中止、降级resetStream、MCP校验与先检后扣', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-b1-reg-'));
+  try {
+    // 1. 损坏存储文件在 update() 中拒绝用空空间覆写并生成 .corrupt 备份
+    const corruptFile = path.join(dir, 'corrupt.json');
+    await fs.writeFile(corruptFile, '{broken-json', 'utf8');
+    const badStorage = createStorage(corruptFile);
+    await assert.rejects(
+      () => badStorage.update((s) => s),
+      /已损坏/
+    );
+    const filesAfter = await fs.readdir(dir);
+    assert.ok(filesAfter.some((f) => f.startsWith('corrupt.json.corrupt.')), '应生成损坏备份文件');
+    assert.equal(await fs.readFile(corruptFile, 'utf8'), '{broken-json', '原损坏文件不应被空空间覆写');
+
+    // 2. 流式提取中途推送条目后发生 JSON 截断，fallback 必须带 resetStream: true
+    const events = [];
+    const encoder = new TextEncoder();
+    const res = await runExtractPipeline({
+      text: '班长 09:15 明天下午5点前交高数作业，别忘',
+      config: { deepseekApiKey: 'k', aiBaseUrl: 'https://mock.test/v1', aiModel: 'deepseek-flash' },
+      onEvent: (event, data) => events.push({ event, data }),
+      fetchImpl: async () => new Response(new ReadableStream({
+        start(controller) {
+          const part = JSON.stringify({
+            choices: [{
+              delta: {
+                content: '{"items":[{"text":"提交高数作业","deadline":"明天下午5点","source":"班长","type":"task","state":"todo","relevant":false,"evidence":"明天下午5点前交高数作业"}'
+              }
+            }]
+          });
+          controller.enqueue(encoder.encode(`data: ${part}\n\n`));
+          controller.close();
+        }
+      }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+    });
+    assert.equal(res.fallback, true);
+    assert.equal(res.resetStream, true);
+    const fbEv = events.find((e) => e.event === 'fallback');
+    assert.equal(fbEv?.data?.resetStream, true);
+
+    // 3. MCP update_todo 拒绝 2026-02-31 且 extract_from_text 走 AI 时仍保留 origin: 'mcp'
+    const mcpStorage = createStorage(path.join(dir, 'mcp.json'));
+    const extRes = await handleMcpRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'extract_from_text', arguments: { text: '班长 09:15 明天下午5点前交高数作业' } }
+    }, {
+      storage: mcpStorage,
+      extractFn: async () => ({
+        items: [{ id: 'ai1', text: '提交高数作业', state: 'todo', done: false, aiExtracted: true, origin: 'ai-text' }],
+        dupes: 0,
+        dropped: 0,
+        usedModel: 'deepseek-flash'
+      })
+    });
+    assert.equal(extRes.result.structuredContent.items[0].origin, 'mcp');
+    const badDateRes = await handleMcpRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'update_todo', arguments: { id: 'ai1', dueDate: '2026-02-31' } }
+    }, { storage: mcpStorage });
+    assert.equal(badDateRes.error.code, -32602);
+
+    // 4. 服务端集成：先校验再驱逐工作区、SSE 客户端断连中止上游、vision 先检后扣、assistant 超额下发 fallback
+    let upstreamAborted = false;
+    const { server } = createAppServer({
+      dataFile: path.join(dir, 'srv.json'),
+      maxWorkspaces: 1,
+      config: { deepseekApiKey: 'k', aiBaseUrl: 'https://mock.test/v1', aiModel: 'deepseek-flash', dailyIpLimit: 1, dailyGlobalLimit: 10 },
+      fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          upstreamAborted = true;
+          const e = new Error('aborted');
+          e.name = 'AbortError';
+          reject(e);
+        }, { once: true });
+      })
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      // 4a. 合法工作区写入 1 个文件后，发送非法 JSON 不得驱逐该访客文件
+      assert.equal((await fetch(`${base}/api/workspaces`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': 'ws_victim_0001' },
+        body: JSON.stringify({ groups: [{ id: 'default', name: '默认群聊', tag: '班级群', rawChat: '' }], items: [{ id: 'v1', text: '受害者待办', groupId: 'default' }] })
+      })).status, 200);
+      assert.equal((await fetch(`${base}/api/workspaces`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': 'ws_attacker_01' },
+        body: '{invalid-json'
+      })).status, 400);
+      const victimCheck = await (await fetch(`${base}/api/workspaces`, {
+        headers: { 'X-Workspace-Id': 'ws_victim_0001' }
+      })).json();
+      assert.equal(victimCheck.items.length, 1, '非法 JSON 请求绝不能驱逐已有访客工作区文件');
+
+      // 4b. /api/extract/vision 非法图片不扣免费额度
+      const badImgRes = await fetch(`${base}/api/extract/vision`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageDataUrl: 'not-a-valid-image' })
+      });
+      await badImgRes.text();
+      const healthAfterBadImg = await (await fetch(`${base}/api/health`)).json();
+      assert.equal(healthAfterBadImg.quota.ipRemaining, 1, '非法图片不应消耗免费额度');
+
+      // 4c. /api/extract/stream 客户端主动断开，后端必须通过 res.on(close) 中止上游请求
+      const clientAbort = new AbortController();
+      const streamPromise = fetch(`${base}/api/extract/stream`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: '班长 09:15 明天下午5点前交高数作业' }),
+        signal: clientAbort.signal
+      }).then(async (r) => {
+        const reader = r.body.getReader();
+        await reader.read();
+        clientAbort.abort();
+      }).catch(() => {});
+      await streamPromise;
+      await new Promise((r) => setTimeout(r, 80));
+      assert.equal(upstreamAborted, true, 'Node 24 下客户端断开 SSE 必须中止上游 LLM 请求');
+
+      // 4d. 额度已用尽后调用 /api/assistant/chat 必须下发 fallback 事件
+      const assistRes = await fetch(`${base}/api/assistant/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: '今天做什么？', items: [], groups: [{ id: 'default', name: '默认群聊' }] })
+      });
+      const assistText = await assistRes.text();
+      assert.ok(assistText.includes('event: fallback'), '助手额度耗尽时必须下发 fallback 事件提示用户');
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

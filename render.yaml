@@ -21,9 +21,9 @@ services:
       - key: TRUST_PROXY
         value: "1"
       - key: DAILY_IP_LIMIT
-        value: "8"
+        value: "20"
       - key: DAILY_GLOBAL_LIMIT
-        value: "100"
+        value: "200"
       - key: MAX_TEXT_CHARS
         value: "6000"
       - key: MAX_IMAGE_BYTES

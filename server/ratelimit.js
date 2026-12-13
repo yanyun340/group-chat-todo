@@ -7,7 +7,7 @@ function currentDayKey(now = new Date()) {
   return `${y}-${m}-${d}`;
 }
 
-export function createRateLimiter({ dailyIpLimit = 8, dailyGlobalLimit = 100 } = {}) {
+export function createRateLimiter({ dailyIpLimit = 8, dailyGlobalLimit = 100, maxTrackedIps = 5000 } = {}) {
   let day = currentDayKey();
   let globalCount = 0;
   const ipCounts = new Map();
@@ -63,6 +63,12 @@ export function createRateLimiter({ dailyIpLimit = 8, dailyGlobalLimit = 100 } =
     }
 
     globalCount += 1;
+    if (ipCounts.has(key)) {
+      ipCounts.delete(key);
+    } else if (ipCounts.size >= maxTrackedIps) {
+      const oldest = ipCounts.keys().next().value;
+      if (oldest !== undefined) ipCounts.delete(oldest);
+    }
     ipCounts.set(key, usedIp + 1);
     return {
       allowed: true,

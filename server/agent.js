@@ -4,6 +4,7 @@ import { verifyAIItem, parseAndVerifyAIItems } from '../src/rules/evidence.js';
 import { buildAIExtractPrompt } from '../src/rules/prompts.js';
 import {
   resolveLLMProvider,
+  assertSafeRemoteHost,
   createTimedAbort,
   consumeOpenAIChatStream,
   formatUpstreamHttpError
@@ -40,6 +41,7 @@ function countMessageLines(text) {
 function createIncrementalItemScanner() {
   let cursor = 0;
   let inItemsArray = false;
+  let finished = false;
   let depth = 0;
   let inString = false;
   let escaped = false;
@@ -47,6 +49,7 @@ function createIncrementalItemScanner() {
 
   return function scan(buffer) {
     const completed = [];
+    if (finished) return completed;
     if (!inItemsArray) {
       const idx = buffer.indexOf('"items"');
       if (idx < 0) return completed;
@@ -86,8 +89,9 @@ function createIncrementalItemScanner() {
           objStart = -1;
         }
       } else if (ch === ']' && depth === 0) {
+        finished = true;
         cursor = i + 1;
-        break;
+        return completed;
       }
     }
     cursor = buffer.length;
@@ -107,6 +111,7 @@ export async function runExtractPipeline({
   config = {},
   onEvent = () => {},
   fetchImpl = globalThis.fetch,
+  lookupImpl = null,
   signal = null,
   timeoutMs = 45000,
   allowLoopback = true
@@ -146,14 +151,14 @@ export async function runExtractPipeline({
     stats: prefilterStats
   });
 
-  const emitLocalFallback = (reason) => {
+  const emitLocalFallback = (reason, { resetStream = false } = {}) => {
     const items = local.items.map((it) => ({ ...it, groupId, origin: it.origin || 'rule' }));
     onEvent('step', {
       stage: 'llm',
       status: 'skipped',
       summary: '已切换本地规则引擎'
     });
-    onEvent('fallback', { reason });
+    onEvent('fallback', resetStream ? { reason, resetStream: true } : { reason });
     for (const item of items) {
       onEvent('item', { item });
     }
@@ -169,6 +174,7 @@ export async function runExtractPipeline({
       droppedSamples: [],
       usedModel: 'local-rules',
       fallback: true,
+      resetStream,
       prefilterStats
     };
   };
@@ -221,6 +227,12 @@ export async function runExtractPipeline({
   };
 
   try {
+    if (fetchImpl === globalThis.fetch || typeof lookupImpl === 'function') {
+      await assertSafeRemoteHost(provider.endpoint, {
+        allowLoopback,
+        ...(typeof lookupImpl === 'function' ? { lookupImpl } : {})
+      });
+    }
     const res = await fetchImpl(provider.endpoint, {
       method: 'POST',
       headers,
@@ -291,7 +303,7 @@ export async function runExtractPipeline({
     const msg = (timedAbort.isTimedOut() || err?.name === 'AbortError')
       ? 'AI 请求超时'
       : (err?.message || '上游模型调用失败');
-    return emitLocalFallback(`AI 调用失败（${msg}），已自动切回本地规则引擎`);
+    return emitLocalFallback(`AI 调用失败（${msg}），已自动切回本地规则引擎`, { resetStream: emittedByKey.size > 0 });
   } finally {
     timedAbort.cleanup();
   }
@@ -307,7 +319,7 @@ export async function runExtractPipeline({
   try {
     parsed = parseAndVerifyAIItems(fullContent, chat, { origin: 'ai-text' });
   } catch (err) {
-    return emitLocalFallback(`AI 输出格式异常（${err.message}），已自动切回本地规则引擎`);
+    return emitLocalFallback(`AI 输出格式异常（${err.message}），已自动切回本地规则引擎`, { resetStream: emittedByKey.size > 0 });
   }
 
   // 复用增量阶段已推送条目的同一 id，避免 SSE 下发 id 与返回值 id 分裂

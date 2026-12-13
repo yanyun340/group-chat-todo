@@ -7,7 +7,7 @@ import { createStorage } from './storage.js';
 import { generateDigest } from './digest.js';
 import { runExtractPipeline } from './agent.js';
 import { extractAll, normalize } from '../src/rules/extractor.js';
-import { ensureDueDates } from '../src/rules/dates.js';
+import { ensureDueDates, isValidDateKey } from '../src/rules/dates.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -175,7 +175,8 @@ async function execTool(name, args = {}, deps = {}) {
           ...it,
           groupId: targetGroupId,
           importedAt: it.importedAt || now,
-          origin: it.origin && it.origin !== 'rule' ? it.origin : 'mcp'
+          updatedAt: now,
+          origin: 'mcp'
         })),
         now
       );
@@ -233,8 +234,8 @@ async function execTool(name, args = {}, deps = {}) {
       return { invalidParams: 'id 参数必须为非空字符串' };
     }
     if (args.dueDate !== undefined && args.dueDate !== null && args.dueDate !== '') {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(args.dueDate))) {
-        return { invalidParams: 'dueDate 格式必须为 YYYY-MM-DD 或 null' };
+      if (!isValidDateKey(String(args.dueDate))) {
+        return { invalidParams: 'dueDate 必须为合法日历日期 YYYY-MM-DD 或 null' };
       }
     }
 
@@ -242,8 +243,10 @@ async function execTool(name, args = {}, deps = {}) {
     const applyUpdate = (store) => {
       const target = store.items.find((it) => it.id === id);
       if (!target) return null;
+      const now = Date.now();
       if (typeof args.done === 'boolean') {
         target.done = args.done;
+        target.doneAt = args.done ? now : null;
       }
       if (args.dueDate !== undefined) {
         if (args.dueDate === null || args.dueDate === '') {
@@ -252,12 +255,13 @@ async function execTool(name, args = {}, deps = {}) {
           target.dueDateSource = 'manual';
           target.dueDateInferred = false;
         } else {
-          target.dueDate = String(args.dueDate);
+          target.dueDate = String(args.dueDate).trim();
           target.manualDue = true;
           target.dueDateSource = 'manual';
           target.dueDateInferred = false;
         }
       }
+      target.updatedAt = now;
       updatedTarget = { ...target };
       return store;
     };
@@ -389,7 +393,8 @@ export function startStdioMcpServer(options = {}) {
   const deps = {
     storage,
     extractFn,
-    digestFn: options.digestFn || generateDigest
+    digestFn: options.digestFn || generateDigest,
+    maxTextChars: config.maxTextChars
   };
 
   const rl = readline.createInterface({

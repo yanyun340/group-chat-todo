@@ -1,6 +1,6 @@
 // 云端语音转写层（零外部依赖，复用 server/llm.js 安全校验、重定向拦截与超时控制）
 // 默认对接硅基流动免费模型 FunAudioLLM/SenseVoiceSmall，兼容 OpenAI /audio/transcriptions 标准接口。
-import { validateBaseUrl, createTimedAbort, formatUpstreamHttpError } from './llm.js';
+import { validateBaseUrl, assertSafeRemoteHost, createTimedAbort, formatUpstreamHttpError } from './llm.js';
 
 const ALLOWED_AUDIO_MIMES = new Map([
   ['audio/webm', { mime: 'audio/webm', ext: 'webm' }],
@@ -158,6 +158,7 @@ export async function transcribeAudio({
   customAI = null,
   config = {},
   fetchImpl = globalThis.fetch,
+  lookupImpl = null,
   signal = null,
   allowLoopback = true,
   timeoutMs = 25000
@@ -191,6 +192,12 @@ export async function transcribeAudio({
 
   const timedAbort = createTimedAbort(signal, timeoutMs, '语音转写请求超时');
   try {
+    if (fetchImpl === globalThis.fetch || typeof lookupImpl === 'function') {
+      await assertSafeRemoteHost(provider.endpoint, {
+        allowLoopback: provider.isCustom ? allowLoopback : true,
+        ...(typeof lookupImpl === 'function' ? { lookupImpl } : {})
+      });
+    }
     const resp = await fetchImpl(provider.endpoint, {
       method: 'POST',
       headers: {

@@ -1,26 +1,40 @@
 // 公共 LLM 调用与安全校验层（供 agent / vision / assistant / ai-test 共用，零外部依赖）
+import dns from 'node:dns/promises';
 
 const BLOCKED_HOSTS = new Set([
   '0.0.0.0',
   '::',
   'metadata.google.internal',
   'metadata.goog',
-  '100.100.100.200'
+  '100.100.100.200',
+  'fd00:ec2::254'
 ]);
 
+function normalizeHost(rawHost) {
+  return String(rawHost || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
+}
+
 function isLoopbackHost(host) {
+  const h = normalizeHost(host);
   return (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host === '::1' ||
-    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h === '::1' ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)
   );
 }
 
 function extractMappedIpv4(host) {
-  const dotted = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
+  const h = normalizeHost(host);
+  // IPv4-mapped (::ffff:a.b.c.d / ::ffff:xxxx:xxxx)、IPv4-translated (::ffff:0:a.b.c.d / ::ffff:0:xxxx:xxxx)、
+  // IPv4-compatible (::a.b.c.d) 与 NAT64 (64:ff9b::a.b.c.d / 64:ff9b::xxxx:xxxx)
+  const dotted = h.match(/^(?:::ffff:(?:0:)?|::|64:ff9b::)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
   if (dotted) return dotted[1];
-  const hex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  const hex = h.match(/^(?:::ffff:(?:0:)?|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
   if (hex) {
     const hi = parseInt(hex[1], 16);
     const lo = parseInt(hex[2], 16);
@@ -30,26 +44,38 @@ function extractMappedIpv4(host) {
 }
 
 function isLinkLocalOrMetadataHost(host) {
-  if (BLOCKED_HOSTS.has(host)) return true;
-  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
-  if (host.startsWith('fe80:')) return true;
-  const mappedV4 = extractMappedIpv4(host);
+  const h = normalizeHost(host);
+  if (!h) return true;
+  if (BLOCKED_HOSTS.has(h)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^0\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  // IPv6 Link-Local 全段 fe80::/10（fe80 ~ febf）与 AWS IPv6 IMDS
+  if (/^fe[89ab][0-9a-f]:/i.test(h)) return true;
+  const mappedV4 = extractMappedIpv4(h);
   if (mappedV4) return isLinkLocalOrMetadataHost(mappedV4);
   return false;
 }
 
 function isPrivateNetworkHost(host) {
-  if (isLoopbackHost(host)) return true;
-  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
-  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
-  const m172 = host.match(/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  const h = normalizeHost(host);
+  if (isLoopbackHost(h)) return true;
+  if (/^0\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+  const m172 = h.match(/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
   if (m172) {
     const second = Number(m172[1]);
     if (second >= 16 && second <= 31) return true;
   }
-  const mappedV4 = extractMappedIpv4(host);
+  // CGNAT 共享地址空间 100.64.0.0/10（100.64.0.0 ~ 100.127.255.255，含阿里云元数据）
+  const m100 = h.match(/^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
+  if (m100) {
+    const second = Number(m100[1]);
+    if (second >= 64 && second <= 127) return true;
+  }
+  const mappedV4 = extractMappedIpv4(h);
   if (mappedV4) return isPrivateNetworkHost(mappedV4);
-  if (/^(fc|fd)[0-9a-f]{2}:/i.test(host)) return true;
+  if (/^(fc|fd)[0-9a-f]{2}:/i.test(h)) return true;
   return false;
 }
 
@@ -88,7 +114,7 @@ export function validateBaseUrl(baseUrl, { allowLoopback = true } = {}) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { ok: false, error: '接口地址仅支持 http 或 https 协议' };
   }
-  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  const host = normalizeHost(parsed.hostname);
   if (!host) return { ok: false, error: '接口地址缺少主机名' };
   if (isLinkLocalOrMetadataHost(host)) {
     return { ok: false, error: '出于安全限制，不允许访问链路本地或云元数据地址' };
@@ -97,6 +123,38 @@ export function validateBaseUrl(baseUrl, { allowLoopback = true } = {}) {
     return { ok: false, error: '云端服务不允许转发到本机或内网地址，请填写公网可访问的模型接口' };
   }
   return { ok: true, url: raw.replace(/\/+$/, '') };
+}
+
+/**
+ * 在发起真实上游网络请求前校验 DNS 解析出的所有 IP，拦截 nip.io 等域名指向内网/云元数据。
+ */
+export async function assertSafeRemoteHost(urlStr, { allowLoopback = true, lookupImpl = dns.lookup } = {}) {
+  const check = validateBaseUrl(urlStr, { allowLoopback });
+  if (!check.ok) throw new Error(check.error);
+  const parsed = new URL(check.url);
+  const host = normalizeHost(parsed.hostname);
+  // 字面 IP 已由 validateBaseUrl 校验，直接放行
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(':')) {
+    return check.url;
+  }
+  let records;
+  try {
+    records = await lookupImpl(host, { all: true, verbatim: true });
+  } catch {
+    return check.url;
+  }
+  const list = Array.isArray(records) ? records : (records ? [records] : []);
+  for (const rec of list) {
+    const addr = normalizeHost(rec?.address || rec);
+    if (!addr) continue;
+    if (isLinkLocalOrMetadataHost(addr)) {
+      throw new Error('出于安全限制，该域名解析到了链路本地或云元数据地址，已拦截');
+    }
+    if (!allowLoopback && isPrivateNetworkHost(addr)) {
+      throw new Error('出于安全限制，该域名解析到了本机或内网地址，已拦截');
+    }
+  }
+  return check.url;
 }
 
 /**
@@ -207,6 +265,10 @@ export async function consumeOpenAIChatStream(res, { onReasoning = () => {}, onC
   const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
   if (ct.includes('application/json') && !ct.includes('text/event-stream')) {
     const data = await res.json();
+    if (data?.error) {
+      const msg = data.error?.message || data.error?.code || String(data.error);
+      throw new Error(`上游模型报错：${String(msg).slice(0, 120)}`);
+    }
     const msg = data?.choices?.[0]?.message;
     if (msg?.reasoning_content) onReasoning(String(msg.reasoning_content));
     if (msg?.content) onContent(String(msg.content));
@@ -232,6 +294,10 @@ export async function consumeOpenAIChatStream(res, { onReasoning = () => {}, onC
       chunk = JSON.parse(payload);
     } catch {
       return;
+    }
+    if (chunk?.error) {
+      const msg = chunk.error?.message || chunk.error?.code || String(chunk.error);
+      throw new Error(`上游模型流报错：${String(msg).slice(0, 120)}`);
     }
     const delta = chunk?.choices?.[0]?.delta;
     if (!delta) return;

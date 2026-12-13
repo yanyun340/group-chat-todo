@@ -3,6 +3,7 @@ import { TIME_RE } from '../src/rules/constants.js';
 import { addDays, dayKey, isValidDateKey, resolveDeadline, startOfDay } from '../src/rules/dates.js';
 import {
   resolveLLMProvider,
+  assertSafeRemoteHost,
   createTimedAbort,
   consumeOpenAIChatStream,
   formatUpstreamHttpError
@@ -19,8 +20,8 @@ const LEAD_ADD_CMD_RE = /^(?:请|麻烦)?(?:帮我)?(?:把下面(?:这些)?|把�
 const TRAIL_ADD_CMD_RE = /[，,\s]*(?:请|麻烦)?(?:帮我)?(?:记一下|记下来|记入待办(?:和日历)?|加到待办(?:和日历)?|加入待办(?:和日历)?|添加到待办(?:和日历)?|加进待办|加到日历|加入日历|放到日历|放进待办)[。！!]*$/;
 
 function resolveItemDueDate(it, fallbackTs) {
-  if (typeof it?.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(it.dueDate)) {
-    return it.dueDate;
+  if (typeof it?.dueDate === 'string' && isValidDateKey(it.dueDate)) {
+    return it.dueDate.trim();
   }
   if (typeof it?.deadline === 'string' && it.deadline.trim()) {
     const anchor = typeof it.importedAt === 'number' && Number.isFinite(it.importedAt) ? it.importedAt : fallbackTs;
@@ -81,9 +82,10 @@ function cleanDraftText(clause, deadline) {
       }
     } else if (idx > 0 && idx <= 4) {
       const before = s.slice(0, idx).replace(/^(?:在|于|到)$/, '').trim();
-      const after = s.slice(idx + deadline.length).replace(/^(?:要|得|需要|打算|准备)?/, '').trim();
+      const after = s.slice(idx + deadline.length).replace(/^(?:之前|前|以前|左右|的时候|时候)?(?:要|得|需要|打算|准备|去)?/, '').trim();
+      const clockMatch = deadline.match(/(?:上午|下午|晚上|中午|早上|凌晨|傍晚)?(?:\d{1,2}[:：]\d{2}|(?:\d{1,2}|[一二三四五六七八九十两]{1,3})点(?:半|\d{1,2}分|[一二三四五六七八九十]{1,3}分)?)/);
       if (!before && after.length >= 2) {
-        s = after;
+        s = clockMatch && !after.includes(clockMatch[0]) ? `${clockMatch[0]} ${after}` : after;
       }
     }
   }
@@ -479,9 +481,11 @@ export async function runAssistantStream({
   config = {},
   onEvent = () => {},
   fetchImpl = globalThis.fetch,
+  lookupImpl = null,
   signal = null,
   timeoutMs = 30000,
   allowLoopback = true,
+  forcedFallbackReason = '',
   now = new Date()
 } = {}) {
   const userMsg = String(message || '').trim();
@@ -490,7 +494,9 @@ export async function runAssistantStream({
   }
 
   const ctx = buildContextSummary(items, groups, now);
-  const resolved = resolveLLMProvider(customAI, config, { allowLoopback });
+  const resolved = forcedFallbackReason
+    ? { ok: false, provider: null, error: forcedFallbackReason }
+    : resolveLLMProvider(customAI, config, { allowLoopback });
   const provider = resolved.ok ? resolved.provider : null;
   let fallbackReason = resolved.error || '';
 
@@ -524,6 +530,13 @@ export async function runAssistantStream({
       const headers = { 'Content-Type': 'application/json' };
       if (provider.key) headers.Authorization = `Bearer ${provider.key}`;
 
+      if (fetchImpl === globalThis.fetch || typeof lookupImpl === 'function') {
+        await assertSafeRemoteHost(provider.endpoint, {
+          allowLoopback,
+          ...(typeof lookupImpl === 'function' ? { lookupImpl } : {})
+        });
+      }
+
       const resp = await fetchImpl(provider.endpoint, {
         method: 'POST',
         headers,
@@ -542,7 +555,12 @@ export async function runAssistantStream({
       });
 
       if (!resp.ok) {
-        throw new Error(formatUpstreamHttpError(resp.status));
+        let detail = '';
+        try {
+          const j = await resp.json();
+          detail = j?.error?.message || j?.error?.code || '';
+        } catch { /* 非 JSON 错误体 */ }
+        throw new Error(formatUpstreamHttpError(resp.status, detail));
       }
 
       let visibleReply = '';
