@@ -9,7 +9,14 @@ import { createStorage, createDefaultStore } from './storage.js';
 import { createRateLimiter } from './ratelimit.js';
 import { isLoopbackIp, resolveLLMProvider, assertSafeRemoteHost, createTimedAbort, formatUpstreamHttpError } from './llm.js';
 import { sendSSE, runExtractPipeline } from './agent.js';
-import { validateImageDataUrl, runVisionPipeline } from './vision.js';
+import {
+  validateImageDataUrl,
+  validateImageBatch,
+  runVisionPipeline,
+  runMultiVisionPipeline,
+  MAX_VISION_IMAGES_FREE,
+  MAX_VISION_IMAGES_CUSTOM
+} from './vision.js';
 import { generateICS } from './ics.js';
 import { generateDigest } from './digest.js';
 import { runBenchmark } from './eval.js';
@@ -394,6 +401,8 @@ export function createAppServer(options = {}) {
     dailyGlobalLimit: config.dailyGlobalLimit
   });
   const fetchImpl = options.fetchImpl || globalThis.fetch;
+  let activeVisionUploads = 0;
+  const MAX_CONCURRENT_VISION_UPLOADS = 4;
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -434,6 +443,8 @@ export function createAppServer(options = {}) {
           limits: {
             maxTextChars: config.maxTextChars,
             maxImageBytes: config.maxImageBytes,
+            maxVisionImagesFree: MAX_VISION_IMAGES_FREE,
+            maxVisionImagesCustom: MAX_VISION_IMAGES_CUSTOM,
             maxAudioBytes: config.maxAudioBytes,
             evalServerSampleSize: config.evalServerSampleSize
           }
@@ -677,23 +688,46 @@ export function createAppServer(options = {}) {
       }
 
       if (pathname === '/api/extract/vision' && method === 'POST') {
-        const maxBodyBytes = Math.ceil(config.maxImageBytes * 1.6) + 128 * 1024;
-        const raw = await readBody(req, maxBodyBytes);
+        const maxBodyBytes = Math.min(
+          12 * 1024 * 1024,
+          Math.ceil(config.maxImageBytes * 1.35 * MAX_VISION_IMAGES_CUSTOM) + 256 * 1024
+        );
+        const contentLen = Number(req.headers['content-length'] || 0);
+        if (Number.isFinite(contentLen) && contentLen > maxBodyBytes) {
+          return sendJSON(res, 413, { ok: false, error: '截图请求体超过上限（最多 12 MB），请减少截图数量或压缩后重试' });
+        }
+        if (activeVisionUploads >= MAX_CONCURRENT_VISION_UPLOADS) {
+          return sendJSON(res, 429, { ok: false, error: '当前识图请求较多，请稍候片刻重试' });
+        }
+        activeVisionUploads += 1;
+        let raw;
+        try {
+          raw = await readBody(req, maxBodyBytes);
+        } finally {
+          activeVisionUploads = Math.max(0, activeVisionUploads - 1);
+        }
         let payload;
         try {
           payload = JSON.parse(raw || '{}');
         } catch {
           return sendJSON(res, 400, { ok: false, error: '无效的 JSON 数据' });
         }
-        const imageDataUrl = String(payload.imageDataUrl || '');
-        if (!imageDataUrl.trim()) {
-          return sendJSON(res, 400, { ok: false, error: '缺少截图数据 imageDataUrl' });
+        const rawImages = Array.isArray(payload.images)
+          ? payload.images.map((s) => String(s || '')).filter((s) => s.trim())
+          : (String(payload.imageDataUrl || '').trim() ? [String(payload.imageDataUrl)] : []);
+        if (!rawImages.length) {
+          return sendJSON(res, 400, { ok: false, error: '缺少截图数据 imageDataUrl 或 images' });
         }
         const groupId = String(payload.groupId || 'default').trim() || 'default';
         const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
+        const existingItems = Array.isArray(payload.existingItems) ? payload.existingItems.slice(0, 80) : [];
+        const usesServerKey = Boolean(!customAI && config.deepseekApiKey);
+        const maxCount = usesServerKey ? MAX_VISION_IMAGES_FREE : MAX_VISION_IMAGES_CUSTOM;
 
-        // 先校验图片格式与体积，不合法时直接降级返回，绝不白烧免费额度
-        const imgCheck = validateImageDataUrl(imageDataUrl, config.maxImageBytes);
+        // 先校验所有图片格式、体积与片数上限，不合法时直接降级返回，绝不白烧免费额度
+        const batchCheck = rawImages.length === 1
+          ? validateImageDataUrl(rawImages[0], config.maxImageBytes)
+          : validateImageBatch(rawImages, { maxImageBytes: config.maxImageBytes, maxCount });
 
         res.writeHead(200, {
           'Content-Type': 'text/event-stream; charset=utf-8',
@@ -703,11 +737,11 @@ export function createAppServer(options = {}) {
         });
 
         let quotaRemaining = null;
-        if (imgCheck.ok && !customAI && config.deepseekApiKey) {
+        if (batchCheck.ok && usesServerKey) {
           const check = limiter.consume(ip);
           quotaRemaining = check.quota.ipRemaining;
           if (!check.allowed) {
-            sendSSE(res, 'step', { stage: 'prefilter', status: 'done', summary: '截图已接收' });
+            sendSSE(res, 'step', { stage: 'prefilter', status: 'done', summary: `已接收 ${rawImages.length} 张截图` });
             sendSSE(res, 'step', { stage: 'llm', status: 'skipped', summary: '今日免费体验额度已用完' });
             sendSSE(res, 'fallback', { reason: check.reason, quota: check.quota });
             sendSSE(res, 'step', { stage: 'verify', status: 'done', summary: '请填写自有 API Key 后重试识图，或改用文字粘贴' });
@@ -729,16 +763,29 @@ export function createAppServer(options = {}) {
           if (!res.writableEnded) abortCtrl.abort();
         });
 
-        const result = await runVisionPipeline({
-          imageDataUrl,
-          groupId,
-          customAI,
-          config,
-          fetchImpl,
-          signal: abortCtrl.signal,
-          allowLoopback,
-          onEvent: (event, data) => sendSSE(res, event, data)
-        });
+        const result = rawImages.length === 1
+          ? await runVisionPipeline({
+            imageDataUrl: rawImages[0],
+            groupId,
+            customAI,
+            config,
+            fetchImpl,
+            signal: abortCtrl.signal,
+            allowLoopback,
+            onEvent: (event, data) => sendSSE(res, event, data)
+          })
+          : await runMultiVisionPipeline({
+            images: rawImages,
+            groupId,
+            existingItems,
+            customAI,
+            config,
+            maxCount,
+            fetchImpl,
+            signal: abortCtrl.signal,
+            allowLoopback,
+            onEvent: (event, data) => sendSSE(res, event, data)
+          });
 
         if (!result.aborted) {
           sendSSE(res, 'done', {
@@ -748,6 +795,8 @@ export function createAppServer(options = {}) {
             usedModel: result.usedModel,
             fallback: result.fallback,
             transcript: result.transcript,
+            sliceCount: rawImages.length,
+            dedupedLines: result.dedupedLines || 0,
             quotaRemaining
           });
         }
@@ -836,7 +885,15 @@ export function createAppServer(options = {}) {
           return sendJSON(res, authCheck.status, { ok: false, error: authCheck.error });
         }
 
-        const raw = await readBody(req, 512 * 1024);
+        const ingestMaxBody = Math.min(
+          12 * 1024 * 1024,
+          Math.ceil(config.maxImageBytes * 1.35 * MAX_VISION_IMAGES_CUSTOM) + 256 * 1024
+        );
+        const ingestContentLen = Number(req.headers['content-length'] || 0);
+        if (Number.isFinite(ingestContentLen) && ingestContentLen > ingestMaxBody) {
+          return sendJSON(res, 413, { ok: false, error: '推送请求体超过上限（最多 12 MB）' });
+        }
+        const raw = await readBody(req, ingestMaxBody);
         let payload;
         try {
           payload = JSON.parse(raw || '{}');
@@ -845,17 +902,89 @@ export function createAppServer(options = {}) {
         }
 
         const text = String(payload.text || '');
-        if (!text.trim()) {
-          return sendJSON(res, 400, { ok: false, error: '推送内容 text 不能为空' });
+        const rawImages = Array.isArray(payload.images)
+          ? payload.images.map((s) => String(s || '')).filter((s) => s.trim())
+          : (String(payload.imageDataUrl || '').trim() ? [String(payload.imageDataUrl)] : []);
+
+        if (!text.trim() && !rawImages.length) {
+          return sendJSON(res, 400, { ok: false, error: '推送内容 text 或 images 不能为空' });
         }
-        if (text.length > config.maxTextChars) {
+        if (text.trim() && text.length > config.maxTextChars) {
           return sendJSON(res, 413, { ok: false, error: `推送文本超过上限（最多 ${config.maxTextChars} 字）` });
         }
 
         const reqGroupId = typeof payload.groupId === 'string' ? payload.groupId.trim() : '';
         const fallbackSource = typeof payload.source === 'string' ? payload.source.trim().slice(0, 40) : '';
+        const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
         const now = Date.now();
-        const local = extractAll(text);
+
+        let ingestedText = text;
+        let extractedItems = [];
+        let dedupedInBatch = 0;
+        let usedModel = 'local-rules';
+        let sliceCount = 0;
+        let originTag = 'ingest';
+
+        if (!text.trim() && rawImages.length) {
+          const usesServerKey = Boolean(!customAI && config.deepseekApiKey);
+          const maxCount = usesServerKey ? MAX_VISION_IMAGES_FREE : MAX_VISION_IMAGES_CUSTOM;
+          const batchCheck = validateImageBatch(rawImages, { maxImageBytes: config.maxImageBytes, maxCount });
+          if (!batchCheck.ok) {
+            return sendJSON(res, 400, { ok: false, error: batchCheck.error });
+          }
+          if (usesServerKey) {
+            const check = limiter.consume(ip);
+            if (!check.allowed) {
+              return sendJSON(res, check.status || 429, {
+                ok: false,
+                error: check.reason || '今日免费体验额度已用完',
+                quota: check.quota
+              });
+            }
+          }
+
+          const currentStore = await storage.read();
+          const previewGroup = currentStore.groups.find((g) => g.id === reqGroupId)
+            || (!reqGroupId ? currentStore.groups.find((g) => g.id === currentStore.activeGroupId) : null)
+            || currentStore.groups[0];
+          const previewGroupId = previewGroup ? previewGroup.id : 'default';
+
+          const abortCtrl = new AbortController();
+          res.on('close', () => {
+            if (!res.writableEnded) abortCtrl.abort();
+          });
+
+          // /api/ingest 为无交互弹窗的自动化推送通道，不传 existingItems 以避免延期/变更条目被静默过滤
+          const visionRes = await runMultiVisionPipeline({
+            images: rawImages,
+            groupId: previewGroupId,
+            customAI,
+            config,
+            maxCount,
+            fetchImpl,
+            signal: abortCtrl.signal,
+            allowLoopback
+          });
+          if (visionRes.aborted || res.writableEnded) {
+            return;
+          }
+          if (visionRes.fallback && !visionRes.transcript) {
+            return sendJSON(res, 503, {
+              ok: false,
+              error: visionRes.fallbackReason || '图片推送需要视觉模型 API Key（请在本机 .env 配置 DEEPSEEK_API_KEY 或传入 customAI）'
+            });
+          }
+          ingestedText = visionRes.transcript || '';
+          extractedItems = visionRes.items || [];
+          dedupedInBatch = visionRes.dupes || 0;
+          usedModel = visionRes.usedModel || 'deepseek-flash';
+          sliceCount = rawImages.length;
+          originTag = 'ai-vision';
+        } else {
+          const local = extractAll(text);
+          extractedItems = local.items;
+          dedupedInBatch = local.deduped;
+        }
 
         let targetGroupId = 'default';
         let extractedCount = 0;
@@ -863,14 +992,16 @@ export function createAppServer(options = {}) {
         let skipped = 0;
 
         const saved = await storage.update((store) => {
-          const targetGroup = store.groups.find((g) => g.id === reqGroupId) || store.groups[0];
+          const targetGroup = store.groups.find((g) => g.id === reqGroupId)
+            || (!reqGroupId ? store.groups.find((g) => g.id === store.activeGroupId) : null)
+            || store.groups[0];
           targetGroupId = targetGroup ? targetGroup.id : 'default';
 
-          const extracted = local.items.map((it) => ({
+          const extracted = extractedItems.map((it) => ({
             ...it,
             groupId: targetGroupId,
             source: it.source || fallbackSource,
-            origin: 'ingest',
+            origin: originTag,
             importedAt: now
           }));
           ensureDueDates(extracted, now);
@@ -892,9 +1023,9 @@ export function createAppServer(options = {}) {
             addedItems.push(it);
           }
 
-          if (targetGroup) {
+          if (targetGroup && ingestedText.trim()) {
             const existing = (targetGroup.rawChat || '').trim();
-            targetGroup.rawChat = existing ? `${existing}\n${text.trim()}` : text.trim();
+            targetGroup.rawChat = existing ? `${existing}\n${ingestedText.trim()}` : ingestedText.trim();
             targetGroup.updatedAt = now;
           }
           store.importedAt = now;
@@ -908,9 +1039,10 @@ export function createAppServer(options = {}) {
           extracted: extractedCount,
           added: addedItems.length,
           skipped,
-          dedupedInBatch: local.deduped,
+          dedupedInBatch,
           total: saved.items.length,
-          items: addedItems
+          items: addedItems,
+          ...(sliceCount > 0 ? { transcript: ingestedText, usedModel, sliceCount } : {})
         });
       }
 

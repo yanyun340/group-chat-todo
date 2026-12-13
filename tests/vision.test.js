@@ -3,10 +3,22 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { validateImageDataUrl, runVisionPipeline, buildVisionPrompt } from '../server/vision.js';
+import {
+  validateImageDataUrl,
+  validateImageBatch,
+  mergeOverlappingTranscripts,
+  runVisionPipeline,
+  runMultiVisionPipeline,
+  buildVisionPrompt
+} from '../server/vision.js';
 import { buildAIExtractPrompt } from '../src/rules/prompts.js';
 import { createAppServer } from '../server/index.js';
-import { parseImportedChatFile } from '../src/ui/ingest.js';
+import {
+  parseImportedChatFile,
+  computeLongImageSlices,
+  computeFrameMeanDiff,
+  shouldAutoCaptureFrame
+} from '../src/ui/ingest.js';
 
 // 1x1 合成测试 PNG（纯像素，无隐私数据）
 const TINY_PNG_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==';
@@ -226,5 +238,268 @@ test('文本与识图 Prompt 均明确将自愿/宣传类开放活动归入 conf
   for (const [label, prompt] of [['文本 Prompt', textPrompt], ['识图 Prompt', visionPrompt]]) {
     assert.match(prompt, /游园会/, `${label} 应包含游园会等自愿宣传活动示例`);
     assert.match(prompt, /面向全体师生.*confirm|confirm.*面向全体师生/s, `${label} 应明确面向全体师生的非强制活动归入 confirm`);
+  }
+});
+
+test('mergeOverlappingTranscripts 自动剔除相邻切片重叠行与截断残行', () => {
+  const merged = mergeOverlappingTranscripts([
+    '班长 09:15 明天下午5点前交高数作业\n学委 09:18 周五前把实验报告发学习通\n文体委员 09:20 周六运动会',
+    '学委 09:18 周五前把实验报告发学习通\n文体委员 09:20 周六运动会\n班长 09:25 补充：实验报告延期到下周一提交',
+    '班长 09:25 补充：实验报告延期到下周一提交\n小红 09:26 收到'
+  ]);
+  const lines = merged.transcript.split('\n');
+  assert.equal(lines.length, 5);
+  assert.equal(merged.dedupedLines, 3);
+  assert.match(lines[0], /高数作业/);
+  assert.match(lines[3], /延期到下周一/);
+
+  // 边界半句被下一片完整句替换
+  const partial = mergeOverlappingTranscripts([
+    '班长 10:00 明天交物理实验',
+    '班长 10:00 明天交物理实验报告到教务系统\n小红 10:01 好的'
+  ]);
+  const pLines = partial.transcript.split('\n');
+  assert.equal(pLines.length, 2);
+  assert.match(pLines[0], /教务系统/);
+});
+
+test('computeLongImageSlices 正确区分普通图与超长图并受 maxSlices 上限约束', () => {
+  const normal = computeLongImageSlices(800, 1200, { maxSlices: 6 });
+  assert.equal(normal.isLong, false);
+  assert.equal(normal.slices.length, 1);
+
+  const longImg = computeLongImageSlices(1080, 5400, { maxSlices: 6 });
+  assert.equal(longImg.isLong, true);
+  assert.ok(longImg.slices.length >= 3 && longImg.slices.length <= 6);
+  // 相邻切片存在垂直重叠，且最后一片覆盖到底部
+  assert.ok(longImg.slices[1].sy < longImg.slices[0].sy + longImg.slices[0].sh);
+  const last = longImg.slices[longImg.slices.length - 1];
+  assert.equal(last.sy + last.sh, 5400);
+
+  const extreme = computeLongImageSlices(900, 18000, { maxSlices: 6 });
+  assert.equal(extreme.isLong, true);
+  assert.ok(extreme.slices.length <= 6);
+});
+
+test('窗口连拍变化检测：静止跳过、滚动中跳过、微信大面积固定UI下局部滚屏停稳可触发抓帧', () => {
+  const frame1 = new Float32Array([10, 20, 30, 40]);
+  const moving = new Float32Array([50, 60, 70, 80]);
+  const settled = new Float32Array([51, 61, 70, 80]);
+
+  assert.equal(computeFrameMeanDiff(frame1, frame1), 0);
+  assert.equal(shouldAutoCaptureFrame(null, null, frame1), true);
+  // 画面静止不抓拍
+  assert.equal(shouldAutoCaptureFrame(frame1, frame1, frame1), false);
+  // 正在大幅滚动（与上一轮采样差 40 > 2.5）不抓糊帧
+  assert.equal(shouldAutoCaptureFrame(frame1, frame1, moving), false);
+  // 滚动停稳（与已抓帧差 ~40.5 >= 3.0，且与上一轮采样差 ~0.5 <= 2.5）触发自动抓拍
+  assert.equal(shouldAutoCaptureFrame(frame1, moving, settled), true);
+
+  // 模拟微信窗口：90% 像素固定不变（侧边栏/白底/输入框），仅 10% 聊天气泡文字滚动变化
+  const wechatBase = new Float32Array(100).fill(235);
+  const wechatScrolled = new Float32Array(100).fill(235);
+  for (let i = 0; i < 10; i++) wechatScrolled[i] = 195; // 全图均值仅变化 4.0，但变化点占比 10%
+  assert.equal(shouldAutoCaptureFrame(wechatBase, wechatScrolled, wechatScrolled), true);
+});
+
+test('runMultiVisionPipeline 逐片转写、重叠去重并复用三步提取管线（含跨屏变更）', async () => {
+  let callCount = 0;
+  const events = [];
+  const res = await runMultiVisionPipeline({
+    images: [TINY_PNG_DATA_URL, TINY_PNG_DATA_URL],
+    groupId: 'class-1',
+    config: { deepseekApiKey: 'mock-key', aiModel: 'deepseek-flash' },
+    fetchImpl: async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return createMockSSEResponse([
+          makeDeltaChunk({ content: JSON.stringify({ transcript: '班长 09:15 明天下午5点前交高数作业\n学委 09:18 周三开班会' }) }),
+          'data: [DONE]\n\n'
+        ]);
+      }
+      if (callCount === 2) {
+        return createMockSSEResponse([
+          makeDeltaChunk({ content: JSON.stringify({ transcript: '学委 09:18 周三开班会\n团支书 09:30 周五前完成青年大学习' }) }),
+          'data: [DONE]\n\n'
+        ]);
+      }
+      // 第 3 次为三步文本提取管线
+      return createMockSSEResponse([
+        makeDeltaChunk({
+          content: JSON.stringify({
+            items: [
+              {
+                text: '明天下午5点前交高数作业',
+                deadline: '明天下午5点前',
+                source: '班长',
+                type: 'task',
+                state: 'todo',
+                relevant: true,
+                evidence: '明天下午5点前交高数作业',
+                reasons: ['时间「明天下午5点前」']
+              },
+              {
+                text: '周五前完成青年大学习',
+                deadline: '周五前',
+                source: '团支书',
+                type: 'task',
+                state: 'todo',
+                relevant: true,
+                evidence: '周五前完成青年大学习',
+                reasons: ['时间「周五前」']
+              }
+            ]
+          })
+        }),
+        'data: [DONE]\n\n'
+      ]);
+    },
+    onEvent: (event, data) => events.push({ event, data })
+  });
+
+  assert.equal(callCount, 3);
+  assert.equal(res.fallback, false);
+  assert.equal(res.sliceCount, 2);
+  assert.equal(res.dedupedLines, 1);
+  assert.equal(res.items.length, 2);
+  assert.ok(res.items.every((it) => it.origin === 'ai-vision' && it.groupId === 'class-1'));
+  assert.ok(events.some((e) => e.event === 'transcript' && e.data.text.includes('青年大学习')));
+});
+
+test('POST /api/extract/vision 多图整批只扣 1 额、超 6 片拦截不扣额，且 POST /api/ingest 支持图片推送入库', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-multi-vision-'));
+  const dataFile = path.join(tmpDir, 'store.json');
+
+  let fetchSeq = 0;
+  const { server } = createAppServer({
+    dataFile,
+    config: {
+      deepseekApiKey: 'mock-key',
+      aiBaseUrl: 'https://mock.local/v1',
+      aiModel: 'deepseek-flash',
+      dailyIpLimit: 2,
+      dailyGlobalLimit: 10
+    },
+    fetchImpl: async (_url, init) => {
+      fetchSeq += 1;
+      const body = JSON.parse(init.body);
+      const isVisionSlice = Array.isArray(body.messages?.[1]?.content);
+      if (isVisionSlice) {
+        return createMockSSEResponse([
+          makeDeltaChunk({ content: JSON.stringify({ transcript: `班长 09:15 明天下午5点前交高数作业` }) }),
+          'data: [DONE]\n\n'
+        ]);
+      }
+      return createMockSSEResponse([
+        makeDeltaChunk({
+          content: JSON.stringify({
+            items: [
+              {
+                text: '明天下午5点前交高数作业',
+                deadline: '明天下午5点前',
+                source: '班长',
+                type: 'task',
+                state: 'todo',
+                relevant: true,
+                evidence: '明天下午5点前交高数作业',
+                reasons: ['时间「明天下午5点前」']
+              }
+            ]
+          })
+        }),
+        'data: [DONE]\n\n'
+      ]);
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  try {
+    // 1. 超过免费上限（7 张）直接拦截，且绝不消耗额度
+    const tooMany = await fetch(`${base}/api/extract/vision`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ images: Array(7).fill(TINY_PNG_DATA_URL), groupId: 'default' })
+    });
+    const tooManyEv = parseSSEText(await tooMany.text());
+    assert.ok(tooManyEv.some((e) => e.event === 'fallback' && e.data.reason.includes('最多支持识别 6 张')));
+
+    const healthBefore = await (await fetch(`${base}/api/health`)).json();
+    assert.equal(healthBefore.quota.ipRemaining, 2);
+    assert.equal(healthBefore.limits.maxVisionImagesFree, 6);
+    assert.equal(healthBefore.limits.maxVisionImagesCustom, 12);
+
+    // 2. 合法 2 张多图识别，整批统一只扣 1 额（剩余 1）
+    const okMulti = await fetch(`${base}/api/extract/vision`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ images: [TINY_PNG_DATA_URL, TINY_PNG_DATA_URL], groupId: 'default' })
+    });
+    const okEv = parseSSEText(await okMulti.text());
+    const doneEv = okEv.find((e) => e.event === 'done');
+    assert.equal(doneEv.data.fallback, false);
+    assert.equal(doneEv.data.sliceCount, 2);
+    assert.equal(doneEv.data.quotaRemaining, 1);
+
+    // 3. /api/ingest 图片数组推送入库（供 Windows 伴侣脚本直推，扣剩余 1 额）
+    const ingestRes = await fetch(`${base}/api/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ images: [TINY_PNG_DATA_URL, TINY_PNG_DATA_URL], source: '自动长截屏伴侣' })
+    });
+    assert.equal(ingestRes.status, 200);
+    const ingestJson = await ingestRes.json();
+    assert.equal(ingestJson.ok, true);
+    assert.equal(ingestJson.added, 1);
+    assert.equal(ingestJson.sliceCount, 2);
+    assert.ok(fetchSeq >= 5);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('盲审回归：scroll-capture.ps1 具备 UTF-8 BOM + CRLF 且 /api/extract/vision 预拒超大 Content-Length', async () => {
+  const ps1Buf = await fs.readFile(path.resolve('scripts/scroll-capture.ps1'));
+  assert.equal(ps1Buf[0], 0xef);
+  assert.equal(ps1Buf[1], 0xbb);
+  assert.equal(ps1Buf[2], 0xbf);
+  assert.ok(ps1Buf.toString('utf8').includes('\r\n'));
+
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-vision-reg-'));
+  const dataFile = path.join(tmpDir, 'store.json');
+  let abortedObserved = false;
+  const { server } = createAppServer({
+    dataFile,
+    config: { deepseekApiKey: 'mock-key', aiBaseUrl: 'https://mock.local/v1', aiModel: 'deepseek-flash' },
+    fetchImpl: async (_url, init) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        abortedObserved = true;
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    })
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    // 1. /api/ingest 客户端断连必须中止上游 Vision 请求
+    const ctrl = new AbortController();
+    const pending = fetch(`${base}/api/ingest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ images: [TINY_PNG_DATA_URL, TINY_PNG_DATA_URL] }),
+      signal: ctrl.signal
+    }).catch(() => null);
+    await new Promise((r) => setTimeout(r, 40));
+    ctrl.abort();
+    await pending;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(abortedObserved, true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });

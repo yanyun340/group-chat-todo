@@ -621,6 +621,32 @@ textarea:focus { background: var(--surface-field-focus); }
   transition: transform 160ms var(--ease-out);
 }
 
+.btn--capture {
+  background: var(--accent-2);
+  color: var(--ink);
+  border: 1.5px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  font-weight: 600;
+}
+
+.btn__capture-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex-shrink: 0;
+}
+
+.btn--capture.is-recording {
+  background: var(--surface-card);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.btn--capture.is-recording .btn__capture-dot {
+  animation: live-pulse 1.1s ease-in-out infinite;
+}
+
 .btn--ghost { background: transparent; border-color: var(--border-soft); box-shadow: none; }
 .btn--sm { padding: 5px 11px; font-size: 12.5px; }
 /* 「多选」是个开关，开着的时候按钮本身要看得出来 */
@@ -2726,6 +2752,7 @@ html.intro-force .intro { display: grid; }
 }
 
 .pipeline__hallucination[hidden],
+.ingest-live[hidden],
 .ingest-preview[hidden] {
   display: none;
 }
@@ -2817,6 +2844,72 @@ html.intro-force .intro { display: grid; }
   outline-offset: -6px;
 }
 
+.ingest-live {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 9px 10px;
+  background: var(--surface-sunken);
+  border: 1.5px solid var(--danger);
+  animation: pipeline-in 180ms var(--ease-out) both;
+}
+
+.ingest-live__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ingest-live__dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--danger);
+  flex-shrink: 0;
+  animation: live-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.82); }
+}
+
+.ingest-live__text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ingest-live__controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ingest-live__opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ingest-tip__btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .ingest-preview {
   display: flex;
   align-items: center;
@@ -2828,6 +2921,96 @@ html.intro-force .intro { display: grid; }
   animation: pipeline-in 180ms var(--ease-out) both;
 }
 
+.ingest-preview--multi {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ingest-preview__thumb[hidden],
+.ingest-preview__strip[hidden] {
+  display: none;
+}
+
+.ingest-preview__strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 4px;
+  scrollbar-width: thin;
+}
+
+.ingest-strip__item {
+  position: relative;
+  flex-shrink: 0;
+  width: 52px;
+  height: 68px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-card);
+  overflow: hidden;
+}
+
+.ingest-strip__img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  cursor: zoom-in;
+  transition: transform 160ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ingest-strip__img:hover,
+  .ingest-preview__thumb:hover {
+    transform: scale(1.04);
+  }
+}
+
+.ingest-strip__index {
+  position: absolute;
+  left: 2px;
+  bottom: 2px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 700;
+  color: var(--surface-card);
+  background: var(--text);
+  border: 1px solid var(--border);
+  pointer-events: none;
+}
+
+.ingest-strip__remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--surface-card);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms ease, color 140ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ingest-strip__remove:hover {
+    background: var(--danger);
+    color: var(--surface-card);
+  }
+}
+
+.ingest-strip__remove:active {
+  transform: scale(0.92);
+}
+
 .ingest-preview__thumb {
   width: 60px;
   height: 60px;
@@ -2835,6 +3018,102 @@ html.intro-force .intro { display: grid; }
   border: 1.5px solid var(--border);
   background: var(--surface-card);
   flex-shrink: 0;
+  cursor: zoom-in;
+  transition: transform 160ms var(--ease-out);
+}
+
+/* ---- 截图高清大图查看弹窗（Lightbox）---- */
+.lightbox__card {
+  width: min(92vw, 980px);
+  max-width: 980px;
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lightbox__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lightbox__meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lightbox__head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lightbox__stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 220px;
+  max-height: 75dvh;
+  background: var(--surface-sunken);
+  border: 1.5px solid var(--border);
+  overflow: auto;
+  padding: 8px;
+}
+
+.lightbox__img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(75dvh - 18px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  background: var(--surface-card);
+}
+
+.lightbox__nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 36px;
+  height: 48px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-card);
+  color: var(--text);
+  font-size: 24px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-sm);
+  transition: transform 140ms var(--ease-out), background-color 140ms ease;
+}
+
+.lightbox__nav[hidden] {
+  display: none;
+}
+
+.lightbox__nav--prev { left: 10px; }
+.lightbox__nav--next { right: 10px; }
+
+@media (hover: hover) and (pointer: fine) {
+  .lightbox__nav:hover {
+    background: var(--accent-2);
+    color: var(--ink);
+  }
+}
+
+.lightbox__nav:active {
+  transform: translateY(-50%) scale(0.94);
 }
 
 .ingest-preview__info {
@@ -2903,7 +3182,9 @@ html.intro-force .intro { display: grid; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ingest-preview {
+  .ingest-preview,
+  .ingest-live,
+  .ingest-live__dot {
     animation: none;
   }
 }

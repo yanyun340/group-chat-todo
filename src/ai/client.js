@@ -132,6 +132,14 @@ export function initAI(ctx) {
     return AI_MAX_CHAT;
   }
 
+  function getMaxVisionImages() {
+    const limits = state.serverHealth?.limits || {};
+    if (aiReady()) {
+      return Number(limits.maxVisionImagesCustom) > 0 ? Number(limits.maxVisionImagesCustom) : 12;
+    }
+    return Number(limits.maxVisionImagesFree) > 0 ? Number(limits.maxVisionImagesFree) : 6;
+  }
+
   function loadAICache() {
     try {
       const d = JSON.parse(localStorage.getItem(AI_CACHE_KEY) || '{}');
@@ -554,8 +562,11 @@ export function initAI(ctx) {
     }
   }
 
-  async function visionExtract(imageDataUrl) {
-    if (!imageDataUrl) return false;
+  async function visionExtract(imageInput) {
+    const images = Array.isArray(imageInput)
+      ? imageInput.map((s) => String(s || '')).filter(Boolean)
+      : (imageInput ? [String(imageInput)] : []);
+    if (!images.length) return false;
     if (aiBusy) {
       setHint('当前正在提取待办，请稍候完成后再识别截图。', 'warn');
       return false;
@@ -577,11 +588,12 @@ export function initAI(ctx) {
     const modelLabel = customAI
       ? customAI.model
       : (state.serverHealth?.defaultModel || 'deepseek-flash');
+    const isMulti = images.length > 1;
 
-    pipeline?.start({ modelLabel: `${modelLabel} · Vision` });
+    pipeline?.start({ modelLabel: isMulti ? `${modelLabel} · Vision ×${images.length}` : `${modelLabel} · Vision` });
     ctx.changes?.hide?.();
-    setAINote('多模态截图识图管线运行中…');
-    setHint('正在识别群聊截图中的文字与待办…');
+    setAINote(isMulti ? `多图长截屏识图管线运行中（共 ${images.length} 片）…` : '多模态截图识图管线运行中…');
+    setHint(isMulti ? `正在逐片转写 ${images.length} 张群聊截图并合并提取待办…` : '正在识别群聊截图中的文字与待办…');
 
     const ctrl = new AbortController();
     activeStreamCtrl = ctrl;
@@ -598,16 +610,40 @@ export function initAI(ctx) {
     let quotaRemaining = null;
     let transcript = '';
     let lineOffset = 0;
+    const streamAddedIds = [];
+    const rollbackStreamItems = () => {
+      if (!streamAddedIds.length) return;
+      const dropSet = new Set(streamAddedIds.splice(0, streamAddedIds.length));
+      state.items = state.items.filter((it) => !dropSet.has(it.id));
+      received = 0;
+      added = 0;
+      upgraded = 0;
+      skipped = 0;
+      ctx.renderGroups?.();
+      ctx.renderAll?.();
+    };
+
+    const existingForChanges = (state.items || [])
+      .filter((it) => it && !it.done && (it.groupId || 'default') === targetGroupId)
+      .slice(0, 80)
+      .map((it) => ({
+        id: it.id,
+        text: it.text,
+        deadline: it.deadline || null,
+        dueDate: it.dueDate || null,
+        groupId: it.groupId || 'default',
+        done: false
+      }));
+
+    const reqPayload = isMulti
+      ? { images, groupId: targetGroupId, existingItems: existingForChanges, customAI }
+      : { imageDataUrl: images[0], groupId: targetGroupId, existingItems: existingForChanges, customAI };
 
     try {
       const res = await fetch('/api/extract/vision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageDataUrl,
-          groupId: targetGroupId,
-          customAI
-        }),
+        body: JSON.stringify(reqPayload),
         signal: ctrl.signal
       });
 
@@ -658,6 +694,7 @@ export function initAI(ctx) {
           dropped = Number(data?.dropped) || dropped;
           pipeline?.onHallucination(data);
         } else if (event === 'fallback') {
+          if (data?.resetStream) rollbackStreamItems();
           fallback = true;
           fallbackReason = data?.reason || '截图识图未能完成';
           pipeline?.onFallback(data);
@@ -670,6 +707,7 @@ export function initAI(ctx) {
             ? { ...data.item, line: data.item.line + lineOffset, groupId: data.item.groupId || targetGroupId }
             : { ...data.item, groupId: data.item.groupId || targetGroupId };
           const r = appendStreamItem ? appendStreamItem(item) : { added: 0, upgraded: 0, skipped: 0 };
+          if (r.added > 0 && item.id) streamAddedIds.push(item.id);
           added += r.added;
           upgraded += r.upgraded;
           skipped += r.skipped;
@@ -697,8 +735,10 @@ export function initAI(ctx) {
       }
 
       const scopedCount = scopedItems(state).length;
-      if (fallback) {
+      if (fallback && added === 0 && upgraded === 0) {
         setHint(fallbackReason || '截图识图未能完成，可改用文字粘贴或文件拖入。', 'warn');
+      } else if (fallback && (added > 0 || upgraded > 0)) {
+        setHint(`截图转写完成，已自动降级本地规则提取 ${received} 件待办；当前清单共 ${scopedCount} 条。`, 'ok');
       } else if (added === 0 && upgraded === 0 && detectedChangeCount > 0) {
         setHint(`截图识别检测到 ${detectedChangeCount} 条针对已有待办的变更通知，请在上方卡片确认更新。`, 'ok');
       } else if (added === 0 && upgraded === 0) {
@@ -721,10 +761,11 @@ export function initAI(ctx) {
       if (transcript) notes.push('截图文字已自动追加至输入框便于核对原文');
       if (dropped) notes.push(`已拦截 ${dropped} 条无依据幻觉`);
       setAINote(notes.length ? notes.join('；') + '。' : '', (fallback || dropped) ? 'warn' : 'ok');
-      announce(fallback ? '截图识图未完成' : `截图识图提取出 ${received} 件待办`);
+      announce(fallback && added === 0 && upgraded === 0 ? '截图识图未完成' : `截图识图提取出 ${received} 件待办`);
       save?.();
     } catch (e) {
       if (seq !== aiSeq || e?.name === 'AbortError') return;
+      rollbackStreamItems();
       const reason = `截图识图连接失败（${e.message}），请检查服务状态或改用文字粘贴`;
       pipeline?.onFallback({ reason });
       pipeline?.onDone({ total: 0, dropped: 0, usedModel: 'none', fallback: true });
@@ -861,6 +902,7 @@ export function initAI(ctx) {
     cancelPending,
     aiExtract,
     visionExtract,
+    getMaxVisionImages,
     probeServerHealth,
     waitForServerHealth,
     getConfig: () => ({ ...aiConfig })

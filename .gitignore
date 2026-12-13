@@ -8,6 +8,7 @@ submission/*.bundle
 # 本地密钥与服务端运行时持久化数据
 .env
 data/
+captures/
 .vscode/
 
 # 本地视频剪辑工程目录与本机快捷脚本
