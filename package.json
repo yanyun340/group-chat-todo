@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node server/index.js",
     "test": "node --test tests/*.test.js",
-    "mcp": "node server/mcp.js"
+    "mcp": "node server/mcp.js",
+    "eval:benchmark": "node scripts/run-eval.mjs"
   }
 }

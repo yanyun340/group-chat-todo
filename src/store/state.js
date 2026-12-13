@@ -19,6 +19,8 @@ export function createAppState() {
     activeGroupId: 'default', // 'all' 表示跨群总览
     items: [],
     filter: 'todo',
+    onlyRelevant: false,
+    searchQuery: '',
     selectedId: null,
     view: 'list',
     viewFlipBusy: false,

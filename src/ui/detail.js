@@ -65,8 +65,53 @@ export function dateNote(item) {
 }
 
 export function initDetail(ctx) {
-  const { state, dom, save, renderAll, renderList, renderCalendar, announce } = ctx;
+  const { state, dom, save, renderAll, renderGroups, renderList, renderCalendar, announce } = ctx;
   let rawTimer = null;
+
+  function exitTitleEdit() {
+    if (dom.detailEditRowEl) dom.detailEditRowEl.hidden = true;
+    if (dom.detailTextEl) dom.detailTextEl.hidden = false;
+    if (dom.detailEditBtn) dom.detailEditBtn.hidden = false;
+  }
+
+  function startTitleEdit() {
+    const item = state.items.find((i) => i.id === state.selectedId);
+    if (!item || !dom.detailEditRowEl || !dom.detailEditInputEl) return;
+    dom.detailEditInputEl.value = item.text || '';
+    dom.detailTextEl.hidden = true;
+    if (dom.detailEditBtn) dom.detailEditBtn.hidden = true;
+    dom.detailEditRowEl.hidden = false;
+    dom.detailEditInputEl.focus();
+    dom.detailEditInputEl.select();
+  }
+
+  function saveTitleEdit() {
+    const item = state.items.find((i) => i.id === state.selectedId);
+    if (!item || !dom.detailEditInputEl) {
+      exitTitleEdit();
+      return;
+    }
+    const nextText = dom.detailEditInputEl.value.trim().slice(0, 200);
+    if (!nextText) {
+      announce('待办标题不能为空');
+      dom.detailEditInputEl.focus();
+      return;
+    }
+    if (nextText !== item.text) {
+      item.text = nextText;
+      item.updatedAt = Date.now();
+      const reasons = Array.isArray(item.reasons) ? item.reasons : [];
+      if (!reasons.includes('已手动微调标题')) {
+        item.reasons = reasons.concat('已手动微调标题');
+      }
+      save();
+      renderGroups?.();
+      renderAll();
+      announce('已更新待办标题');
+    }
+    exitTitleEdit();
+    renderDetail(item);
+  }
 
   function closeRaw(instant) {
     window.clearTimeout(rawTimer);
@@ -80,6 +125,7 @@ export function initDetail(ctx) {
   }
 
   function renderDetail(item) {
+    exitTitleEdit();
     const typeKey = item.type || 'task';
     const stateLabel = item.done ? '已完成' : (item.state === 'todo' ? '待办' : '待确认');
 
@@ -179,6 +225,7 @@ export function initDetail(ctx) {
   }
 
   function closeDetail() {
+    exitTitleEdit();
     state.selectedId = null;
     dom.detailEl.hidden = true;
     dom.consoleEl.hidden = false;
@@ -187,6 +234,7 @@ export function initDetail(ctx) {
   }
 
   function resetSelection() {
+    exitTitleEdit();
     state.selectedId = null;
     dom.detailEl.hidden = true;
     dom.consoleEl.hidden = false;
@@ -239,6 +287,27 @@ export function initDetail(ctx) {
     });
   }
   if (dom.detailPromoteBtn) dom.detailPromoteBtn.addEventListener('click', promoteToTodo);
+  if (dom.detailEditBtn) dom.detailEditBtn.addEventListener('click', startTitleEdit);
+  if (dom.detailEditSaveBtn) dom.detailEditSaveBtn.addEventListener('click', saveTitleEdit);
+  if (dom.detailEditCancelBtn) {
+    dom.detailEditCancelBtn.addEventListener('click', () => {
+      exitTitleEdit();
+      dom.detailEditBtn?.focus();
+    });
+  }
+  if (dom.detailEditInputEl) {
+    dom.detailEditInputEl.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveTitleEdit();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        exitTitleEdit();
+        dom.detailEditBtn?.focus();
+      }
+    });
+  }
 
   return { renderDetail, selectItem, closeDetail, resetSelection };
 }

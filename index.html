@@ -126,10 +126,13 @@
     <div class="layout">
       <!-- 左：结果 -->
       <section class="col col--results">
-        <!-- 多群空间切换栏（全部群 / 各具体群 / 新建群） -->
+        <!-- 多群空间切换栏（全部群 / 各具体群 / 新建群 / 多群演示包） -->
         <div class="groupbar" id="group-bar" aria-label="群聊空间切换">
           <div class="groupbar__list" id="group-list"></div>
-          <button type="button" id="group-add" class="btn btn--ghost btn--sm groupbar__add" title="新建群聊空间">＋ 新建群</button>
+          <div class="groupbar__tools">
+            <button type="button" id="group-add" class="btn btn--ghost btn--sm groupbar__add" title="新建群聊空间">＋ 新建群</button>
+            <button type="button" id="demo-pack-btn" class="btn btn--ghost btn--sm groupbar__demo" title="一键载入 3 群 9 条纯合成动态演示包（含冲突日与延期/取消变更样本）">多群演示包</button>
+          </div>
         </div>
 
         <!-- M2：三步流式 Agent 进度与思考可视化卡片 -->
@@ -197,31 +200,36 @@
 
         <div id="placeholder" class="box placeholder">
           <p class="placeholder__title">还没贴内容？先看个示例</p>
-          <p class="placeholder__sub">它能从一段群聊里，抽出「截止时间」「@你」「面向全班」的待办。</p>
-          <button type="button" id="quickstart" class="btn btn--primary">
-            <span>填入示例并提取</span>
-            <span class="btn__icon" aria-hidden="true">↗</span>
-          </button>
+          <p class="placeholder__sub">它能从群聊里抽出「截止时间」「@你」「面向全班」的待办；或直接载入 3 群动态演示包体验冲突预警、变更提醒与语音助手。</p>
+          <div class="placeholder__actions">
+            <button type="button" id="quickstart" class="btn btn--primary">
+              <span>填入示例并提取</span>
+              <span class="btn__icon" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" id="quickstart-demo" class="btn btn--ghost">
+              <span>载入多群演示包</span>
+            </button>
+          </div>
         </div>
 
         <section id="result" class="result" hidden>
-          <div class="stats">
-            <div class="stat stat--big stat--acid">
+          <div class="stats" role="group" aria-label="状态统计与快捷筛选">
+            <button type="button" class="stat stat--big stat--acid" data-stat-action="todo" aria-pressed="true" title="点击查看待办列表">
               <span class="stat__label">待办</span>
               <span class="stat__num" id="stat-open">0</span>
-            </div>
-            <div class="stat stat--blue">
+            </button>
+            <button type="button" class="stat stat--blue" data-stat-action="relevant" aria-pressed="false" title="点击切换仅看与你相关">
               <span class="stat__label">与你相关</span>
               <span class="stat__num" id="stat-relevant">0</span>
-            </div>
-            <div class="stat stat--pink">
+            </button>
+            <button type="button" class="stat stat--pink" data-stat-action="confirm" aria-pressed="false" title="点击查看待确认条目">
               <span class="stat__label">待确认</span>
               <span class="stat__num" id="stat-confirm">0</span>
-            </div>
-            <div class="stat stat--mint">
+            </button>
+            <button type="button" class="stat stat--mint" data-stat-action="done" aria-pressed="false" title="点击查看已完成条目">
               <span class="stat__label">已完成</span>
               <span class="stat__num" id="stat-done">0</span>
-            </div>
+            </button>
           </div>
 
           <div class="box listbox" id="listbox">
@@ -252,6 +260,12 @@
                 <button type="button" id="batch-delete" class="btn btn--danger btn--sm">删除</button>
                 <button type="button" id="batch-exit" class="btn btn--ghost btn--sm">取消</button>
               </div>
+            </div>
+
+            <div class="list-search js-list-only" id="list-search-wrap">
+              <input type="search" id="list-search" class="list-search__input" placeholder="按事项、发言人、截止时间或群名搜索…" maxlength="80" autocomplete="off" aria-label="搜索待办列表">
+              <button type="button" id="list-search-clear" class="btn btn--ghost btn--xs" hidden aria-label="清空搜索">清空</button>
+              <button type="button" id="relevant-pill" class="list-search__pill" hidden aria-label="取消仅看与你相关筛选">仅看与你相关 ×</button>
             </div>
 
             <p id="summary" class="summary"></p>
@@ -362,7 +376,10 @@
             <button type="button" id="sample" class="btn btn--ghost">填入示例</button>
             <button type="button" id="clear" class="btn btn--ghost">清空</button>
           </div>
-          <p class="ingest-tip">支持 <kbd>Ctrl+V</kbd> 贴群聊截图，或拖入图片 / <code>.txt</code> / <code>.json</code></p>
+          <p class="ingest-tip">
+            <span>支持 <kbd>Ctrl+V</kbd> 贴群聊截图，或拖入图片 / <code>.txt</code> / <code>.json</code></span>
+            <button type="button" id="ingest-sample" class="ingest-tip__btn" title="现场合成一张纯虚构微信群通知图载入预览">试例图</button>
+          </p>
           <p id="hint" class="hint" role="status" aria-live="polite"></p>
         </section>
 
@@ -371,7 +388,17 @@
             <h2 class="boxtitle">解析</h2>
             <button type="button" id="detail-close" class="btn btn--ghost btn--sm">返回输入台</button>
           </div>
-          <p class="detail__text" id="detail-text"></p>
+          <div class="detail__title-row">
+            <p class="detail__text" id="detail-text"></p>
+            <button type="button" id="detail-edit-btn" class="btn btn--ghost btn--xs detail__edit-btn" title="微调待办标题（原文证据保持不变）">编辑</button>
+          </div>
+          <div class="detail__edit-row" id="detail-edit-row" hidden>
+            <input type="text" id="detail-edit-input" class="detail__edit-input" maxlength="200" aria-label="修改待办标题" placeholder="输入新的待办标题">
+            <div class="detail__edit-actions">
+              <button type="button" id="detail-edit-save" class="btn btn--primary btn--sm">保存</button>
+              <button type="button" id="detail-edit-cancel" class="btn btn--ghost btn--sm">取消</button>
+            </div>
+          </div>
           <div class="detail__meta" id="detail-meta"></div>
           <div class="detail__block detail__promote" id="detail-promote-block" hidden>
             <p class="detail__label">这条拿不准</p>
@@ -413,7 +440,7 @@
 
     <footer class="foot">
       <p>演示数据均为合成数据 · 默认本地规则离线可用；配置 AI 后提取内容发往对应模型接口（不逆向读取微信/QQ）</p>
-      <button type="button" id="eval-open" class="foot__link" title="运行 36 条合成样本规则 vs AI 基准评测">36 样本基准评测</button>
+      <button type="button" id="eval-open" class="foot__link" title="运行 40 条合成样本规则 vs AI 基准评测">40 样本基准评测</button>
     </footer>
   </main>
 
@@ -612,7 +639,7 @@
       <div class="eval-head">
         <div>
           <h2 class="dialog__title" id="eval-dialog__title">规则 vs AI 评测面板</h2>
-          <p class="dialog__body dialog__body--sm">基于 36 条 100% 纯合成校园群聊标注样本（9 大场景），量化对比本地规则与三步 AI 管线的准确率、召回率、F1 与幻觉拦截率。</p>
+          <p class="dialog__body dialog__body--sm">基于 40 条 100% 纯合成校园群聊标注样本（10 大场景，含防提示词注入对抗），量化对比本地规则与三步 AI 管线的 Precision / Recall / F1、严格全对率与幻觉拦截率。</p>
         </div>
       </div>
 

@@ -10,7 +10,8 @@ const CATEGORY_LABELS = {
   conditional_rule: '条件规则',
   ambiguous_confirm: '模糊待确认',
   relative_date: '相对日期',
-  number_trap: '数字陷阱'
+  number_trap: '数字陷阱',
+  prompt_injection: '防注入对抗'
 };
 
 function fmtPct(v) {
@@ -32,6 +33,9 @@ function renderMetricCard(title, metrics, badgeText, isAI = false) {
   const stateMeta = typeof metrics.stateAccuracy === 'number'
     ? ` · 状态准确 ${fmtPct(metrics.stateAccuracy)}`
     : '';
+  const injMeta = typeof metrics.injectionBlockedRate === 'number'
+    ? ` · 防注入 ${fmtPct(metrics.injectionBlockedRate)}`
+    : '';
 
   return (
     `<div class="eval-card">` +
@@ -43,11 +47,11 @@ function renderMetricCard(title, metrics, badgeText, isAI = false) {
         `<div class="eval-kpi"><span class="eval-kpi__label">Precision</span><strong class="eval-kpi__val">${fmtPct(metrics.precision)}</strong></div>` +
         `<div class="eval-kpi"><span class="eval-kpi__label">Recall</span><strong class="eval-kpi__val">${fmtPct(metrics.recall)}</strong></div>` +
         `<div class="eval-kpi"><span class="eval-kpi__label">F1 Score</span><strong class="eval-kpi__val">${fmtPct(metrics.f1)}</strong></div>` +
-        `<div class="eval-kpi"><span class="eval-kpi__label">全对样本</span><strong class="eval-kpi__val">${metrics.exactPassCases}/${metrics.totalCases}</strong></div>` +
+        `<div class="eval-kpi"><span class="eval-kpi__label">严格全对</span><strong class="eval-kpi__val">${metrics.exactPassCases}/${metrics.totalCases}</strong></div>` +
         verifyCell +
         `<div class="eval-kpi"><span class="eval-kpi__label">平均耗时</span><strong class="eval-kpi__val">${fmtMs(metrics.avgLatencyMs)}</strong></div>` +
       `</div>` +
-      `<div class="eval-card__meta">TP ${metrics.tp} · FP ${metrics.fp} · FN ${metrics.fn} · 截止命中 ${fmtPct(metrics.deadlineAccuracy)}${stateMeta}</div>` +
+      `<div class="eval-card__meta">TP ${metrics.tp} · FP ${metrics.fp} · FN ${metrics.fn} · 截止命中 ${fmtPct(metrics.deadlineAccuracy)}${stateMeta}${injMeta}</div>` +
     `</div>`
   );
 }
@@ -155,7 +159,7 @@ export function initEval(ctx = {}) {
     lastResult = data;
     if (!dom.evalBodyEl) return;
     if (!data) {
-      dom.evalBodyEl.innerHTML = '<div class="eval-empty">点击「运行评测」开始对比本地规则与 AI 管线在 36 条纯合成校园样本上的表现。</div>';
+      dom.evalBodyEl.innerHTML = '<div class="eval-empty">点击「运行评测」开始对比本地规则与 AI 管线在 40 条纯合成校园样本（10 大场景）上的表现。</div>';
       return;
     }
 
@@ -169,6 +173,7 @@ export function initEval(ctx = {}) {
 
     const cards = [
       renderMetricCard('本地规则引擎', data.ruleMetrics, '零成本 · 离线可用', false),
+      renderMetricCard('裸大模型基线（无校验）', data.rawAIMetrics, '消融对照组', false),
       renderMetricCard('三步 AI 管线', data.aiMetrics, aiBadge, true)
     ].filter(Boolean).join('');
 

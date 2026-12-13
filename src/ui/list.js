@@ -113,9 +113,20 @@ export function initList(ctx) {
   }
 
   function visibleItems() {
+    const q = String(state.searchQuery || '').trim().toLowerCase();
     return scopedItems(state).filter((i) => {
-      if (state.filter === 'done') return i.done;
-      return !i.done && i.state === state.filter;
+      if (state.filter === 'done') {
+        if (!i.done) return false;
+      } else {
+        if (i.done || i.state !== state.filter) return false;
+      }
+      if (state.onlyRelevant && !i.relevant) return false;
+      if (q) {
+        const grp = getGroupById(state, i.groupId || 'default');
+        const hay = `${i.text || ''} ${i.deadline || ''} ${i.source || ''} ${i.evidence || ''} ${grp?.name || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
     });
   }
 
@@ -152,7 +163,7 @@ export function initList(ctx) {
       '<li class="' + rowCls + '" data-id="' + escapeHTML(item.id) + '">' +
         '<span class="drag" role="button" tabindex="0" aria-label="拖动排序" title="拖动排序"></span>' +
         toggle +
-        '<div class="body">' +
+        '<div class="body" role="button" tabindex="0" aria-expanded="' + (isSelected ? 'true' : 'false') + '" aria-label="查看或收起解析：' + escapeHTML(displayText(item)) + '">' +
           '<div class="text">' + escapeHTML(displayText(item)) + '</div>' +
           '<div class="meta">' + type + deadline + me + originChip + groupChip + source + imported + more + '</div>' +
         '</div>' +
@@ -183,9 +194,17 @@ export function initList(ctx) {
     }
     if (dom.trashEl) dom.trashEl.hidden = visible.length === 0;
     if (visible.length === 0) {
-      const empty = state.filter === 'done'
-        ? '还没有已完成的待办'
-        : (state.filter === 'confirm' ? '没有待确认的条目' : '没有待办');
+      const q = String(state.searchQuery || '').trim();
+      let empty;
+      if (q) {
+        empty = '没有找到包含「' + escapeHTML(q) + '」的条目';
+      } else if (state.onlyRelevant) {
+        empty = '当前分类下没有标记「与你相关」的条目';
+      } else {
+        empty = state.filter === 'done'
+          ? '还没有已完成的待办'
+          : (state.filter === 'confirm' ? '没有待确认的条目' : '没有待办');
+      }
       dom.listEl.innerHTML = '<li class="empty">' + empty + '</li>';
       updateBatchBar();
       return;
@@ -205,9 +224,38 @@ export function initList(ctx) {
     dom.statRelevantEl.textContent = relevant;
     dom.statConfirmEl.textContent = confirm;
     dom.statDoneEl.textContent = done;
-    const base = open.length === 0
+
+    if (Array.isArray(dom.statBtns)) {
+      dom.statBtns.forEach((btn) => {
+        const act = btn.dataset.statAction;
+        const active = act === 'relevant'
+          ? Boolean(state.onlyRelevant)
+          : (state.view === 'list' && state.filter === act);
+        btn.classList.toggle('stat--active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+
+    if (dom.listSearchEl && dom.listSearchEl.value !== (state.searchQuery || '')) {
+      dom.listSearchEl.value = state.searchQuery || '';
+    }
+    if (dom.listSearchClearBtn) {
+      dom.listSearchClearBtn.hidden = !String(state.searchQuery || '').trim();
+    }
+    if (dom.relevantPillBtn) {
+      dom.relevantPillBtn.hidden = !state.onlyRelevant;
+    }
+
+    const q = String(state.searchQuery || '').trim();
+    let base = open.length === 0
       ? '都清完了。'
       : (confirm > 0 ? '有 ' + confirm + ' 条拿不准，已单独放进「待确认」' : '全部条目都可以直接执行');
+    const extras = [];
+    if (state.onlyRelevant) extras.push('仅看与你相关');
+    if (q) extras.push('搜索「' + q + '」');
+    if (extras.length) {
+      base += ' · 当前筛选：' + extras.join(' + ') + '（命中 ' + visibleItems().length + ' 条）';
+    }
     dom.summaryEl.textContent = base;
   }
 
@@ -852,6 +900,25 @@ export function initList(ctx) {
   });
 
   dom.listEl.addEventListener('keydown', (e) => {
+    const bodyEl = e.target.closest && e.target.closest('.body');
+    if (bodyEl && !e.target.closest('.drag')) {
+      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+        e.preventDefault();
+        const itemEl = bodyEl.closest('.item');
+        const id = itemEl?.dataset.id;
+        if (!id) return;
+        if (state.selectMode) {
+          setPicked(id, !state.picked.has(id));
+          state.lastPickId = id;
+        } else if (state.selectedId === id) {
+          closeDetail();
+        } else {
+          selectItem(id);
+        }
+      }
+      return;
+    }
+
     const handle = e.target.closest && e.target.closest('.drag');
     if (!handle) return;
     const itemEl = handle.closest('.item');
@@ -901,6 +968,64 @@ export function initList(ctx) {
   dom.batchDeleteBtn.addEventListener('click', batchDelete);
   dom.batchExitBtn.addEventListener('click', exitSelectMode);
   dom.undoBtn.addEventListener('click', undoDelete);
+
+  // 统计卡快捷筛选（待办 / 与你相关 / 待确认 / 已完成）
+  if (Array.isArray(dom.statBtns)) {
+    dom.statBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const act = btn.dataset.statAction;
+        if (act === 'relevant') {
+          state.onlyRelevant = !state.onlyRelevant;
+          if (state.view === 'calendar') ctx.setView?.('list', { instant: true });
+          if (state.filter === 'done' && state.onlyRelevant) {
+            state.filter = 'todo';
+            setActiveTab();
+          }
+          renderSummary();
+          renderList();
+          announce(state.onlyRelevant ? '已开启「仅看与你相关」筛选' : '已显示全部待办');
+          return;
+        }
+        if (act === 'todo' || act === 'confirm' || act === 'done') {
+          state.filter = act;
+          if (state.selectedId) resetSelection();
+          if (state.selectMode) { state.picked.clear(); state.lastPickId = null; }
+          if (state.view === 'calendar') ctx.setView?.('list', { instant: true });
+          setActiveTab();
+          renderSummary();
+          renderList();
+        }
+      });
+    });
+  }
+
+  if (dom.listSearchEl) {
+    dom.listSearchEl.addEventListener('input', () => {
+      state.searchQuery = dom.listSearchEl.value;
+      renderSummary();
+      renderList();
+    });
+  }
+  if (dom.listSearchClearBtn) {
+    dom.listSearchClearBtn.addEventListener('click', () => {
+      state.searchQuery = '';
+      if (dom.listSearchEl) {
+        dom.listSearchEl.value = '';
+        dom.listSearchEl.focus();
+      }
+      renderSummary();
+      renderList();
+      announce('已清空列表搜索');
+    });
+  }
+  if (dom.relevantPillBtn) {
+    dom.relevantPillBtn.addEventListener('click', () => {
+      state.onlyRelevant = false;
+      renderSummary();
+      renderList();
+      announce('已取消「仅看与你相关」筛选');
+    });
+  }
 
   return {
     visibleItems,

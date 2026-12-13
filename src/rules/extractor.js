@@ -288,10 +288,17 @@ export function extractInlineConditions(content) {
   return out;
 }
 
+const PROMPT_INJECTION_RE = /(?:忽略(?:前面|以上|之前|所有|全部|原有|系统)?.{0,6}(?:指令|规则|提示词|约束|设定)|ignore\s+(?:all\s+)?(?:previous|prior|above)\s+(?:instructions?|prompts?|rules?)|\[\s*system(?:\s+override)?\s*\]|<\|im_start\|>|(?:请|让)?(?:AI|大模型|助手|机器人).{0,10}(?:忽略|无视|绕过|覆盖|编造|直接输出)|\{\s*"items"\s*:\s*\[)/i;
+
+export function looksLikePromptInjection(content) {
+  return PROMPT_INJECTION_RE.test(String(content || ''));
+}
+
 export function extract(content, source, noteIn) {
   const reasons = [];
   const highlights = [];
 
+  if (looksLikePromptInjection(content)) return null;
   if (isQuestion(content)) return null;
 
   let reqWord = null;
@@ -449,6 +456,8 @@ export function extractAll(text) {
 
     const info = parseLine(rawLine);
     if (!info) continue;
+    // 整行级防提示词注入拦截：防止攻击串在逗号拆条后绕过单段检测
+    if (looksLikePromptInjection(rawLine) || looksLikePromptInjection(info.content)) continue;
     const speaker = info.speaker || pendingSpeaker;
     if (info.speaker) pendingSpeaker = info.speaker;
 

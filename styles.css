@@ -660,9 +660,10 @@ textarea:focus { background: var(--surface-field-focus); }
    所以这里必须显式补一条，否则提取成功后空态卡不会消失、跟结果叠在一起。 */
 .placeholder[hidden] { display: none; }
 .placeholder__title { margin: 0; font-family: var(--display); font-weight: 900; font-size: 28px; }
-.placeholder__sub { margin: 0; color: var(--text-muted); max-width: 440px; line-height: 1.7; }
+.placeholder__sub { margin: 0; color: var(--text-muted); max-width: 480px; line-height: 1.7; }
+.placeholder__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 
-/* ---- 统计条：4 列等高紧凑指标，一眼平扫不占首屏高度 ---- */
+/* ---- 统计条：4 列等高紧凑指标（可点击快捷筛选），一眼平扫不占首屏高度 ---- */
 .stats {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -671,16 +672,37 @@ textarea:focus { background: var(--surface-field-focus); }
 }
 
 .stat {
+  width: 100%;
   padding: 11px 14px;
-  border: 1px solid var(--border-soft);
+  font-family: inherit;
+  text-align: left;
+  border: 1.5px solid var(--border-soft);
   border-left-width: 4px;
   border-radius: 5px;
   background: var(--surface-card);
+  color: var(--text);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 4px;
   min-height: 68px;
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .stat:hover {
+    border-color: var(--border);
+    box-shadow: 2px 2px 0 var(--border);
+  }
+}
+.stat:active { transform: scale(0.98); }
+.stat:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.stat--active {
+  border-color: var(--border);
+  box-shadow: 2px 2px 0 var(--border);
+}
+.stat--blue.stat--active {
+  background: var(--open-surface);
 }
 .stat--big {
   background: var(--accent-2-soft);
@@ -2238,9 +2260,10 @@ html.intro-force .intro { display: grid; }
    ============================================================ */
 .groupbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   margin-bottom: 14px;
   padding: 8px 10px;
   background: var(--surface-card);
@@ -2257,9 +2280,105 @@ html.intro-force .intro { display: grid; }
   flex: 1;
 }
 
-.groupbar__add {
+.groupbar__tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.groupbar__add,
+.groupbar__demo {
   flex-shrink: 0;
   white-space: nowrap;
+}
+
+/* 列表关键词搜索与「仅看与你相关」胶囊 */
+.list-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  flex-wrap: wrap;
+}
+.list-search__input {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 6px 10px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface-field);
+  border: 1.5px solid var(--border-soft);
+  border-radius: 3px;
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+}
+.list-search__input:focus {
+  outline: none;
+  border-color: var(--border);
+  background: var(--surface-field-focus);
+}
+.list-search__pill {
+  padding: 3px 9px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-on-strong);
+  background: var(--accent);
+  border: 1.5px solid var(--border);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 140ms var(--ease-out);
+}
+.list-search__pill:active { transform: scale(0.97); }
+.list-search__pill[hidden] { display: none; }
+
+/* 详情标题就地编辑 */
+.detail__title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.detail__title-row .detail__text {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+.detail__edit-btn {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.detail__edit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.detail__edit-row[hidden] { display: none; }
+.detail__edit-input {
+  width: 100%;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--surface-field-focus);
+  border: 2px solid var(--border);
+}
+.detail__edit-input:focus {
+  outline: none;
+  box-shadow: 2px 2px 0 var(--border);
+}
+.detail__edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.item .body:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 
 .group-pill-wrap {
@@ -2673,9 +2792,34 @@ html.intro-force .intro { display: grid; }
 .ingest-tip {
   margin: 8px 0 0;
   font-size: 11.5px;
-  line-height: 1.4;
+  line-height: 1.45;
   color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
+
+.ingest-tip__btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--surface-card);
+  border: 1.5px solid var(--border);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ingest-tip__btn:hover {
+    background: var(--surface-strong);
+    color: var(--text-on-strong);
+  }
+}
+.ingest-tip__btn:active { transform: scale(0.97); }
 
 .ingest-tip kbd,
 .ingest-tip code {
@@ -2883,6 +3027,9 @@ html.intro-force .intro { display: grid; }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .stat,
+  .list-search__pill,
+  .ingest-tip__btn,
   .cal-conflict__chip,
   .cal-conflict__stagger,
   .digest-seg__btn {

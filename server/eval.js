@@ -79,6 +79,9 @@ export function scoreCase(predictedItems, expectedItems, meta = {}) {
   const tn = exps.length === 0 && preds.length === 0 ? 1 : 0;
   const dropped = Number.isFinite(meta.dropped) ? meta.dropped : 0;
 
+  const itemPassed = fp === 0 && fn === 0;
+  const strictPassed = itemPassed && deadlineHit === deadlineTotal && stateHit === stateTotal;
+
   return {
     tp,
     fp,
@@ -92,7 +95,8 @@ export function scoreCase(predictedItems, expectedItems, meta = {}) {
     stateTotal,
     dropped,
     latencyMs: round2(Number(meta.latencyMs) || 0),
-    passed: fp === 0 && fn === 0,
+    itemPassed,
+    passed: strictPassed,
     predicted: preds.map((it) => ({
       text: it.text || '',
       deadline: it.deadline || '',
@@ -115,6 +119,9 @@ function aggregateMetrics(caseScores, extra = {}) {
   let hallucinationBlocked = 0;
   let totalLatencyMs = 0;
   let exactPassCases = 0;
+  let itemPassCases = 0;
+  let injectionTotal = 0;
+  let injectionBlocked = 0;
   const categoryStats = {};
 
   for (const row of caseScores) {
@@ -132,8 +139,13 @@ function aggregateMetrics(caseScores, extra = {}) {
     hallucinationBlocked += s.dropped;
     totalLatencyMs += s.latencyMs;
     if (s.passed) exactPassCases++;
+    if (s.itemPassed ?? (s.fp === 0 && s.fn === 0)) itemPassCases++;
 
     const cat = row.category || 'unknown';
+    if (cat === 'prompt_injection') {
+      injectionTotal++;
+      if (s.fp === 0) injectionBlocked++;
+    }
     if (!categoryStats[cat]) {
       categoryStats[cat] = { cases: 0, passed: 0, tp: 0, fp: 0, fn: 0 };
     }
@@ -155,6 +167,7 @@ function aggregateMetrics(caseScores, extra = {}) {
       ? round4(hallucinationBlocked / rawTotalCandidates)
       : 0;
   const evidencePassRate = rawTotalCandidates > 0 ? round4(predictedTotal / rawTotalCandidates) : 1;
+  const injectionBlockedRate = injectionTotal > 0 ? round4(injectionBlocked / injectionTotal) : null;
   const avgLatencyMs = caseScores.length > 0 ? round2(totalLatencyMs / caseScores.length) : 0;
 
   return {
@@ -169,11 +182,15 @@ function aggregateMetrics(caseScores, extra = {}) {
     tn,
     expectedTotal,
     predictedTotal,
+    itemPassCases,
     exactPassCases,
     totalCases: caseScores.length,
     hallucinationBlocked,
     hallucinationBlockRate,
     evidencePassRate,
+    injectionTotal,
+    injectionBlocked,
+    injectionBlockedRate,
     totalLatencyMs: round2(totalLatencyMs),
     avgLatencyMs,
     categoryStats,
@@ -234,26 +251,29 @@ export async function runBenchmark({
   mode = 'rule',
   benchmarkPath = DEFAULT_BENCHMARK_PATH,
   extractAI = null,
+  extractRawAI = null,
   aiSampleLimit = 0,
   aiConcurrency = 1,
   signal = null
 } = {}) {
-  const validMode = ['rule', 'ai', 'both'].includes(mode) ? mode : 'rule';
-  if ((validMode === 'ai' || validMode === 'both') && typeof extractAI !== 'function') {
-    throw new Error('执行 ai/both 评测模式必须提供 extractAI 函数');
+  const validMode = ['rule', 'ai', 'both', 'ablation'].includes(mode) ? mode : 'rule';
+  if ((validMode === 'ai' || validMode === 'both' || validMode === 'ablation') && typeof extractAI !== 'function') {
+    throw new Error('执行 ai/both/ablation 评测模式必须提供 extractAI 函数');
   }
 
   const raw = await fs.readFile(benchmarkPath, 'utf8');
   const dataset = JSON.parse(raw);
   const benchCases = Array.isArray(dataset?.cases) ? dataset.cases : [];
 
-  const needAI = validMode === 'ai' || validMode === 'both';
+  const needAI = validMode === 'ai' || validMode === 'both' || validMode === 'ablation';
+  const needRawAI = typeof extractRawAI === 'function' && (validMode === 'ablation' || validMode === 'both');
   const aiSelectedIds = needAI
     ? selectRepresentativeCases(benchCases, aiSampleLimit)
     : new Set();
   const sampled = needAI && aiSampleLimit > 0 && aiSelectedIds.size < benchCases.length;
 
   const ruleRows = [];
+  const rawAIRows = [];
   const aiRows = [];
   const cases = benchCases.map((c) => ({
     id: c.id,
@@ -262,10 +282,11 @@ export async function runBenchmark({
     chat: c.chat,
     expected: c.expected || [],
     rule: null,
+    rawAI: null,
     ai: null
   }));
 
-  if (validMode === 'rule' || validMode === 'both') {
+  if (validMode === 'rule' || validMode === 'both' || validMode === 'ablation') {
     for (let i = 0; i < benchCases.length; i++) {
       const c = benchCases[i];
       const t0 = performance.now();
@@ -274,6 +295,34 @@ export async function runBenchmark({
       const score = scoreCase(res.items, c.expected, { latencyMs, dropped: 0 });
       cases[i].rule = score;
       ruleRows.push({ category: c.category, score });
+    }
+  }
+
+  if (needRawAI) {
+    const rawTargets = [];
+    for (let i = 0; i < benchCases.length; i++) {
+      if (aiSelectedIds.has(benchCases[i].id)) {
+        rawTargets.push({ index: i, c: benchCases[i] });
+      }
+    }
+    await runWithConcurrency(rawTargets, aiConcurrency, async ({ index, c }) => {
+      if (signal?.aborted) return;
+      const t0 = performance.now();
+      const res = await extractRawAI(c.chat, { caseId: c.id, category: c.category });
+      if (signal?.aborted || res?.aborted) return;
+      const latencyMs = performance.now() - t0;
+      const score = scoreCase(res?.items || [], c.expected, { latencyMs, dropped: 0 });
+      cases[index].rawAI = {
+        ...score,
+        usedModel: res?.usedModel || '',
+        fallback: Boolean(res?.fallback)
+      };
+    }, signal);
+
+    for (let i = 0; i < cases.length; i++) {
+      if (cases[i].rawAI) {
+        rawAIRows.push({ category: cases[i].category, score: cases[i].rawAI });
+      }
     }
   }
 
@@ -311,6 +360,13 @@ export async function runBenchmark({
   }
 
   const ruleMetrics = ruleRows.length ? aggregateMetrics(ruleRows, { engine: 'local-rules' }) : null;
+  const rawAIMetrics = rawAIRows.length
+    ? aggregateMetrics(rawAIRows, {
+        engine: 'raw-llm',
+        sampled,
+        sampledCount: rawAIRows.length
+      })
+    : null;
   const aiMetrics = aiRows.length
     ? aggregateMetrics(aiRows, {
         engine: 'ai-pipeline',
@@ -326,6 +382,7 @@ export async function runBenchmark({
     sampled,
     sampledCount: aiRows.length,
     ruleMetrics,
+    rawAIMetrics,
     aiMetrics,
     cases
   };

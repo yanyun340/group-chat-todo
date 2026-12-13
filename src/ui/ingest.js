@@ -128,6 +128,109 @@ async function compressImageBlob(blob, { maxEdge = 1600, maxBytes = 1350000 } = 
   return out;
 }
 
+function renderSyntheticWeChatCanvas() {
+  const width = 760;
+  const height = 540;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const g = canvas.getContext('2d');
+
+  // 背景（微信聊天气泡经典浅灰底）
+  g.fillStyle = '#EDEDED';
+  g.fillRect(0, 0, width, height);
+
+  // 顶部群栏
+  g.fillStyle = '#F7F7F7';
+  g.fillRect(0, 0, width, 64);
+  g.fillStyle = '#D9D9D9';
+  g.fillRect(0, 63, width, 1);
+  g.fillStyle = '#181818';
+  g.font = 'bold 22px "Microsoft YaHei", "PingFang SC", sans-serif';
+  g.fillText('计科2401班群（48）', 24, 41);
+  g.fillStyle = '#888888';
+  g.font = '14px "Microsoft YaHei", sans-serif';
+  g.fillText('100% 合成演示截图', width - 165, 39);
+
+  // 时间分割条
+  g.fillStyle = '#9A9A9A';
+  g.font = '14px sans-serif';
+  g.fillText('今天 10:15', width / 2 - 36, 98);
+
+  const msgs = [
+    {
+      who: '学习委员',
+      avatarBg: '#4E79A7',
+      avatarChar: '学',
+      lines: ['@全体成员 明天下午5点前把《数据结构》实验报告', 'PDF发到学习通，命名格式：学号-姓名。'],
+      y: 120
+    },
+    {
+      who: '班长',
+      avatarBg: '#59A14F',
+      avatarChar: '班',
+      lines: ['本周五中午12点前统计蓝桥杯校内选拔报名名单，', '想报名的同学请填一下群接龙。'],
+      y: 262
+    },
+    {
+      who: '同学甲',
+      avatarBg: '#E15759',
+      avatarChar: '甲',
+      lines: ['哈哈哈食堂二楼新开的麻辣烫还不错，周末有人去吗？'],
+      y: 404
+    }
+  ];
+
+  const drawRoundRect = (x, y, w, h, r) => {
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  };
+
+  for (const m of msgs) {
+    // 头像
+    g.fillStyle = m.avatarBg;
+    drawRoundRect(24, m.y, 48, 48, 8);
+    g.fill();
+    g.fillStyle = '#FFFFFF';
+    g.font = 'bold 22px "Microsoft YaHei", sans-serif';
+    g.fillText(m.avatarChar, 37, m.y + 32);
+
+    // 昵称
+    g.fillStyle = '#737373';
+    g.font = '14px "Microsoft YaHei", sans-serif';
+    g.fillText(m.who, 86, m.y + 14);
+
+    // 白底气泡
+    const boxH = m.lines.length * 30 + 26;
+    const boxW = 610;
+    g.fillStyle = '#FFFFFF';
+    drawRoundRect(86, m.y + 22, boxW, boxH, 10);
+    g.fill();
+    g.strokeStyle = '#E2E2E2';
+    g.lineWidth = 1;
+    g.stroke();
+
+    g.fillStyle = '#191919';
+    g.font = '19px "Microsoft YaHei", "PingFang SC", sans-serif';
+    m.lines.forEach((line, idx) => {
+      g.fillText(line, 104, m.y + 52 + idx * 30);
+    });
+  }
+
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+  return {
+    dataUrl,
+    width,
+    height,
+    bytes: estimateDataUrlBytes(dataUrl)
+  };
+}
+
 export function initIngest(ctx) {
   const { dom, save, setHint, announce, doExtract } = ctx;
   const consoleEl = dom.consoleEl;
@@ -248,6 +351,18 @@ export function initIngest(ctx) {
       const file = dom.ingestFileEl.files?.[0];
       if (file) handleFile(file);
       dom.ingestFileEl.value = '';
+    });
+  }
+
+  if (dom.ingestSampleBtn) {
+    dom.ingestSampleBtn.addEventListener('click', () => {
+      try {
+        if (dom.consoleEl && dom.consoleEl.hidden) ctx.closeDetail?.();
+        const sample = renderSyntheticWeChatCanvas();
+        showPreview(sample, '合成示例截图');
+      } catch (e) {
+        setHint('无法生成示例截图：' + (e?.message || '浏览器不支持 Canvas'), 'warn');
+      }
     });
   }
 

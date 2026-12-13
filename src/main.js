@@ -1,5 +1,6 @@
 // 话里有事 v2 前端入口：模块化装配与生命周期启动
 import { SAMPLE_CHAT } from './rules/constants.js';
+import { buildMultiGroupDemoPack } from './rules/demo-pack.js';
 import { ensureDueDates, isValidDateKey } from './rules/dates.js';
 import { extractAll, normalize } from './rules/extractor.js';
 import { detectChatChanges, filterRedundantExtractedItems } from './rules/changes.js';
@@ -29,21 +30,32 @@ const dom = {
   extractBtn: document.getElementById('extract'),
   sampleBtn: document.getElementById('sample'),
   quickstartBtn: document.getElementById('quickstart'),
+  quickstartDemoBtn: document.getElementById('quickstart-demo'),
+  demoPackBtn: document.getElementById('demo-pack-btn'),
   clearBtn: document.getElementById('clear'),
   hintEl: document.getElementById('hint'),
   resultEl: document.getElementById('result'),
   summaryEl: document.getElementById('summary'),
   listEl: document.getElementById('list'),
   placeholderEl: document.getElementById('placeholder'),
+  statBtns: Array.from(document.querySelectorAll('[data-stat-action]')),
   statOpenEl: document.getElementById('stat-open'),
   statRelevantEl: document.getElementById('stat-relevant'),
   statConfirmEl: document.getElementById('stat-confirm'),
   statDoneEl: document.getElementById('stat-done'),
+  listSearchEl: document.getElementById('list-search'),
+  listSearchClearBtn: document.getElementById('list-search-clear'),
+  relevantPillBtn: document.getElementById('relevant-pill'),
   sideEl: document.getElementById('side'),
   consoleEl: document.getElementById('console'),
   consoleGroupTagEl: document.getElementById('console-group-tag'),
   detailEl: document.getElementById('detail'),
   detailTextEl: document.getElementById('detail-text'),
+  detailEditBtn: document.getElementById('detail-edit-btn'),
+  detailEditRowEl: document.getElementById('detail-edit-row'),
+  detailEditInputEl: document.getElementById('detail-edit-input'),
+  detailEditSaveBtn: document.getElementById('detail-edit-save'),
+  detailEditCancelBtn: document.getElementById('detail-edit-cancel'),
   detailMetaEl: document.getElementById('detail-meta'),
   detailReasonsEl: document.getElementById('detail-reasons'),
   detailReasoningBlockEl: document.getElementById('detail-reasoning-block'),
@@ -175,6 +187,7 @@ const dom = {
   ingestRunBtn: document.getElementById('ingest-run'),
   ingestClearBtn: document.getElementById('ingest-clear'),
   ingestPickBtn: document.getElementById('ingest-pick'),
+  ingestSampleBtn: document.getElementById('ingest-sample'),
   ingestFileEl: document.getElementById('ingest-file'),
   evalOpenBtn: document.getElementById('eval-open'),
   evalOpenAiBtn: document.getElementById('eval-open-ai'),
@@ -295,6 +308,9 @@ impl.focusItem = function focusItem(id) {
   if (state.activeGroupId !== 'all' && state.activeGroupId !== itemGroupId) {
     groupCtrl.switchGroup(itemGroupId);
   }
+  // 跨群精准定位时临时清空仅看与你相关/搜索过滤，确保目标行必定可见
+  state.onlyRelevant = false;
+  state.searchQuery = '';
   const targetFilter = item.done ? 'done' : (item.state === 'confirm' ? 'confirm' : 'todo');
   if (state.filter !== targetFilter) {
     state.filter = targetFilter;
@@ -625,10 +641,67 @@ initBackup(ctx);
 initTheme(dom.themeToggleBtn);
 initIntro();
 
+function loadMultiGroupDemoPack() {
+  if (state.selectMode) ctx.exitSelectMode();
+  aiCtrl.cancelPending();
+  changesCtrl.hide();
+  ctx.hideUndo();
+  const pack = buildMultiGroupDemoPack(Date.now());
+  const existingGroupMap = new Map(state.groups.map((g) => [g.id, g]));
+  for (const dg of pack.groups) {
+    const prev = existingGroupMap.get(dg.id);
+    if (prev) {
+      prev.name = dg.name;
+      prev.tag = dg.tag;
+      prev.rawChat = dg.rawChat;
+      prev.updatedAt = dg.updatedAt;
+    } else {
+      state.groups.push({ ...dg });
+      existingGroupMap.set(dg.id, dg);
+    }
+  }
+  const existingIds = new Set(state.items.map((it) => it.id));
+  const addedIds = [];
+  for (const di of pack.items) {
+    if (!existingIds.has(di.id)) {
+      state.items.push({ ...di });
+      existingIds.add(di.id);
+      addedIds.push(di.id);
+    }
+  }
+  if (addedIds.length) persistence.unmarkDeleted(addedIds);
+  state.deletedGroupIds = (state.deletedGroupIds || []).filter(
+    (gid) => !pack.groups.some((dg) => dg.id === gid)
+  );
+  state.activeGroupId = 'all';
+  state.filter = 'todo';
+  state.onlyRelevant = false;
+  state.searchQuery = '';
+  state.importedAt = Date.now();
+  if (pack.conflictDay) {
+    const parts = pack.conflictDay.split('-').map(Number);
+    if (parts.length === 3 && !parts.some(Number.isNaN)) {
+      state.calYear = parts[0];
+      state.calMonth = parts[1] - 1;
+      state.calSelected = pack.conflictDay;
+    }
+  }
+  ctx.resetSelection();
+  dom.chatEl.value = pack.followUpChat;
+  setActiveTab();
+  persistence.save();
+  ctx.renderGroups();
+  ctx.renderAll();
+  setHint('已载入 3 群 9 条纯合成演示包（含冲突日与待确认）；右侧已预填后续延期/取消消息，直接点「提取待办」即可体验变更提醒卡！', 'ok');
+  announce('已载入 3 群动态演示包');
+}
+
 // ---- 核心事件绑定 ----
 dom.extractBtn.addEventListener('click', ctx.doExtract);
 dom.sampleBtn.addEventListener('click', () => { dom.chatEl.value = SAMPLE_CHAT; setHint(''); persistence.save(); });
 dom.quickstartBtn.addEventListener('click', () => { dom.chatEl.value = SAMPLE_CHAT; ctx.doExtract(); });
+dom.quickstartDemoBtn?.addEventListener('click', loadMultiGroupDemoPack);
+dom.demoPackBtn?.addEventListener('click', loadMultiGroupDemoPack);
 dom.clearBtn.addEventListener('click', () => { dom.chatEl.value = ''; setHint(''); persistence.save(); });
 
 dom.tabEls.forEach((t) => {
@@ -637,6 +710,7 @@ dom.tabEls.forEach((t) => {
     if (state.selectedId) ctx.resetSelection();
     if (state.selectMode) { state.picked.clear(); state.lastPickId = null; }
     setActiveTab();
+    ctx.renderSummary();
     ctx.renderList();
   });
 });
