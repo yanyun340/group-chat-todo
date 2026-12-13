@@ -6,9 +6,9 @@ import { getTargetGroupId, getWorkspaceHeaders } from '../store/state.js';
 
 const QUICK_PROMPTS = [
   '今天最紧急的是什么？',
-  '本周有哪些截止冲突？',
+  '帮我把扎堆任务错峰排期',
   '周五下午3点交实验报告，帮我记一下',
-  '帮我排个执行优先级'
+  '有哪些待确认事项？'
 ];
 
 export function mapVoiceError(code) {
@@ -446,7 +446,17 @@ export function createCloudVoiceController({
 }
 
 export function initAssistant(ctx = {}) {
-  const { state, dom = {}, getCustomAI, selectItem, addDraft, announce = () => {} } = ctx;
+  const {
+    state,
+    dom = {},
+    getCustomAI,
+    selectItem,
+    addDraft,
+    completeItem,
+    rescheduleItem,
+    promoteItem,
+    announce = () => {}
+  } = ctx;
   const history = [];
   let busy = false;
   let activeCtrl = null;
@@ -457,101 +467,218 @@ export function initAssistant(ctx = {}) {
     return [{ id: 'default', name: '默认群聊' }];
   }
 
-  function hydrateDrafts(rawDrafts) {
-    if (!Array.isArray(rawDrafts) || !rawDrafts.length) return [];
+  function hydrateActions(rawActions, rawDrafts) {
+    const source = Array.isArray(rawActions) && rawActions.length
+      ? rawActions
+      : (Array.isArray(rawDrafts) && rawDrafts.length
+        ? rawDrafts.map((d) => ({ type: 'create', ...d }))
+        : []);
+    if (!source.length) return [];
+
     const groups = getGroupList();
     const fallbackGroupId = getTargetGroupId(state);
-    return rawDrafts.map((d) => {
-      const matched = groups.find((g) => g.id === d?.groupId)
-        || groups.find((g) => g.name === d?.groupName)
-        || groups.find((g) => g.id === fallbackGroupId)
-        || groups[0];
-      return {
-        text: String(d?.text || '').trim(),
-        deadline: d?.deadline ? String(d.deadline) : null,
-        dueDate: typeof d?.dueDate === 'string' && isValidDateKey(d.dueDate) ? d.dueDate.trim() : '',
-        groupId: matched.id,
-        groupName: matched.name,
-        raw: String(d?.raw || d?.text || '').trim(),
-        status: 'pending',
-        addedId: null,
-        duplicated: false
-      };
-    }).filter((d) => d.text);
+
+    return source.map((a) => {
+      const type = String(a?.type || 'create').toLowerCase();
+      if (type === 'create') {
+        const matched = groups.find((g) => g.id === a?.groupId)
+          || groups.find((g) => g.name === a?.groupName)
+          || groups.find((g) => g.id === fallbackGroupId)
+          || groups[0];
+        return {
+          type: 'create',
+          text: String(a?.text || '').trim(),
+          deadline: a?.deadline ? String(a.deadline) : null,
+          dueDate: typeof a?.dueDate === 'string' && isValidDateKey(a.dueDate) ? a.dueDate.trim() : '',
+          groupId: matched.id,
+          groupName: matched.name,
+          raw: String(a?.raw || a?.text || '').trim(),
+          status: 'pending',
+          addedId: null,
+          duplicated: false
+        };
+      }
+      if (type === 'complete' || type === 'reschedule' || type === 'promote') {
+        const targetId = String(a?.targetId || '').trim();
+        const targetText = String(a?.targetText || a?.text || '').trim();
+        if (!targetId || !targetText) return null;
+        return {
+          type,
+          targetId,
+          targetText,
+          refTag: String(a?.refTag || ''),
+          groupId: String(a?.groupId || 'default'),
+          groupName: String(a?.groupName || '默认群聊'),
+          dueDate: typeof a?.dueDate === 'string' && isValidDateKey(a.dueDate) ? a.dueDate.trim() : '',
+          oldDueDate: typeof a?.oldDueDate === 'string' && isValidDateKey(a.oldDueDate) ? a.oldDueDate.trim() : '',
+          newDueDate: typeof a?.newDueDate === 'string' && isValidDateKey(a.newDueDate) ? a.newDueDate.trim() : '',
+          newDeadline: a?.newDeadline ? String(a.newDeadline) : '',
+          reason: String(a?.reason || '').trim(),
+          status: 'pending',
+          appliedNote: ''
+        };
+      }
+      return null;
+    }).filter((a) => a && (a.type !== 'create' || a.text));
   }
 
-  function renderDraftsHTML(msg, msgIdx) {
-    if (!Array.isArray(msg.drafts) || !msg.drafts.length) return '';
-    const groups = getGroupList();
-    const pendingCount = msg.drafts.filter((d) => d.status === 'pending').length;
+  function actionBadgeMeta(type) {
+    switch (type) {
+      case 'complete':
+        return { cls: 'assistant-action__badge--complete', label: '✓ 标记完成', btn: '确认完成' };
+      case 'reschedule':
+        return { cls: 'assistant-action__badge--reschedule', label: '↻ 调整排期', btn: '确认改期' };
+      case 'promote':
+        return { cls: 'assistant-action__badge--promote', label: '★ 转为正式待办', btn: '确认转正' };
+      default:
+        return { cls: 'assistant-action__badge--create', label: '+ 新建待办', btn: '确认加入' };
+    }
+  }
 
-    const headHTML = msg.drafts.length > 1 && pendingCount > 1
+  function renderActionsInnerHTML(msg, msgIdx) {
+    const actions = Array.isArray(msg.actions) ? msg.actions : [];
+    if (!actions.length) return '';
+    const groups = getGroupList();
+    const pendingCount = actions.filter((a) => a.status === 'pending').length;
+    const allCreate = actions.every((a) => a.type === 'create');
+
+    const headHTML = actions.length > 1 && pendingCount > 1
       ? `<div class="assistant-drafts__head">` +
-          `<span class="assistant-drafts__title">待确认待办（${pendingCount} 条）</span>` +
-          `<button type="button" class="btn btn--primary btn--xs" data-draft-all="${msgIdx}">全部加入</button>` +
+          `<span class="assistant-drafts__title">${allCreate ? '待确认待办' : '待确认操作'}（${pendingCount} 条）</span>` +
+          `<button type="button" class="btn btn--primary btn--xs" data-action-all="${msgIdx}">${allCreate ? '全部加入' : '全部确认'}</button>` +
         `</div>`
       : '';
 
-    const cards = msg.drafts.map((draft, dIdx) => {
-      // 若草案指向的群已被删除，渲染前规范回落到有效群聊，保持下拉显示与实际写入一致
-      if (draft.status === 'pending' && !groups.some((g) => g.id === draft.groupId)) {
+    const cards = actions.map((act, aIdx) => {
+      if (act.type === 'create' && act.status === 'pending' && !groups.some((g) => g.id === act.groupId)) {
         const fb = groups.find((g) => g.id === getTargetGroupId(state)) || groups[0];
         if (fb) {
-          draft.groupId = fb.id;
-          draft.groupName = fb.name;
+          act.groupId = fb.id;
+          act.groupName = fb.name;
         }
       }
-      if (draft.status === 'added') {
-        const metaParts = [draft.dueDate || '未排期', draft.groupName || '默认群聊'];
-        const badge = draft.duplicated ? '清单中已有' : '已加入待办与日历';
+
+      if (act.status === 'applied') {
+        const jumpId = act.type === 'create' ? act.addedId : act.targetId;
+        const summary = act.appliedNote || (act.type === 'create'
+          ? `${act.duplicated ? '清单中已有' : '已加入待办与日历'}：${act.text}`
+          : `已执行：${act.targetText}`);
         return (
-          `<div class="assistant-draft assistant-draft--done" data-msg-idx="${msgIdx}" data-draft-idx="${dIdx}">` +
+          `<div class="assistant-draft assistant-draft--done" data-msg-idx="${msgIdx}" data-action-idx="${aIdx}">` +
             `<div class="assistant-draft__done-row">` +
-              `<span class="assistant-draft__done-text">✓ ${escapeHTML(badge)}：<strong>${escapeHTML(draft.text)}</strong>（${escapeHTML(metaParts.join(' · '))}）</span>` +
-              (draft.addedId
-                ? `<button type="button" class="btn btn--ghost btn--xs" data-ref-id="${escapeHTML(draft.addedId)}">去查看</button>`
+              `<span class="assistant-draft__done-text">✓ ${escapeHTML(summary)}</span>` +
+              (jumpId
+                ? `<button type="button" class="btn btn--ghost btn--xs" data-ref-id="${escapeHTML(jumpId)}">去查看</button>`
                 : '') +
             `</div>` +
           `</div>`
         );
       }
 
-      if (draft.status === 'dismissed') {
+      if (act.status === 'dismissed') {
+        const title = act.type === 'create' ? act.text : act.targetText;
         return (
-          `<div class="assistant-draft assistant-draft--dismissed" data-msg-idx="${msgIdx}" data-draft-idx="${dIdx}">` +
-            `<span class="assistant-draft__muted">已忽略：${escapeHTML(draft.text)}</span>` +
+          `<div class="assistant-draft assistant-draft--dismissed" data-msg-idx="${msgIdx}" data-action-idx="${aIdx}">` +
+            `<span class="assistant-draft__muted">已忽略：${escapeHTML(title)}</span>` +
           `</div>`
         );
       }
 
-      const groupOptions = groups.map((g) =>
-        `<option value="${escapeHTML(g.id)}"${g.id === draft.groupId ? ' selected' : ''}>${escapeHTML(g.name)}</option>`
-      ).join('');
+      const meta = actionBadgeMeta(act.type);
 
+      if (act.type === 'create') {
+        const groupOptions = groups.map((g) =>
+          `<option value="${escapeHTML(g.id)}"${g.id === act.groupId ? ' selected' : ''}>${escapeHTML(g.name)}</option>`
+        ).join('');
+        return (
+          `<div class="assistant-draft" data-msg-idx="${msgIdx}" data-action-idx="${aIdx}">` +
+            `<div class="assistant-action__head">` +
+              `<span class="assistant-action__badge ${meta.cls}">${meta.label}</span>` +
+            `</div>` +
+            `<div class="assistant-draft__row">` +
+              `<input type="text" class="assistant-draft__text" data-action-field="text" value="${escapeHTML(act.text)}" maxlength="200" aria-label="待办内容" placeholder="要做什么">` +
+            `</div>` +
+            `<div class="assistant-draft__meta">` +
+              `<label class="assistant-draft__field">` +
+                `<span class="assistant-draft__label">日期</span>` +
+                `<input type="date" class="assistant-draft__date" data-action-field="dueDate" value="${escapeHTML(act.dueDate || '')}">` +
+              `</label>` +
+              `<label class="assistant-draft__field">` +
+                `<span class="assistant-draft__label">群聊</span>` +
+                `<select class="assistant-draft__group" data-action-field="groupId">${groupOptions}</select>` +
+              `</label>` +
+            `</div>` +
+            `<div class="assistant-draft__actions">` +
+              `<button type="button" class="btn btn--ghost btn--xs" data-action-dismiss="${msgIdx}:${aIdx}">忽略</button>` +
+              `<button type="button" class="btn btn--primary btn--xs" data-action-confirm="${msgIdx}:${aIdx}">${meta.btn}</button>` +
+            `</div>` +
+          `</div>`
+        );
+      }
+
+      if (act.type === 'reschedule') {
+        return (
+          `<div class="assistant-draft" data-msg-idx="${msgIdx}" data-action-idx="${aIdx}">` +
+            `<div class="assistant-action__head">` +
+              `<span class="assistant-action__badge ${meta.cls}">${meta.label}</span>` +
+              `<span class="assistant-action__group">${escapeHTML(act.groupName || '默认群聊')}</span>` +
+            `</div>` +
+            `<div class="assistant-action__target">${escapeHTML(act.targetText)}</div>` +
+            `<div class="assistant-action__diff">` +
+              `<span class="assistant-action__old">原：${escapeHTML(act.oldDueDate || '未排期')}</span>` +
+              `<span class="assistant-action__arrow" aria-hidden="true">→</span>` +
+              `<label class="assistant-action__date-wrap">` +
+                `<span class="sr-only">新日期</span>` +
+                `<input type="date" class="assistant-draft__date" data-action-field="newDueDate" value="${escapeHTML(act.newDueDate || '')}">` +
+              `</label>` +
+            `</div>` +
+            (act.reason ? `<p class="assistant-action__reason">${escapeHTML(act.reason)}</p>` : '') +
+            `<div class="assistant-draft__actions">` +
+              `<button type="button" class="btn btn--ghost btn--xs" data-ref-id="${escapeHTML(act.targetId)}">原条目</button>` +
+              `<button type="button" class="btn btn--ghost btn--xs" data-action-dismiss="${msgIdx}:${aIdx}">忽略</button>` +
+              `<button type="button" class="btn btn--primary btn--xs" data-action-confirm="${msgIdx}:${aIdx}">${meta.btn}</button>` +
+            `</div>` +
+          `</div>`
+        );
+      }
+
+      // complete / promote
       return (
-        `<div class="assistant-draft" data-msg-idx="${msgIdx}" data-draft-idx="${dIdx}">` +
-          `<div class="assistant-draft__row">` +
-            `<input type="text" class="assistant-draft__text" data-draft-field="text" value="${escapeHTML(draft.text)}" maxlength="200" aria-label="待办内容" placeholder="要做什么">` +
+        `<div class="assistant-draft" data-msg-idx="${msgIdx}" data-action-idx="${aIdx}">` +
+          `<div class="assistant-action__head">` +
+            `<span class="assistant-action__badge ${meta.cls}">${meta.label}</span>` +
+            `<span class="assistant-action__group">${escapeHTML(act.groupName || '默认群聊')}${act.dueDate ? ' · ' + escapeHTML(act.dueDate) : ''}</span>` +
           `</div>` +
-          `<div class="assistant-draft__meta">` +
-            `<label class="assistant-draft__field">` +
-              `<span class="assistant-draft__label">日期</span>` +
-              `<input type="date" class="assistant-draft__date" data-draft-field="dueDate" value="${escapeHTML(draft.dueDate || '')}">` +
-            `</label>` +
-            `<label class="assistant-draft__field">` +
-              `<span class="assistant-draft__label">群聊</span>` +
-              `<select class="assistant-draft__group" data-draft-field="groupId">${groupOptions}</select>` +
-            `</label>` +
-          `</div>` +
+          `<div class="assistant-action__target">${escapeHTML(act.targetText)}</div>` +
+          (act.reason ? `<p class="assistant-action__reason">${escapeHTML(act.reason)}</p>` : '') +
           `<div class="assistant-draft__actions">` +
-            `<button type="button" class="btn btn--ghost btn--xs" data-draft-dismiss="${msgIdx}:${dIdx}">忽略</button>` +
-            `<button type="button" class="btn btn--primary btn--xs" data-draft-confirm="${msgIdx}:${dIdx}">确认加入</button>` +
+            `<button type="button" class="btn btn--ghost btn--xs" data-ref-id="${escapeHTML(act.targetId)}">原条目</button>` +
+            `<button type="button" class="btn btn--ghost btn--xs" data-action-dismiss="${msgIdx}:${aIdx}">忽略</button>` +
+            `<button type="button" class="btn btn--primary btn--xs" data-action-confirm="${msgIdx}:${aIdx}">${meta.btn}</button>` +
           `</div>` +
         `</div>`
       );
     }).join('');
 
-    return `<div class="assistant-drafts">${headHTML}${cards}</div>`;
+    return `${headHTML}${cards}`;
+  }
+
+  function renderActionsHTML(msg, msgIdx) {
+    const inner = renderActionsInnerHTML(msg, msgIdx);
+    if (!inner) return '';
+    return `<div class="assistant-drafts" data-actions-for="${msgIdx}">${inner}</div>`;
+  }
+
+  function patchMessageActions(msgIdx) {
+    const msg = history[msgIdx];
+    if (!msg || !dom.assistantLogEl) return;
+    const container = dom.assistantLogEl.querySelector(`[data-actions-for="${msgIdx}"]`);
+    if (!container) {
+      renderHistory({ preserveScroll: true });
+      return;
+    }
+    // 仅就地刷新当前消息的动作卡容器，保持日志滚动位置不跳动
+    container.innerHTML = renderActionsInnerHTML(msg, msgIdx);
   }
 
   function renderQuickPrompts() {
@@ -561,12 +688,13 @@ export function initAssistant(ctx = {}) {
     ).join('');
   }
 
-  function renderHistory() {
+  function renderHistory({ preserveScroll = false } = {}) {
     if (!dom.assistantLogEl) return;
+    const prevScroll = preserveScroll ? dom.assistantLogEl.scrollTop : null;
     if (!history.length) {
       dom.assistantLogEl.innerHTML =
         `<div class="assistant-welcome">` +
-          `向我提问当前多群待办的优先级与截止冲突，或直接说「我周五下午3点要交实验报告」让我帮你生成待办卡片、一键加入清单与日历。无 API Key 时自动使用本地顾问兜底。` +
+          `向我提问多群待办的优先级与冲突，或直接下达指令：新增日程、把扎堆任务错峰排期、把某件事标为完成或改期、将待确认转为正式待办。所有修改均生成确认卡，点击确认后才生效。` +
         `</div>`;
       return;
     }
@@ -576,13 +704,15 @@ export function initAssistant(ctx = {}) {
       return (
         `<div class="assistant-msg ${roleClass}" data-msg-idx="${idx}">` +
           `<div class="assistant-msg__bubble">${formatBubbleText(msg.content)}</div>` +
-          renderDraftsHTML(msg, idx) +
+          renderActionsHTML(msg, idx) +
           renderRefsHTML(msg.refs) +
           renderMsgMeta(msg) +
         `</div>`
       );
     }).join('');
-    dom.assistantLogEl.scrollTop = dom.assistantLogEl.scrollHeight;
+    dom.assistantLogEl.scrollTop = preserveScroll && prevScroll !== null
+      ? prevScroll
+      : dom.assistantLogEl.scrollHeight;
   }
 
   function updateStreamingBubble(idx, content) {
@@ -763,66 +893,101 @@ export function initAssistant(ctx = {}) {
     }
   }
 
-  function confirmSingleDraft(msgIdx, draftIdx) {
-    const msg = history[msgIdx];
-    const draft = msg && Array.isArray(msg.drafts) ? msg.drafts[draftIdx] : null;
-    if (!draft || draft.status !== 'pending' || typeof addDraft !== 'function') return;
-
-    const text = String(draft.text || '').trim();
-    if (!text) {
-      announce('请先填写待办内容');
-      return;
-    }
-    const result = addDraft({
-      text,
-      dueDate: draft.dueDate || null,
-      deadline: draft.deadline || null,
-      groupId: draft.groupId,
-      raw: draft.raw || text
-    });
-    if (!result) return;
-
-    draft.text = text;
-    draft.dueDate = result.dueDate || draft.dueDate || '';
-    draft.groupName = result.groupName || draft.groupName;
-    draft.status = 'added';
-    draft.addedId = result.id || null;
-    draft.duplicated = Boolean(result.duplicated);
-    renderHistory();
-  }
-
-  function confirmAllDrafts(msgIdx) {
-    const msg = history[msgIdx];
-    if (!msg || !Array.isArray(msg.drafts) || typeof addDraft !== 'function') return;
-    let addedCount = 0;
-    let dupCount = 0;
-    for (const draft of msg.drafts) {
-      if (draft.status !== 'pending') continue;
-      const text = String(draft.text || '').trim();
-      if (!text) continue;
+  function executeAction(act) {
+    if (!act || act.status !== 'pending') return false;
+    if (act.type === 'create') {
+      if (typeof addDraft !== 'function') return false;
+      const text = String(act.text || '').trim();
+      if (!text) {
+        announce('请先填写待办内容');
+        return false;
+      }
       const result = addDraft({
         text,
-        dueDate: draft.dueDate || null,
-        deadline: draft.deadline || null,
-        groupId: draft.groupId,
-        raw: draft.raw || text
+        dueDate: act.dueDate || null,
+        deadline: act.deadline || null,
+        groupId: act.groupId,
+        raw: act.raw || text
       });
-      if (!result) continue;
-      draft.text = text;
-      draft.dueDate = result.dueDate || draft.dueDate || '';
-      draft.groupName = result.groupName || draft.groupName;
-      draft.status = 'added';
-      draft.addedId = result.id || null;
-      draft.duplicated = Boolean(result.duplicated);
-      if (result.duplicated) dupCount += 1;
-      else addedCount += 1;
+      if (!result) return false;
+      act.text = text;
+      act.dueDate = result.dueDate || act.dueDate || '';
+      act.groupName = result.groupName || act.groupName;
+      act.status = 'applied';
+      act.addedId = result.id || null;
+      act.duplicated = Boolean(result.duplicated);
+      const metaParts = [act.dueDate || '未排期', act.groupName || '默认群聊'];
+      act.appliedNote = `${act.duplicated ? '清单中已有' : '已加入待办与日历'}：${act.text}（${metaParts.join(' · ')}）`;
+      return true;
     }
-    if (addedCount > 0) {
-      announce(dupCount > 0 ? `已加入 ${addedCount} 条待办（${dupCount} 条清单中已有）` : `已加入 ${addedCount} 条待办`);
-    } else if (dupCount > 0) {
-      announce(`${dupCount} 条待办清单中已有`);
+
+    if (act.type === 'complete') {
+      if (typeof completeItem !== 'function') return false;
+      const res = completeItem({ id: act.targetId, done: true, reason: act.reason });
+      if (!res) {
+        announce('原待办条目已不存在');
+        act.status = 'dismissed';
+        return false;
+      }
+      act.status = 'applied';
+      act.appliedNote = `已标记完成：${act.targetText}`;
+      return true;
     }
-    renderHistory();
+
+    if (act.type === 'reschedule') {
+      if (typeof rescheduleItem !== 'function') return false;
+      const nextDate = String(act.newDueDate || '').trim();
+      if (!isValidDateKey(nextDate)) {
+        announce('请选择有效的新日期');
+        return false;
+      }
+      const res = rescheduleItem({ id: act.targetId, dueDate: nextDate, reason: act.reason });
+      if (!res) {
+        announce('原待办条目已不存在');
+        act.status = 'dismissed';
+        return false;
+      }
+      act.status = 'applied';
+      act.appliedNote = `已改期至 ${nextDate}：${act.targetText}`;
+      return true;
+    }
+
+    if (act.type === 'promote') {
+      if (typeof promoteItem !== 'function') return false;
+      const res = promoteItem({ id: act.targetId, reason: act.reason });
+      if (!res) {
+        announce('原待办条目已不存在');
+        act.status = 'dismissed';
+        return false;
+      }
+      act.status = 'applied';
+      act.appliedNote = `已转为正式待办：${act.targetText}`;
+      return true;
+    }
+
+    return false;
+  }
+
+  function confirmSingleAction(msgIdx, actionIdx) {
+    const msg = history[msgIdx];
+    const act = msg && Array.isArray(msg.actions) ? msg.actions[actionIdx] : null;
+    if (!act || act.status !== 'pending') return;
+    executeAction(act);
+    patchMessageActions(msgIdx);
+  }
+
+  function confirmAllActions(msgIdx) {
+    const msg = history[msgIdx];
+    if (!msg || !Array.isArray(msg.actions)) return;
+    let appliedCount = 0;
+    for (const act of msg.actions) {
+      if (act.status !== 'pending') continue;
+      if (executeAction(act)) appliedCount += 1;
+    }
+    if (appliedCount > 0) {
+      announce(`已确认执行 ${appliedCount} 项操作`);
+    }
+    patchMessageActions(msgIdx);
   }
 
   async function sendMessage(rawText) {
@@ -839,7 +1004,7 @@ export function initAssistant(ctx = {}) {
       role: 'assistant',
       content: '',
       refs: [],
-      drafts: [],
+      actions: [],
       usedModel: '',
       fallback: false,
       fallbackReason: ''
@@ -883,6 +1048,7 @@ export function initAssistant(ctx = {}) {
 
       const contentType = String(resp.headers.get('content-type') || '');
       if (contentType.includes('text/event-stream') && resp.body) {
+        let rawDraftsBuf = [];
         await consumeSSEStream(resp, (event, data) => {
           if (event === 'delta' && data?.delta) {
             botMsg.content += data.delta;
@@ -898,13 +1064,18 @@ export function initAssistant(ctx = {}) {
             }
           } else if (event === 'refs' && Array.isArray(data?.refs)) {
             botMsg.refs = data.refs;
+          } else if (event === 'actions' && Array.isArray(data?.actions)) {
+            botMsg.actions = hydrateActions(data.actions, null);
           } else if (event === 'drafts' && Array.isArray(data?.drafts)) {
-            botMsg.drafts = hydrateDrafts(data.drafts);
+            rawDraftsBuf = data.drafts;
+            if (!botMsg.actions.length) {
+              botMsg.actions = hydrateActions(null, data.drafts);
+            }
           } else if (event === 'done' && data && typeof data === 'object') {
             if (!botMsg.content && data.reply) botMsg.content = data.reply;
             if (Array.isArray(data.refs)) botMsg.refs = data.refs;
-            if (Array.isArray(data.drafts) && !botMsg.drafts.length) {
-              botMsg.drafts = hydrateDrafts(data.drafts);
+            if (!botMsg.actions.length) {
+              botMsg.actions = hydrateActions(data.actions, data.drafts || rawDraftsBuf);
             }
             botMsg.usedModel = data.usedModel || '';
             botMsg.fallback = Boolean(data.fallback);
@@ -916,13 +1087,13 @@ export function initAssistant(ctx = {}) {
         const json = await resp.json();
         botMsg.content = json.reply || '（暂无回答）';
         botMsg.refs = Array.isArray(json.refs) ? json.refs : [];
-        botMsg.drafts = hydrateDrafts(json.drafts);
+        botMsg.actions = hydrateActions(json.actions, json.drafts);
         botMsg.usedModel = json.usedModel || '';
         botMsg.fallback = Boolean(json.fallback);
         renderHistory();
       }
 
-      announce(botMsg.drafts.length ? `日程助手已生成 ${botMsg.drafts.length} 条待办确认卡片` : '日程助手已回复');
+      announce(botMsg.actions.length ? `日程助手已生成 ${botMsg.actions.length} 条可确认操作卡片` : '日程助手已回复');
       return botMsg;
     } catch (err) {
       if (err?.name === 'AbortError') {
@@ -956,6 +1127,19 @@ export function initAssistant(ctx = {}) {
     renderQuickPrompts();
     renderHistory();
     dom.assistantInputEl?.focus();
+  }
+
+  function openWithPrompt(promptText) {
+    const q = String(promptText || '').trim();
+    if (dom.assistantDrawerEl && dom.assistantDrawerEl.hidden) {
+      open();
+    }
+    if (!q) return;
+    if (busy && activeCtrl) {
+      try { activeCtrl.abort(); } catch { /* ignore */ }
+    }
+    // 等前一次中止微任务收敛后再发新指令，避免 busy 门禁拦截
+    window.setTimeout(() => { sendMessage(q); }, 0);
   }
 
   function close() {
@@ -993,49 +1177,51 @@ export function initAssistant(ctx = {}) {
     sendMessage(btn.getAttribute('data-prompt') || '');
   });
 
-  // 卡片表单实时同步到内存草案状态
-  const syncDraftField = (e) => {
-    const fieldEl = e.target.closest('[data-draft-field]');
+  // 动作卡片表单实时同步到内存状态
+  const syncActionField = (e) => {
+    const fieldEl = e.target.closest('[data-action-field]');
     if (!fieldEl) return;
     const card = fieldEl.closest('.assistant-draft');
     if (!card) return;
     const msgIdx = Number(card.getAttribute('data-msg-idx'));
-    const draftIdx = Number(card.getAttribute('data-draft-idx'));
-    const draft = history[msgIdx]?.drafts?.[draftIdx];
-    if (!draft) return;
-    const field = fieldEl.getAttribute('data-draft-field');
+    const actionIdx = Number(card.getAttribute('data-action-idx'));
+    const act = history[msgIdx]?.actions?.[actionIdx];
+    if (!act) return;
+    const field = fieldEl.getAttribute('data-action-field');
     if (field === 'text') {
-      draft.text = fieldEl.value;
+      act.text = fieldEl.value;
     } else if (field === 'dueDate') {
-      draft.dueDate = fieldEl.value;
+      act.dueDate = fieldEl.value;
+    } else if (field === 'newDueDate') {
+      act.newDueDate = fieldEl.value;
     } else if (field === 'groupId') {
-      draft.groupId = fieldEl.value;
+      act.groupId = fieldEl.value;
       const g = getGroupList().find((x) => x.id === fieldEl.value);
-      if (g) draft.groupName = g.name;
+      if (g) act.groupName = g.name;
     }
   };
-  dom.assistantLogEl?.addEventListener('input', syncDraftField);
-  dom.assistantLogEl?.addEventListener('change', syncDraftField);
+  dom.assistantLogEl?.addEventListener('input', syncActionField);
+  dom.assistantLogEl?.addEventListener('change', syncActionField);
 
   dom.assistantLogEl?.addEventListener('click', (e) => {
-    const allBtn = e.target.closest('[data-draft-all]');
+    const allBtn = e.target.closest('[data-action-all]');
     if (allBtn) {
-      confirmAllDrafts(Number(allBtn.getAttribute('data-draft-all')));
+      confirmAllActions(Number(allBtn.getAttribute('data-action-all')));
       return;
     }
-    const confirmBtn = e.target.closest('[data-draft-confirm]');
+    const confirmBtn = e.target.closest('[data-action-confirm]');
     if (confirmBtn) {
-      const [mIdx, dIdx] = String(confirmBtn.getAttribute('data-draft-confirm') || '').split(':').map(Number);
-      confirmSingleDraft(mIdx, dIdx);
+      const [mIdx, aIdx] = String(confirmBtn.getAttribute('data-action-confirm') || '').split(':').map(Number);
+      confirmSingleAction(mIdx, aIdx);
       return;
     }
-    const dismissBtn = e.target.closest('[data-draft-dismiss]');
+    const dismissBtn = e.target.closest('[data-action-dismiss]');
     if (dismissBtn) {
-      const [mIdx, dIdx] = String(dismissBtn.getAttribute('data-draft-dismiss') || '').split(':').map(Number);
-      const draft = history[mIdx]?.drafts?.[dIdx];
-      if (draft && draft.status === 'pending') {
-        draft.status = 'dismissed';
-        renderHistory();
+      const [mIdx, aIdx] = String(dismissBtn.getAttribute('data-action-dismiss') || '').split(':').map(Number);
+      const act = history[mIdx]?.actions?.[aIdx];
+      if (act && act.status === 'pending') {
+        act.status = 'dismissed';
+        patchMessageActions(mIdx);
       }
       return;
     }
@@ -1061,5 +1247,5 @@ export function initAssistant(ctx = {}) {
   renderQuickPrompts();
   renderHistory();
 
-  return { open, close, toggle, sendMessage, clearHistory, refreshVoiceAvailability };
+  return { open, openWithPrompt, close, toggle, sendMessage, clearHistory, refreshVoiceAvailability };
 }

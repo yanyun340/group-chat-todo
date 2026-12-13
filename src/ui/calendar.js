@@ -80,9 +80,14 @@ export function initCalendar(ctx) {
       '<button type="button" class="cal-conflict__chip" data-jump-date="' + escapeHTML(c.date) + '">' +
       escapeHTML(fmtDayCN(c.date)) + ' · ' + c.count + '条</button>'
     )).join('');
+    const primary = conflicts.find((c) => c.date === state.calSelected) || conflicts[0];
+    const staggerBtn =
+      '<button type="button" class="cal-conflict__stagger" data-stagger-date="' + escapeHTML(primary.date) +
+      '" data-stagger-count="' + primary.count + '" title="让日程助手生成错峰排期卡片，确认后生效">✦ 助手错峰</button>';
     dom.calConflictEl.innerHTML =
       '<span class="cal-conflict__label">⚡ 同日扎堆提醒（≥3 条未完成）</span>' +
-      '<span class="cal-conflict__chips">' + chips + '</span>';
+      '<span class="cal-conflict__chips">' + chips + '</span>' +
+      staggerBtn;
     dom.calConflictEl.hidden = false;
   }
 
@@ -754,6 +759,15 @@ export function initCalendar(ctx) {
 
   if (dom.calConflictEl) {
     dom.calConflictEl.addEventListener('click', (e) => {
+      const staggerBtn = e.target.closest('[data-stagger-date]');
+      if (staggerBtn) {
+        const targetDate = staggerBtn.dataset.staggerDate;
+        const count = Number(staggerBtn.dataset.staggerCount || 0) || 3;
+        if (targetDate && typeof ctx.openAssistantWithPrompt === 'function') {
+          ctx.openAssistantWithPrompt(`帮我把 ${targetDate} 扎堆的 ${count} 项任务错峰安排`);
+        }
+        return;
+      }
       const chip = e.target.closest('[data-jump-date]');
       if (!chip) return;
       const target = chip.dataset.jumpDate;

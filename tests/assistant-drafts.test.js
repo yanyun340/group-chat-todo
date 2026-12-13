@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractLocalDrafts, runAssistantStream } from '../server/assistant.js';
+import { extractLocalActions, extractLocalDrafts, runAssistantStream } from '../server/assistant.js';
 import { AI_PRESETS } from '../src/rules/constants.js';
 import { createVoiceController, mapVoiceError } from '../src/ui/assistant.js';
 
@@ -303,4 +303,126 @@ test('createVoiceController：覆盖 maxLength 截断、重复 start 幂等、to
   assert.equal(voice.start(), true);
   assert.equal(voice.isRecording(), true);
   voice.stop();
+});
+
+const ACTION_ITEMS = [
+  { id: 't-math', text: '提交高数作业第三章', dueDate: '2026-12-16', deadline: '周三下午5点', state: 'todo', done: false, groupId: 'course' },
+  { id: 't-sport', text: '运动会项目报名', dueDate: '2026-12-16', deadline: '周三', state: 'todo', done: false, groupId: 'default' },
+  { id: 't-psych', text: '心理普查问卷填写', dueDate: '2026-12-16', deadline: '周三', state: 'confirm', done: false, groupId: 'default' },
+  { id: 't-lab', text: '大物实验预习报告', dueDate: '2026-12-17', deadline: '周四', state: 'todo', done: false, groupId: 'course' }
+];
+
+test('extractLocalActions：支持冲突日一键错峰、标记完成、单条改期与待确认转正', () => {
+  // 1. 冲突日错峰（2026-12-16 有 3 条扎堆，2026-12-17 已有 1 条，应优先挪 1 条至最空闲日 2026-12-18）
+  const stagger = extractLocalActions('帮我把 2026-12-16 扎堆的 3 项任务错峰安排', ACTION_ITEMS, SAMPLE_GROUPS, 'all', FIXED_NOW);
+  assert.equal(stagger.length, 1, '3 项扎堆只需挪 1 条即可解除 ≥3 冲突');
+  assert.equal(stagger[0].type, 'reschedule');
+  assert.equal(stagger[0].oldDueDate, '2026-12-16');
+  assert.equal(stagger[0].newDueDate, '2026-12-18', '应跳过已有 1 条的 12-17，优先选 0 负载的 12-18');
+  assert.equal(stagger[0].targetId, 't-psych', '待确认项优先被错峰挪出，保留有具体时刻的正式项');
+
+  // 2. 标记完成
+  const comp1 = extractLocalActions('把高数作业标为已完成', ACTION_ITEMS, SAMPLE_GROUPS, 'all', FIXED_NOW);
+  assert.equal(comp1.length, 1);
+  assert.equal(comp1[0].type, 'complete');
+  assert.equal(comp1[0].targetId, 't-math');
+
+  const comp2 = extractLocalActions('我交完高数作业了', ACTION_ITEMS, SAMPLE_GROUPS, 'all', FIXED_NOW);
+  assert.equal(comp2.length, 1);
+  assert.equal(comp2[0].type, 'complete');
+  assert.equal(comp2[0].targetId, 't-math');
+
+  // 3. 单条改期（FIXED_NOW 为周日 2026-12-13，下周一即次日 2026-12-14）
+  const resched = extractLocalActions('把运动会报名改到下周一', ACTION_ITEMS, SAMPLE_GROUPS, 'all', FIXED_NOW);
+  assert.equal(resched.length, 1);
+  assert.equal(resched[0].type, 'reschedule');
+  assert.equal(resched[0].targetId, 't-sport');
+  assert.equal(resched[0].newDueDate, '2026-12-14');
+
+  // 4. 待确认转正（单条 + 全部）
+  const prom = extractLocalActions('把心理普查确认为正式待办', ACTION_ITEMS, SAMPLE_GROUPS, 'all', FIXED_NOW);
+  assert.equal(prom.length, 1);
+  assert.equal(prom[0].type, 'promote');
+  assert.equal(prom[0].targetId, 't-psych');
+
+  const promAll = extractLocalActions('把所有待确认转为正式待办', ACTION_ITEMS, SAMPLE_GROUPS, 'all', FIXED_NOW);
+  assert.equal(promAll.length, 1);
+  assert.equal(promAll[0].targetId, 't-psych');
+
+  // 5. 普通疑问句不误触发任何动作
+  assert.equal(extractLocalActions('高数作业改期了吗？', ACTION_ITEMS, SAMPLE_GROUPS, 'all', FIXED_NOW).length, 0);
+  assert.equal(extractLocalActions('2026-12-16有哪些冲突？', ACTION_ITEMS, SAMPLE_GROUPS, 'all', FIXED_NOW).length, 0);
+});
+
+test('runAssistantStream：AI 流式跨 chunk 剥离 [[TODO_ACTIONS]] 并校验真实 targetId 与日期合法性', async () => {
+  const chunks = [
+    '已为你生成操作卡片，请逐条核对：\n[[TODO_',
+    'ACTIONS]]' + JSON.stringify([
+      { type: 'complete', refTag: '#1', reason: '已完成提交' },
+      { type: 'reschedule', refTag: '#2', newDueDate: '2026-12-19', reason: '错峰至周六' },
+      { type: 'promote', refTag: '#3', reason: '核实后转正' },
+      { type: 'promote', refTag: '#1', reason: '已是正式待办应被过滤' },
+      { type: 'complete', targetId: 'fake-not-exist', reason: '伪造ID必须拦截' },
+      { type: 'reschedule', refTag: '#4', newDueDate: '2026-02-30', reason: '非法日历日期必须拦截' }
+    ]),
+    '[[/TODO_ACTIONS]]'
+  ];
+
+  const mockFetch = async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream({
+      start(controller) {
+        for (const c of chunks) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: c } }] })}\n\n`));
+        }
+        controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+        controller.close();
+      }
+    });
+    return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+  };
+
+  let streamedText = '';
+  const actionEvents = [];
+  const res = await runAssistantStream({
+    message: '帮我处理一下这些任务',
+    items: ACTION_ITEMS,
+    groups: SAMPLE_GROUPS,
+    activeGroupId: 'all',
+    config: { deepseekApiKey: 'demo-test-token', aiModel: 'deepseek-flash' },
+    fetchImpl: mockFetch,
+    now: FIXED_NOW,
+    onEvent: (event, data) => {
+      if (event === 'delta') streamedText += data.delta;
+      if (event === 'actions') actionEvents.push(data.actions);
+    }
+  });
+
+  assert.equal(res.fallback, false);
+  assert.ok(!streamedText.includes('TODO_ACTIONS'), '流式气泡文本绝不应泄露 [[TODO_ACTIONS]] 标记');
+  assert.ok(!streamedText.includes('newDueDate'), '流式气泡文本绝不应泄露 JSON 字段');
+  assert.equal(actionEvents.length, 1);
+  assert.equal(res.actions.length, 3, '应精确放行 3 条合法操作并拦截 3 条非法/伪造操作');
+  assert.deepEqual(res.actions.map((a) => a.type), ['complete', 'reschedule', 'promote']);
+  assert.equal(res.actions[0].targetId, 't-math');
+  assert.equal(res.actions[1].newDueDate, '2026-12-19');
+  assert.equal(res.actions[2].targetId, 't-psych');
+});
+
+test('runAssistantStream：无 Key 本地兜底响应错峰排期并推送 event: actions', async () => {
+  const events = [];
+  const res = await runAssistantStream({
+    message: '帮我把 2026-12-16 扎堆的 3 项任务错峰安排',
+    items: ACTION_ITEMS,
+    groups: SAMPLE_GROUPS,
+    activeGroupId: 'all',
+    config: { deepseekApiKey: '' },
+    now: FIXED_NOW,
+    onEvent: (event, data) => events.push({ event, data })
+  });
+
+  assert.equal(res.fallback, true);
+  assert.equal(res.actions.length, 1);
+  assert.equal(res.actions[0].type, 'reschedule');
+  assert.ok(events.some((e) => e.event === 'actions' && e.data.actions.length === 1));
 });

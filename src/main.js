@@ -253,6 +253,7 @@ const ctx = {
   applyExtractResult: (...a) => impl.applyExtractResult?.(...a),
   appendStreamItem: (...a) => impl.appendStreamItem?.(...a),
   doExtract: (...a) => impl.doExtract?.(...a),
+  openAssistantWithPrompt: (...a) => impl.openAssistantWithPrompt?.(...a),
   pipeline: null,
   changes: null
 };
@@ -525,8 +526,62 @@ const assistantCtrl = initAssistant({
     announce(`已添加待办：${text}`);
     return { id: item.id, duplicated: false, groupName: matchedGroup.name, dueDate };
   },
+  completeItem: ({ id, done = true, reason = '' } = {}) => {
+    const item = state.items.find((i) => i.id === id);
+    if (!item) return null;
+    const now = Date.now();
+    item.done = Boolean(done);
+    item.doneAt = item.done ? now : null;
+    item.updatedAt = now;
+    if (reason) {
+      item.reasons = (Array.isArray(item.reasons) ? item.reasons : []).concat(`日程助手：${reason}`);
+    }
+    persistence.save();
+    ctx.renderGroups();
+    ctx.renderAll();
+    announce(item.done ? `已完成：${item.text}` : `已恢复待办：${item.text}`);
+    return { id: item.id, done: item.done };
+  },
+  rescheduleItem: ({ id, dueDate, reason = '' } = {}) => {
+    const item = state.items.find((i) => i.id === id);
+    if (!item || !isValidDateKey(dueDate)) return null;
+    const now = Date.now();
+    item.dueDate = dueDate;
+    item.dueDateSource = 'manual';
+    item.manualDue = true;
+    item.dueDateInferred = false;
+    item.updatedAt = now;
+    const note = reason ? `日程助手：${reason}` : `日程助手：已改期至 ${dueDate}`;
+    item.reasons = (Array.isArray(item.reasons) ? item.reasons : []).concat(note);
+    const parts = dueDate.split('-').map(Number);
+    if (parts.length === 3 && !parts.some(Number.isNaN) && state.view === 'calendar') {
+      state.calYear = parts[0];
+      state.calMonth = parts[1] - 1;
+      state.calSelected = dueDate;
+    }
+    persistence.save();
+    ctx.renderGroups();
+    ctx.renderAll();
+    announce(`已将「${item.text.slice(0, 20)}」改期至 ${dueDate}`);
+    return { id: item.id, dueDate };
+  },
+  promoteItem: ({ id, reason = '' } = {}) => {
+    const item = state.items.find((i) => i.id === id);
+    if (!item) return null;
+    const now = Date.now();
+    item.state = 'todo';
+    item.updatedAt = now;
+    const note = reason ? `日程助手：${reason}` : '日程助手：已确认为正式待办';
+    item.reasons = (Array.isArray(item.reasons) ? item.reasons : []).concat(note);
+    persistence.save();
+    ctx.renderGroups();
+    ctx.renderAll();
+    announce(`已将「${item.text.slice(0, 20)}」转为正式待办`);
+    return { id: item.id, state: item.state };
+  },
   announce
 });
+impl.openAssistantWithPrompt = assistantCtrl.openWithPrompt;
 ctx.onAIConfigChange = () => assistantCtrl.refreshVoiceAvailability();
 
 impl.doExtract = async function doExtract() {
