@@ -2,6 +2,7 @@
 import { resolveDeadline } from './dates.js';
 import {
   findTime,
+  looksLikePromptInjection,
   normalize,
   parseHeaderLine,
   parseLine,
@@ -120,6 +121,7 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
     }
     const info = parseLine(rawLine);
     if (!info) continue;
+    if (looksLikePromptInjection(rawLine) || looksLikePromptInjection(info.content)) continue;
     const speaker = info.speaker || pendingSpeaker;
     if (info.speaker) pendingSpeaker = info.speaker;
 
@@ -140,7 +142,11 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
         const mChange = seg.match(RESCHEDULE_CHANGE_RE);
         const afterChange = mChange ? seg.slice(mChange.index + mChange[0].length) : seg;
         const tmAfter = findTime(afterChange);
-        const tmAny = tmAfter || findTime(seg);
+        // 若未给出新时间且明确为「另行通知/待定/再通知」，绝不回退抓取原时间
+        if (!tmAfter && /(?:另行通知|具体时间待定|时间待定|待定|再通知|再定|暂定)/.test(seg)) continue;
+        // 即使回退也排除「原定/原来/原本」之后紧跟的旧时间，避免把旧排期当新排期
+        const segWithoutOld = seg.replace(/(?:原定|原来|原本)(?:于|在)?[^，,。；;]{0,16}/g, ' ');
+        const tmAny = tmAfter || findTime(segWithoutOld);
         if (!tmAny) continue;
         newDeadline = tmAny[1];
         const resolved = resolveDeadline(newDeadline, now);
@@ -211,14 +217,14 @@ export function filterRedundantExtractedItems(extractedItems = [], changes = [])
   if (!Array.isArray(extractedItems) || !extractedItems.length || !Array.isArray(changes) || !changes.length) {
     return extractedItems || [];
   }
-  const rescheduleChanges = changes.filter((c) => c && c.kind === 'reschedule');
-  if (!rescheduleChanges.length) return extractedItems;
+  const activeChanges = changes.filter((c) => c && (c.kind === 'reschedule' || c.kind === 'cancel'));
+  if (!activeChanges.length) return extractedItems;
 
   return extractedItems.filter((item) => {
     if (!item) return false;
     const itemEv = normalize(item.evidence || item.text || '');
     const itemCore = extractTopicCore(item.text || '');
-    for (const chg of rescheduleChanges) {
+    for (const chg of activeChanges) {
       const chgEv = normalize(chg.evidence || '');
       const sameLine = typeof item.line === 'number' && typeof chg.line === 'number' && item.line === chg.line;
       const sameText = chgEv && itemEv && (itemEv.includes(chgEv) || chgEv.includes(itemEv));

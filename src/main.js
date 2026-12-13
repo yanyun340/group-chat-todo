@@ -660,16 +660,20 @@ function loadMultiGroupDemoPack() {
       existingGroupMap.set(dg.id, dg);
     }
   }
-  const existingIds = new Set(state.items.map((it) => it.id));
-  const addedIds = [];
+  const existingById = new Map(state.items.map((it) => [it.id, it]));
+  const demoIds = [];
   for (const di of pack.items) {
-    if (!existingIds.has(di.id)) {
+    demoIds.push(di.id);
+    const prev = existingById.get(di.id);
+    if (prev) {
+      // 再次点击「多群演示包」时，将 9 条演示条目原地复位到最新动态排期，保留用户自建的其他条目
+      Object.assign(prev, di);
+    } else {
       state.items.push({ ...di });
-      existingIds.add(di.id);
-      addedIds.push(di.id);
+      existingById.set(di.id, di);
     }
   }
-  if (addedIds.length) persistence.unmarkDeleted(addedIds);
+  if (demoIds.length) persistence.unmarkDeleted(demoIds);
   state.deletedGroupIds = (state.deletedGroupIds || []).filter(
     (gid) => !pack.groups.some((dg) => dg.id === gid)
   );

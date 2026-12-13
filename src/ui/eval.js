@@ -93,15 +93,29 @@ function formatPredictedList(score) {
     .join('；');
 }
 
+function formatCaseBadge(prefix, score) {
+  if (!score) return '';
+  if (score.passed) return `<span class="eval-tag eval-tag--ok">${prefix} PASS</span>`;
+  let detail;
+  if (score.fp > 0 || score.fn > 0) {
+    detail = `FP:${score.fp}/FN:${score.fn}`;
+  } else if (score.deadlineHit < score.deadlineTotal && score.stateHit < score.stateTotal) {
+    detail = '截止+状态不符';
+  } else if (score.deadlineHit < score.deadlineTotal) {
+    detail = '截止不符';
+  } else if (score.stateHit < score.stateTotal) {
+    detail = '状态不符';
+  } else {
+    detail = '未通过';
+  }
+  return `<span class="eval-tag eval-tag--warn">${prefix} ${detail}</span>`;
+}
+
 function renderCasesDiff(cases) {
   if (!Array.isArray(cases) || !cases.length) return '';
   const rows = cases.map((c) => {
-    const rBadge = c.rule
-      ? `<span class="eval-tag ${c.rule.passed ? 'eval-tag--ok' : 'eval-tag--warn'}">规则 ${c.rule.passed ? 'PASS' : `FP:${c.rule.fp}/FN:${c.rule.fn}`}</span>`
-      : '';
-    const aBadge = c.ai
-      ? `<span class="eval-tag ${c.ai.passed ? 'eval-tag--ok' : 'eval-tag--warn'}">AI ${c.ai.passed ? 'PASS' : `FP:${c.ai.fp}/FN:${c.ai.fn}`}</span>`
-      : '';
+    const rBadge = formatCaseBadge('规则', c.rule);
+    const aBadge = formatCaseBadge('AI', c.ai);
     const dropBadge = c.ai && c.ai.dropped > 0
       ? `<span class="eval-tag eval-tag--block">拦截幻觉 ${c.ai.dropped}</span>`
       : '';
@@ -245,7 +259,10 @@ export function initEval(ctx = {}) {
 
   function open(fallbackReturnFocus = null) {
     if (!dom.evalDialogEl) return;
-    returnFocus = fallbackReturnFocus || document.activeElement;
+    const validFallback = fallbackReturnFocus && typeof fallbackReturnFocus.focus === 'function'
+      ? fallbackReturnFocus
+      : null;
+    returnFocus = validFallback || document.activeElement;
     dom.evalDialogEl.hidden = false;
     renderResult(lastResult);
     dom.evalRunBtn?.focus();
@@ -264,7 +281,7 @@ export function initEval(ctx = {}) {
     returnFocus = null;
   }
 
-  dom.evalOpenBtn?.addEventListener('click', open);
+  dom.evalOpenBtn?.addEventListener('click', () => { open(); });
   dom.evalCloseBtn?.addEventListener('click', close);
   dom.evalRunBtn?.addEventListener('click', () => { runEval(); });
   dom.evalDialogEl?.addEventListener('click', (e) => {

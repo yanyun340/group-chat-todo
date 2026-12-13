@@ -77,6 +77,7 @@ test('applyFloatingItemAction 勾选完成同步刷新群组与详情，点击�
 
   assert.equal(item.done, true);
   assert.ok(typeof item.doneAt === 'number');
+  assert.ok(typeof item.updatedAt === 'number');
   assert.deepEqual(calls, ['save', 'renderGroups', 'renderAll', 'renderDetail:it-1', 'announce']);
 
   // 点击跨群条目应委托给 focusItem，而不是绕过 switchGroup 直接修改 activeGroupId

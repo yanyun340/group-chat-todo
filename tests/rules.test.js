@@ -111,3 +111,29 @@ test('Batch2A 日期解析边界回归：闰年/下周末/星期区间/带前缀
   assert.equal(resolveDeadline('2026-12-10', thu)?.date, '2026-12-10');
   assert.equal(extractAll('同学甲 19:05 我这次模拟考拿了88.5分，离90分还差1.5分').items.length, 0);
 });
+
+test('displayText 保留手动添加或手动微调标题中的括号备注，不误剥用户手写文本', () => {
+  assert.equal(
+    displayText({ text: '核对综合测评加分表并签字（已微调）', reasons: ['已手动微调标题'] }),
+    '核对综合测评加分表并签字（已微调）'
+  );
+  assert.equal(
+    displayText({ text: '提交实验报告（双面打印）', manual: true }),
+    '提交实验报告（双面打印）'
+  );
+  assert.equal(
+    displayText({ text: '注：周五前交报告（若已交忽略）', manual: false, reasons: [] }),
+    '周五前交报告'
+  );
+});
+
+test('Batch6 P2-1 回归：时刻区间（2-4点/8-10点/7-9点）与课节（第1-2节）不误判为公历月日', () => {
+  const sun = new Date(2026, 11, 13, 10, 0, 0).getTime(); // 2026-12-13 周日
+  assert.equal(resolveDeadline('周五下午2-4点', sun)?.date, '2026-12-18');
+  assert.equal(resolveDeadline('周三 8-10点', sun)?.date, '2026-12-16');
+  assert.equal(resolveDeadline('明天 1-2点开会', sun)?.date, '2026-12-14');
+  assert.equal(resolveDeadline('周五晚上7-9点', sun)?.date, '2026-12-18');
+  const cls = extractAll('老师 11:00 第1-2节到实验室报到');
+  assert.equal(cls.items.length, 1);
+  assert.equal(cls.items[0].deadline, null, '第1-2节不应误识别为 1月2日');
+});

@@ -28,17 +28,77 @@ function isLoopbackHost(host) {
   );
 }
 
+function parseIpv4Octets(ip) {
+  const m = String(ip || '').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return null;
+  const parts = [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+  if (parts.some((n) => n < 0 || n > 255)) return null;
+  return parts;
+}
+
+/**
+ * 将任意合法 IPv6 字面量（含内嵌 IPv4 与 :: 压缩）展开为 8 个 16-bit 无符号整数，
+ * 用于精确匹配 RFC 4291 / 6052 / 8215 / 3879 等全段地址，彻底堵死正则漏网。
+ */
+function expandIpv6Groups(raw) {
+  let s = normalizeHost(raw);
+  if (!s.includes(':')) return null;
+  // 去掉 zone id（如 fe80::1%eth0）
+  const pct = s.indexOf('%');
+  if (pct >= 0) s = s.slice(0, pct);
+
+  // 若尾段带内嵌 IPv4（如 ::ffff:127.0.0.1 或 64:ff9b:1::169.254.169.254），转为两组 16-bit hex
+  const lastColon = s.lastIndexOf(':');
+  const tail = s.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const octets = parseIpv4Octets(tail);
+    if (!octets) return null;
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    s = `${s.slice(0, lastColon + 1)}${hi}:${lo}`;
+  }
+
+  const parts = s.split('::');
+  if (parts.length > 2) return null;
+  const left = parts[0] ? parts[0].split(':') : [];
+  const right = parts.length === 2 && parts[1] ? parts[1].split(':') : [];
+  if (parts.length === 1 && left.length !== 8) return null;
+  if (parts.length === 2 && left.length + right.length > 8) return null;
+
+  const missing = 8 - left.length - right.length;
+  const all = [...left, ...Array(Math.max(0, missing)).fill('0'), ...right];
+  if (all.length !== 8) return null;
+  const nums = [];
+  for (const g of all) {
+    if (!/^[0-9a-f]{1,4}$/i.test(g)) return null;
+    nums.push(parseInt(g, 16));
+  }
+  return nums;
+}
+
+function groupsToTailIpv4(g) {
+  return `${(g[6] >> 8) & 255}.${g[6] & 255}.${(g[7] >> 8) & 255}.${g[7] & 255}`;
+}
+
 function extractMappedIpv4(host) {
-  const h = normalizeHost(host);
-  // IPv4-mapped (::ffff:a.b.c.d / ::ffff:xxxx:xxxx)、IPv4-translated (::ffff:0:a.b.c.d / ::ffff:0:xxxx:xxxx)、
-  // IPv4-compatible (::a.b.c.d) 与 NAT64 (64:ff9b::a.b.c.d / 64:ff9b::xxxx:xxxx)
-  const dotted = h.match(/^(?:::ffff:(?:0:)?|::|64:ff9b::)(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-  if (dotted) return dotted[1];
-  const hex = h.match(/^(?:::ffff:(?:0:)?|::|64:ff9b::)([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (hex) {
-    const hi = parseInt(hex[1], 16);
-    const lo = parseInt(hex[2], 16);
-    return `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+  const g = expandIpv6Groups(host);
+  if (!g) return null;
+  // ::ffff:0:0/96 (IPv4-mapped)
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0xffff) {
+    return groupsToTailIpv4(g);
+  }
+  // ::ffff:0:0:0/96 (IPv4-translated)
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0xffff && g[5] === 0) {
+    return groupsToTailIpv4(g);
+  }
+  // 0:0:0:0:0:0::/96 (IPv4-compatible / ::0.0.x.y，排除 :: 与 ::1)
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0) {
+    if (g[6] === 0 && (g[7] === 0 || g[7] === 1)) return null;
+    return groupsToTailIpv4(g);
+  }
+  // 64:ff9b::/96 (RFC 6052 Well-Known NAT64) 与 64:ff9b:1::/48 (RFC 8215 Local-Use NAT64)
+  if (g[0] === 0x0064 && g[1] === 0xff9b && (g[2] === 0 || g[2] === 1)) {
+    return groupsToTailIpv4(g);
   }
   return null;
 }
@@ -47,35 +107,58 @@ function isLinkLocalOrMetadataHost(host) {
   const h = normalizeHost(host);
   if (!h) return true;
   if (BLOCKED_HOSTS.has(h)) return true;
-  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  if (/^0\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  // IPv6 Link-Local 全段 fe80::/10（fe80 ~ febf）与 AWS IPv6 IMDS
-  if (/^fe[89ab][0-9a-f]:/i.test(h)) return true;
-  const mappedV4 = extractMappedIpv4(h);
-  if (mappedV4) return isLinkLocalOrMetadataHost(mappedV4);
+  const v4 = parseIpv4Octets(h);
+  if (v4) {
+    if (v4[0] === 0) return true; // 0.0.0.0/8
+    if (v4[0] === 169 && v4[1] === 254) return true; // 169.254.0.0/16 云元数据 & 链路本地
+    return false;
+  }
+  const g = expandIpv6Groups(h);
+  if (g) {
+    // ::/128 未指定地址
+    if (g.every((x) => x === 0)) return true;
+    // fe80::/10 链路本地（fe80 ~ febf）
+    if ((g[0] & 0xffc0) === 0xfe80) return true;
+    // ff00::/8 组播地址
+    if ((g[0] & 0xff00) === 0xff00) return true;
+    // AWS IPv6 IMDS fd00:ec2::254
+    if (g[0] === 0xfd00 && g[1] === 0x0ec2 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0 && g[6] === 0 && g[7] === 0x0254) {
+      return true;
+    }
+    const mappedV4 = extractMappedIpv4(h);
+    if (mappedV4) return isLinkLocalOrMetadataHost(mappedV4);
+  }
   return false;
 }
 
 function isPrivateNetworkHost(host) {
   const h = normalizeHost(host);
   if (isLoopbackHost(h)) return true;
-  if (/^0\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
-  const m172 = h.match(/^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
-  if (m172) {
-    const second = Number(m172[1]);
-    if (second >= 16 && second <= 31) return true;
+  const v4 = parseIpv4Octets(h);
+  if (v4) {
+    if (v4[0] === 0 || v4[0] === 10 || v4[0] === 127) return true;
+    if (v4[0] === 169 && v4[1] === 254) return true;
+    if (v4[0] === 192 && v4[1] === 168) return true;
+    if (v4[0] === 192 && v4[1] === 0 && v4[2] === 0) return true; // 192.0.0.0/24
+    if (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31) return true;
+    if (v4[0] === 100 && v4[1] >= 64 && v4[1] <= 127) return true; // CGNAT 100.64.0.0/10
+    if (v4[0] === 198 && (v4[1] === 18 || v4[1] === 19)) return true; // 198.18.0.0/15
+    if (v4[0] >= 224) return true; // 组播与保留段
+    return false;
   }
-  // CGNAT 共享地址空间 100.64.0.0/10（100.64.0.0 ~ 100.127.255.255，含阿里云元数据）
-  const m100 = h.match(/^100\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/);
-  if (m100) {
-    const second = Number(m100[1]);
-    if (second >= 64 && second <= 127) return true;
+  const g = expandIpv6Groups(h);
+  if (g) {
+    if (g.every((x) => x === 0)) return true; // ::
+    if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return true; // ::1
+    if ((g[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
+    if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 Link-Local
+    if ((g[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 Site-Local
+    if ((g[0] & 0xff00) === 0xff00) return true; // ff00::/8 Multicast
+    if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // 2001:db8::/32 文档保留
+    if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 1) return true; // RFC 8215 64:ff9b:1::/48 本地 NAT64
+    const mappedV4 = extractMappedIpv4(h);
+    if (mappedV4) return isPrivateNetworkHost(mappedV4);
   }
-  const mappedV4 = extractMappedIpv4(h);
-  if (mappedV4) return isPrivateNetworkHost(mappedV4);
-  if (/^(fc|fd)[0-9a-f]{2}:/i.test(h)) return true;
   return false;
 }
 
@@ -114,6 +197,12 @@ export function validateBaseUrl(baseUrl, { allowLoopback = true } = {}) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     return { ok: false, error: '接口地址仅支持 http 或 https 协议' };
   }
+  if (parsed.username || parsed.password) {
+    return { ok: false, error: '接口地址不允许包含用户名或密码凭证' };
+  }
+  if (parsed.search || parsed.hash) {
+    return { ok: false, error: '接口地址不允许包含查询参数或锚点片段（? / #）' };
+  }
   const host = normalizeHost(parsed.hostname);
   if (!host) return { ok: false, error: '接口地址缺少主机名' };
   if (isLinkLocalOrMetadataHost(host)) {
@@ -122,7 +211,8 @@ export function validateBaseUrl(baseUrl, { allowLoopback = true } = {}) {
   if (!allowLoopback && isPrivateNetworkHost(host)) {
     return { ok: false, error: '云端服务不允许转发到本机或内网地址，请填写公网可访问的模型接口' };
   }
-  return { ok: true, url: raw.replace(/\/+$/, '') };
+  const cleanUrl = `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '');
+  return { ok: true, url: cleanUrl };
 }
 
 /**

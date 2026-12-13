@@ -372,7 +372,10 @@ export function initCalendar(ctx) {
     const item = state.items.find((i) => i.id === id);
     if (!item) return;
     if (e.target.closest('.cal-check')) {
+      const now = Date.now();
       item.done = e.target.checked;
+      item.doneAt = item.done ? now : null;
+      item.updatedAt = now;
       save();
       renderGroups();
       if (state.selectedId === id) renderDetail(item);

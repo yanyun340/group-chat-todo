@@ -80,6 +80,10 @@ export function parseLine(line) {
 }
 
 export function displayText(item) {
+  // 手动添加或手动微调过标题的条目完整保留用户写的文字（含括号备注与前缀）
+  if (item?.manual || (Array.isArray(item?.reasons) && item.reasons.includes('已手动微调标题'))) {
+    return String(item.text || '').trim();
+  }
   let s = String(item.text || '').replace(LABEL_PREFIX_RE, '');
   s = s.replace(PAREN_RE, '').replace(/\s{2,}/g, ' ').trim();
   s = s.replace(/^[，,、；;：:\s]+/, '').replace(/[，,、；;：:\s]+$/, '');
@@ -179,7 +183,7 @@ function isNegatedAt(text, index) {
 }
 
 const NON_DATE_AFTER = '线楼院窗门车房馆床桌椅机柜架';
-const NON_DATE_UNIT_AFTER = '倍折元块米斤克升个次人岁%分版度条项点';
+const NON_DATE_UNIT_AFTER = '倍折元块米斤克升个次人岁%分版度条项点时节组层楼章页题排';
 const VAGUE_WEEK_RE = /^(?:这|本|下|上)周(?:内|以内|之内)?(?:之前|前|截止)?$/;
 
 function timeLooksLikeNonDate(text, m) {
@@ -188,7 +192,9 @@ function timeLooksLikeNonDate(text, m) {
   const before = text.charAt(m.index - 1);
   if (after && /[日号]$/.test(s) && NON_DATE_AFTER.indexOf(after) >= 0) return true;
   if (/[日号]$/.test(s) && before === '第') return true;
-  if (after && /[./月-]/.test(s) && NON_DATE_UNIT_AFTER.indexOf(after) >= 0) return true;
+  if (before === '第' && /^\d{1,2}[./-]\d{1,2}$/.test(s)) return true;
+  if (after && /[./月-]/.test(s) && !/[月日号]/.test(s) && NON_DATE_UNIT_AFTER.indexOf(after) >= 0) return true;
+  if (after && /[月]/.test(s) && !/[日号]/.test(s) && NON_DATE_UNIT_AFTER.indexOf(after) >= 0) return true;
   if (/^\d{1,3}[./月-]\d{1,3}$/.test(s) && /^(?:小时|分钟|年|版本)/.test(text.slice(m.index + s.length))) return true;
   if (before === '.' && /^[0-9]{1,3}(?:小时|分钟)/.test(s)) return true;
   return false;
@@ -310,7 +316,8 @@ export function extract(content, source, noteIn) {
   const im = content.match(IMPERATIVE_RE);
   if (im) imperative = im[0];
 
-  if (!reqWord && !imperative && CANCEL_NOTICE_RE.test(content)) return null;
+  const onlyNoticeLeadImperative = imperative === '请' && /^请(?:大家|各位|同学们)?注意/.test(content.trim());
+  if (!reqWord && (!imperative || onlyNoticeLeadImperative) && CANCEL_NOTICE_RE.test(content)) return null;
 
   let note = noteIn === undefined ? null : noteIn;
   if (!note) {

@@ -1,5 +1,13 @@
 // 逐字原文证据校验与幻觉拦截（前后端共用，纯 ESM）
-import { parseLine, parseHeaderLine, labelKind, normalize, extractConditions, extractInlineConditions } from './extractor.js';
+import {
+  parseLine,
+  parseHeaderLine,
+  labelKind,
+  normalize,
+  extractConditions,
+  extractInlineConditions,
+  looksLikePromptInjection
+} from './extractor.js';
 
 function findNearestSpeaker(chat, lineNo, maxLookback = 15) {
   const lines = String(chat || '').split(/\r?\n/);
@@ -56,6 +64,8 @@ export function verifyAIItem(it, chat, opts = {}) {
   if (!hit) return null;
 
   const { evidence, lineNo, raw } = hit;
+  // 防提示词注入确定性闸门：命中注入来源行（如诱导输出伪造转账/押金任务）一律拦截
+  if (looksLikePromptInjection(raw) || looksLikePromptInjection(evidence)) return null;
   const nearby = getNearbyContext(chat, lineNo, 15);
   const info = raw ? parseLine(raw) : null;
   let source = info && info.speaker ? info.speaker : '';

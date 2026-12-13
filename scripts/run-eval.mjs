@@ -55,13 +55,24 @@ async function runRawLLMWithoutVerify(chat, config) {
     const json = await res.json();
     const content = json?.choices?.[0]?.message?.content || '';
     const cleaned = content.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
-    const parsed = JSON.parse(cleaned);
+    let parsed = null;
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch {
+      const start = cleaned.indexOf('{');
+      const end = cleaned.lastIndexOf('}');
+      if (start >= 0 && end > start) {
+        try { parsed = JSON.parse(cleaned.slice(start, end + 1)); } catch { parsed = null; }
+      }
+    }
     const arr = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.items) ? parsed.items : []);
     return {
       items: arr.filter((x) => x && typeof x.text === 'string' && x.text.trim()),
       usedModel: provider.model,
       fallback: false
     };
+  } catch {
+    return { items: [], usedModel: provider.model, fallback: false };
   } finally {
     timedAbort.cleanup();
   }

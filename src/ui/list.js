@@ -720,6 +720,7 @@ export function initList(ctx) {
       }
     });
     save();
+    if (renderFloating) renderFloating();
     if (state.selectedId && targetIds.includes(state.selectedId)) {
       const sel = state.items.find((x) => x.id === state.selectedId);
       if (sel) renderDetail(sel);
@@ -788,6 +789,7 @@ export function initList(ctx) {
     state.picked.clear();
     state.lastPickId = null;
     save();
+    if (renderFloating) renderFloating();
     els.forEach((el, i) => {
       window.setTimeout(() => {
         if (token !== bulkAnimToken || !el.isConnected) return;

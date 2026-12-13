@@ -166,6 +166,20 @@ async function execTool(name, args = {}, deps = {}) {
     let added = [];
     let mergedDupes = Number(extracted?.dupes) || 0;
 
+    // 零提取条目时不进入写盘事务，避免在公网新工作区下产生空写或触发无意义文件淘汰
+    if (!Array.isArray(extracted?.items) || !extracted.items.length) {
+      return toolResult({
+        groupId: targetGroupId,
+        extractedCount: 0,
+        addedCount: 0,
+        deduped: mergedDupes,
+        droppedHallucinations: Number(extracted?.dropped) || 0,
+        usedModel: extracted?.usedModel || 'local-rules',
+        fallback: Boolean(extracted?.fallback),
+        items: []
+      });
+    }
+
     const applyUpdate = async (store) => {
       const targetGroup = store.groups.find((g) => g.id === requestedGroup) || store.groups[0];
       targetGroupId = targetGroup ? targetGroup.id : 'default';

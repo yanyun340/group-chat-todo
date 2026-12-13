@@ -529,10 +529,16 @@ export function initAI(ctx) {
       announce('AI 已整理出 ' + r.items.length + ' 件待办');
     } catch (e) {
       if (seq !== aiSeq) return;
+      const targetGroupId = getTargetGroupId(state);
+      const localChanges = detectChatChanges(text, state.items, { groupId: targetGroupId });
       const local = extractAll(text);
-      applyExtractResult(local.items, {
-        hint: 'AI 整理失败，已改用本地规则提取 ' + local.items.length + ' 件待办。',
-        emptyHint: 'AI 整理失败，本地规则也没识别到待办。',
+      const filteredItems = filterRedundantExtractedItems(local.items, localChanges);
+      ctx.changes?.show(localChanges);
+      applyExtractResult(filteredItems, {
+        hint: 'AI 整理失败，已改用本地规则提取 ' + filteredItems.length + ' 件待办' + (localChanges.length ? `，并检测到 ${localChanges.length} 条变更` : '') + '。',
+        emptyHint: localChanges.length
+          ? `AI 整理失败，已检测到 ${localChanges.length} 条群聊变更提醒，请在上方卡片确认更新。`
+          : 'AI 整理失败，本地规则也没识别到待办。',
         kind: 'warn'
       });
       setAINote('AI 整理失败：' + e.message + '。已改用本地规则结果，数据没有丢。', 'warn');
@@ -573,6 +579,7 @@ export function initAI(ctx) {
       : (state.serverHealth?.defaultModel || 'deepseek-flash');
 
     pipeline?.start({ modelLabel: `${modelLabel} · Vision` });
+    ctx.changes?.hide?.();
     setAINote('多模态截图识图管线运行中…');
     setHint('正在识别群聊截图中的文字与待办…');
 
@@ -584,6 +591,7 @@ export function initAI(ctx) {
     let upgraded = 0;
     let skipped = 0;
     let dropped = 0;
+    let detectedChangeCount = 0;
     let fallback = false;
     let fallbackReason = '';
     let usedModel = modelLabel;
@@ -691,6 +699,8 @@ export function initAI(ctx) {
       const scopedCount = scopedItems(state).length;
       if (fallback) {
         setHint(fallbackReason || '截图识图未能完成，可改用文字粘贴或文件拖入。', 'warn');
+      } else if (added === 0 && upgraded === 0 && detectedChangeCount > 0) {
+        setHint(`截图识别检测到 ${detectedChangeCount} 条针对已有待办的变更通知，请在上方卡片确认更新。`, 'ok');
       } else if (added === 0 && upgraded === 0) {
         setHint(
           received > 0
@@ -724,6 +734,11 @@ export function initAI(ctx) {
       if (activeStreamCtrl === ctrl) activeStreamCtrl = null;
       aiBusy = false;
       updateAIUI();
+      if (aiPendingText !== null) {
+        const next = aiPendingText;
+        aiPendingText = null;
+        aiExtract(next);
+      }
     }
   }
 

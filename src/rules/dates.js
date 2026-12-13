@@ -111,33 +111,41 @@ export function resolveDeadline(text, anchorTs) {
   m = s.match(/(\d{4})\s*[年./-]\s*(\d{1,2})\s*[月./-]\s*(\d{1,2})\s*[日号]?/);
   if (m) return out(validDate(+m[1], +m[2], +m[3]), false);
 
-  // （明年/后年）10.21 / 10月21日 / 10/21 / 12-20（排除小数时刻/版本号如 3.5点 / 2.5版 / 88.5分 与时间范围 15:00-18:00）
-  m = s.match(/(明年|后年)?(?<![\d:])(1[0-2]|0?[1-9])\s*([.月/-])\s*(3[01]|[12]\d|0?[1-9])(?![\d:])\s*([日号])?/);
-  if (m) {
+  // （明年/后年）10.21 / 10月21日 / 10/21 / 12-20（排除时刻区间 2-4点 / 课节 第1-2节 / 小数 3.5点 / 版本 2.5版）
+  const mdRe = /(明年|后年)?(?<![\d:])(1[0-2]|0?[1-9])\s*([.月/-])\s*(3[01]|[12]\d|0?[1-9])(?![\d:])\s*([日号])?/g;
+  while ((m = mdRe.exec(s))) {
     const sep = m[3];
+    const beforeCh = m.index > 0 ? s.charAt(m.index - 1) : '';
     const afterIdx = m.index + m[0].length;
-    const afterCh = s.charAt(afterIdx);
-    const looksLikeDecimalUnit = sep === '.' && !m[5] && afterCh && /[点分倍折元块米斤克升个次人岁%版度条项]/.test(afterCh);
-    if (!looksLikeDecimalUnit) {
-      const yearHint = m[1] || '';
-      const mo = +m[2];
-      const da = +m[4];
-      const baseYear = base.getFullYear() + (yearHint === '明年' ? 1 : yearHint === '后年' ? 2 : 0);
-      let d = validDate(baseYear, mo, da);
-      if (!d && mo === 2 && da === 29 && !yearHint) {
-        // 平年写「2月29日」时自动寻找最近闰年
-        for (let step = 1; step <= 4; step++) {
-          d = validDate(baseYear + step, 2, 29);
-          if (d) break;
-        }
-      }
-      if (!d) return null;
-      if (!yearHint && d.getTime() < base.getTime() - 180 * 86400000) {
-        const nextY = validDate(baseYear + 1, mo, da);
-        if (nextY) d = nextY;
-      }
-      return out(d, !yearHint);
+    const afterTail = s.slice(afterIdx);
+    const afterCh = afterTail.charAt(0);
+    const looksLikeNonDateRange = sep !== '月' && !m[5] && (
+      beforeCh === '第' ||
+      (afterCh && /[点时分节组人层楼章页题排次倍折元块米斤克升个岁%版度条项]/.test(afterCh)) ||
+      /^(?:小时|分钟|版本)/.test(afterTail)
+    );
+    if (looksLikeNonDateRange) {
+      if (m.index === mdRe.lastIndex) mdRe.lastIndex++;
+      continue;
     }
+    const yearHint = m[1] || '';
+    const mo = +m[2];
+    const da = +m[4];
+    const baseYear = base.getFullYear() + (yearHint === '明年' ? 1 : yearHint === '后年' ? 2 : 0);
+    let d = validDate(baseYear, mo, da);
+    if (!d && mo === 2 && da === 29 && !yearHint) {
+      // 平年写「2月29日」时自动寻找最近闰年
+      for (let step = 1; step <= 4; step++) {
+        d = validDate(baseYear + step, 2, 29);
+        if (d) break;
+      }
+    }
+    if (!d) return null;
+    if (!yearHint && d.getTime() < base.getTime() - 180 * 86400000) {
+      const nextY = validDate(baseYear + 1, mo, da);
+      if (nextY) d = nextY;
+    }
+    return out(d, !yearHint);
   }
 
   // 今天 / 明天 / 后天

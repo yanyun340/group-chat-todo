@@ -85,8 +85,10 @@ export function applyFloatingItemAction(kind, item, deps) {
   if (!item || !deps) return;
   const { state, save, renderAll, renderGroups, renderDetail, focusItem, selectItem, announce } = deps;
   if (kind === 'toggle') {
+    const now = Date.now();
     item.done = !item.done;
-    item.doneAt = item.done ? Date.now() : null;
+    item.doneAt = item.done ? now : null;
+    item.updatedAt = now;
     if (save) save();
     if (renderGroups) renderGroups();
     if (renderAll) renderAll();

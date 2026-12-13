@@ -98,6 +98,10 @@ export function initDetail(ctx) {
       return;
     }
     if (nextText !== item.text) {
+      // 首次微调标题前先冻结原文本为逐字 evidence，保证详情「原文」证据区永不被标题修改覆盖
+      if (!item.evidence && typeof item.text === 'string' && item.text.trim()) {
+        item.evidence = item.text.trim();
+      }
       item.text = nextText;
       item.updatedAt = Date.now();
       const reasons = Array.isArray(item.reasons) ? item.reasons : [];
@@ -173,7 +177,7 @@ export function initDetail(ctx) {
 
     dom.detailSourceEl.innerHTML = item.aiExtracted && item.evidence
       ? '<mark>' + escapeHTML(item.evidence) + '</mark>'
-      : highlightedSource(item);
+      : (item.evidence ? highlightedSource({ ...item, text: item.evidence }) : highlightedSource(item));
 
     const normRaw = (s) => String(s || '').replace(/^[\s，,。.、；;：:]+|[\s，,。.、；;：:]+$/g, '');
     const hasRaw = !!item.raw && normRaw(item.raw) !== normRaw(item.text);
@@ -265,6 +269,7 @@ export function initDetail(ctx) {
     const item = state.items.find((i) => i.id === state.selectedId);
     if (!item || item.state !== 'confirm' || item.done) return;
     item.state = 'todo';
+    item.updatedAt = Date.now();
     item.reasons = (item.reasons || []).concat('由你手动确认为待办');
     save();
     renderAll();

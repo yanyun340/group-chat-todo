@@ -251,6 +251,24 @@ export function createAppServer(options = {}) {
     ? options.maxWorkspaces
     : 200;
   let pruneQueue = Promise.resolve();
+  const aiTestWindowHits = new Map();
+  function checkAiTestRateLimit(ip) {
+    const now = Date.now();
+    const cutoff = now - 60_000;
+    const list = (aiTestWindowHits.get(ip) || []).filter((ts) => ts > cutoff);
+    if (list.length >= 12) {
+      aiTestWindowHits.set(ip, list);
+      return false;
+    }
+    list.push(now);
+    aiTestWindowHits.set(ip, list);
+    if (aiTestWindowHits.size > 500) {
+      for (const [k, v] of aiTestWindowHits.entries()) {
+        if (!v.some((ts) => ts > cutoff)) aiTestWindowHits.delete(k);
+      }
+    }
+    return true;
+  }
 
   function pruneWorkspaceFilesIfNeeded(keepId, { targetCount = MAX_WORKSPACE_FILES } = {}) {
     const task = pruneQueue.then(async () => {
@@ -467,6 +485,9 @@ export function createAppServer(options = {}) {
       }
 
       if (pathname === '/api/ai/test' && method === 'POST') {
+        if (!allowLoopback && !checkAiTestRateLimit(ip)) {
+          return sendJSON(res, 429, { ok: false, error: '连接测试过于频繁，请 1 分钟后再试' });
+        }
         const raw = await readBody(req, 64 * 1024);
         let payload;
         try {
@@ -1189,19 +1210,18 @@ export function createAppServer(options = {}) {
         }
 
         const toolName = payload?.method === 'tools/call' ? payload?.params?.name : '';
-        const toolArgs = payload?.params?.arguments && typeof payload.params.arguments === 'object'
+        const toolArgs = payload?.params?.arguments && typeof payload?.params?.arguments === 'object'
           ? payload.params.arguments
           : {};
-        const validWriteExtract = toolName === 'extract_from_text'
+        const validWriteExtract = payload?.jsonrpc === '2.0'
+          && toolName === 'extract_from_text'
           && typeof toolArgs.text === 'string'
           && Boolean(toolArgs.text.trim())
           && toolArgs.text.trim().length <= config.maxTextChars;
-        const validWriteUpdate = toolName === 'update_todo'
-          && typeof toolArgs.id === 'string'
-          && Boolean(toolArgs.id.trim());
-        const isWriteTool = payload?.jsonrpc === '2.0' && (validWriteExtract || validWriteUpdate);
 
-        const ws = await resolveWorkspaceStorage(req, { createIfMissing: isWriteTool });
+        // 绝不因 update_todo 或零新增的 extract_from_text 提前创建并淘汰磁盘访客空间；
+        // 先以 createIfMissing: false 读取，仅在 extract_from_text 真正写入新条目时惰性创建工作区。
+        const ws = await resolveWorkspaceStorage(req, { createIfMissing: false });
         if (!ws.ok) {
           return sendJSON(res, 400, {
             jsonrpc: '2.0',
@@ -1210,9 +1230,28 @@ export function createAppServer(options = {}) {
           });
         }
 
+        let didLazyWrite = false;
         const mcpStorage = ws.storage || {
-          read: async () => createDefaultStore()
+          read: async () => createDefaultStore(),
+          update: async (mutator) => {
+            if (!validWriteExtract) {
+              const draft = createDefaultStore();
+              const next = await mutator(draft);
+              return next || draft;
+            }
+            const created = await resolveWorkspaceStorage(req, { createIfMissing: true });
+            if (!created.ok || !created.storage) {
+              throw new Error(created.error || '无法初始化工作区');
+            }
+            didLazyWrite = true;
+            return created.storage.update(mutator);
+          }
         };
+
+        const mcpAbortCtrl = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) mcpAbortCtrl.abort();
+        });
 
         const resp = await handleMcpRequest(payload, {
           storage: mcpStorage,
@@ -1226,6 +1265,7 @@ export function createAppServer(options = {}) {
                   groupId: opts.groupId || 'default',
                   config,
                   fetchImpl,
+                  signal: mcpAbortCtrl.signal,
                   allowLoopback
                 });
               }
@@ -1236,7 +1276,7 @@ export function createAppServer(options = {}) {
           digestFn: generateDigest
         });
 
-        if (isWriteTool && ws.id) {
+        if (didLazyWrite && ws.id) {
           await pruneWorkspaceFilesIfNeeded(ws.id, { targetCount: MAX_WORKSPACE_FILES });
         }
 

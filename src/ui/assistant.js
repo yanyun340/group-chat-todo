@@ -460,6 +460,7 @@ export function initAssistant(ctx = {}) {
   const history = [];
   let busy = false;
   let activeCtrl = null;
+  let queuedPrompt = '';
   let returnFocus = null;
 
   function getGroupList() {
@@ -1106,13 +1107,20 @@ export function initAssistant(ctx = {}) {
     } finally {
       activeCtrl = null;
       setBusy(false);
-      dom.assistantInputEl?.focus();
+      if (queuedPrompt) {
+        const nextPrompt = queuedPrompt;
+        queuedPrompt = '';
+        sendMessage(nextPrompt);
+      } else {
+        dom.assistantInputEl?.focus();
+      }
     }
   }
 
   function clearHistory() {
     stopAnyVoice({ cancelCloud: true });
     setVoiceStatus('');
+    queuedPrompt = '';
     if (activeCtrl) activeCtrl.abort();
     history.length = 0;
     renderHistory();
@@ -1135,11 +1143,14 @@ export function initAssistant(ctx = {}) {
       open();
     }
     if (!q) return;
-    if (busy && activeCtrl) {
-      try { activeCtrl.abort(); } catch { /* ignore */ }
+    if (busy) {
+      queuedPrompt = q;
+      if (activeCtrl) {
+        try { activeCtrl.abort(); } catch { /* ignore */ }
+      }
+      return;
     }
-    // 等前一次中止微任务收敛后再发新指令，避免 busy 门禁拦截
-    window.setTimeout(() => { sendMessage(q); }, 0);
+    sendMessage(q);
   }
 
   function close() {

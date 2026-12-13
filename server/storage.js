@@ -37,6 +37,8 @@ async function readFileWithRetry(filePath, retries = 3) {
 
 export function createStorage(dataFile) {
   let queue = Promise.resolve();
+  let lastCorruptSig = '';
+  let lastCorruptBackup = '';
 
   function enqueue(fn) {
     const task = queue.then(fn, fn);
@@ -61,9 +63,19 @@ export function createStorage(dataFile) {
     try {
       return normalizeStore(JSON.parse(raw));
     } catch (e) {
-      const backup = `${dataFile}.corrupt.${Date.now()}`;
-      await fs.copyFile(dataFile, backup).catch(() => {});
-      console.warn('[storage] 存储文件 JSON 损坏，已备份至:', backup, e?.message || e);
+      let sig = '';
+      try {
+        const st = await fs.stat(dataFile);
+        sig = `${st.mtimeMs}:${st.size}`;
+      } catch { /* ignore */ }
+      let backup = lastCorruptBackup;
+      if (!sig || sig !== lastCorruptSig || !backup) {
+        backup = `${dataFile}.corrupt.${Date.now()}`;
+        await fs.copyFile(dataFile, backup).catch(() => {});
+        lastCorruptSig = sig || String(Date.now());
+        lastCorruptBackup = backup;
+        console.warn('[storage] 存储文件 JSON 损坏，已备份至:', backup, e?.message || e);
+      }
       if (allowCorruptFallback) return createDefaultStore();
       throw new Error(`存储文件已损坏（已尝试备份至 ${path.basename(backup)}），为防止覆盖历史数据已中止本次写入`);
     }

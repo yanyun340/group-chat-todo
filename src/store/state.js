@@ -147,24 +147,29 @@ function mergeRemoteIntoState(state, norm) {
     added += 1;
   }
 
-  // 对已有条目同步远端状态变更（仅当本地未处于脏状态）
-  if (!state.localDirty) {
-    for (const local of state.items) {
-      const rem = remoteById.get(String(local.id));
-      if (!rem) continue;
-      if (typeof rem.done === 'boolean') local.done = rem.done;
-      if (rem.doneAt !== undefined) local.doneAt = rem.doneAt;
-      if (rem.state === 'todo' || rem.state === 'confirm') local.state = rem.state;
-      if (typeof rem.text === 'string' && rem.text.trim()) local.text = rem.text;
-      if (rem.groupId && remoteGroupById.has(rem.groupId)) local.groupId = rem.groupId;
-      if (rem.dueDate !== undefined) {
-        local.dueDate = rem.dueDate;
-        local.dueDateSource = rem.dueDateSource || (rem.manualDue ? 'manual' : local.dueDateSource);
-        local.manualDue = rem.manualDue;
-        local.dueDateInferred = rem.dueDateInferred === true;
-      }
-      if (typeof rem.updatedAt === 'number') local.updatedAt = rem.updatedAt;
+  // 对已有条目同步远端状态变更：
+  // - 非脏态全量对齐远端最新值
+  // - 脏态按条目级 updatedAt 合并（如仅在输入框打字，仍立即吸收 MCP/多标签页对条目的最新修改）
+  const syncFloor = typeof state.lastSyncedAt === 'number' ? state.lastSyncedAt : 0;
+  for (const local of state.items) {
+    const rem = remoteById.get(String(local.id));
+    if (!rem) continue;
+    const remUpdated = typeof rem.updatedAt === 'number' ? rem.updatedAt : 0;
+    const locUpdated = typeof local.updatedAt === 'number' ? local.updatedAt : 0;
+    const shouldAdopt = !state.localDirty || (remUpdated > Math.max(syncFloor, locUpdated));
+    if (!shouldAdopt) continue;
+    if (typeof rem.done === 'boolean') local.done = rem.done;
+    if (rem.doneAt !== undefined) local.doneAt = rem.doneAt;
+    if (rem.state === 'todo' || rem.state === 'confirm') local.state = rem.state;
+    if (typeof rem.text === 'string' && rem.text.trim()) local.text = rem.text;
+    if (rem.groupId && remoteGroupById.has(rem.groupId)) local.groupId = rem.groupId;
+    if (rem.dueDate !== undefined) {
+      local.dueDate = rem.dueDate;
+      local.dueDateSource = rem.dueDateSource || (rem.manualDue ? 'manual' : local.dueDateSource);
+      local.manualDue = rem.manualDue;
+      local.dueDateInferred = rem.dueDateInferred === true;
     }
+    if (typeof rem.updatedAt === 'number') local.updatedAt = rem.updatedAt;
   }
 
   ensureDueDates(state.items, state.importedAt);
@@ -374,19 +379,20 @@ export function createPersistence(state, chatEl, options = {}) {
       const remote = await res.json();
       state.serverOnline = true;
       const norm = normalizeLegacyData(remote);
-      state.serverRevision = norm.revision;
-      state.lastSyncedAt = norm.updatedAt || Date.now();
-
       const remoteHasData = norm.items.length > 0 || norm.groups.length > 1 || norm.groups.some((g) => g.rawChat.trim());
       const localHasData = state.items.length > 0 || state.groups.length > 1 || state.groups.some((g) => g.rawChat.trim());
 
-      // 若用户在首次 hydrate 返回前已经动手编辑/提取，改为无损合并而非覆盖用户刚产生的更改
+      // 若用户在首次 hydrate 返回前已经动手编辑/提取，严禁提前推进 serverRevision，
+      // 保留旧 baseRevision 触发服务端 mergeWorkspaceWithServer 权威合并，避免覆盖远端已有更改
       if (state.localDirty) {
         const added = remoteHasData ? mergeRemoteIntoState(state, norm) : 0;
         await pushToServer(snapshot());
         if (added > 0 && onHydrated) onHydrated(added);
         return added > 0;
       }
+
+      state.serverRevision = norm.revision;
+      state.lastSyncedAt = norm.updatedAt || Date.now();
 
       if (remoteHasData) {
         state.groups = norm.groups;
@@ -428,9 +434,13 @@ export function createPersistence(state, chatEl, options = {}) {
       if (norm.revision <= state.serverRevision) return 0;
 
       const added = mergeRemoteIntoState(state, norm);
-      state.serverRevision = norm.revision;
-      state.lastSyncedAt = norm.updatedAt || Date.now();
-      if (!state.localDirty) syncChatFromActiveGroup(state, chatEl);
+      // 仅在本地无未提交脏改时推进 serverRevision；若本地存在脏改则保留旧 baseRevision，
+      // 确保下一次 save() 走服务端 mergeWorkspaceWithServer 二次仲裁，彻底避免 Split-Brain 覆盖
+      if (!state.localDirty) {
+        state.serverRevision = norm.revision;
+        state.lastSyncedAt = norm.updatedAt || Date.now();
+        syncChatFromActiveGroup(state, chatEl);
+      }
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* 忽略 */ }
       if (onSynced) onSynced(added);
       return added;

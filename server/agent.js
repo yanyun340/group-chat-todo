@@ -1,5 +1,5 @@
 // 话里有事 v2 三步流式 Agent 管线（规则预筛 -> AI SSE 流式提取 -> 逐字原文证据校验）
-import { extractAll, parseHeaderLine, normalize } from '../src/rules/extractor.js';
+import { extractAll, parseHeaderLine, normalize, looksLikePromptInjection } from '../src/rules/extractor.js';
 import { detectChatChanges, filterRedundantExtractedItems } from '../src/rules/changes.js';
 import { verifyAIItem, parseAndVerifyAIItems } from '../src/rules/evidence.js';
 import { buildAIExtractPrompt } from '../src/rules/prompts.js';
@@ -203,7 +203,12 @@ export async function runExtractPipeline({
     summary: `正在调用 ${provider.model} 流式整理待办…`
   });
 
-  const { system, user } = buildAIExtractPrompt(chat);
+  // Step 1 防注入清洗：置空命中提示词注入攻击的整行再送入 LLM（保留行号位置，Step 3 仍按原 chat 双重兜底校验）
+  const sanitizedChat = chat
+    .split(/\r?\n/)
+    .map((ln) => (looksLikePromptInjection(ln) ? '' : ln))
+    .join('\n');
+  const { system, user } = buildAIExtractPrompt(sanitizedChat);
   const reqBody = {
     model: provider.model,
     temperature: 0,

@@ -103,8 +103,12 @@ export function initGroups(ctx) {
     disarmDelete();
     ctx.ai?.cancelPending?.();
     // 该群里的条目与撤销缓存条目均同步归入默认群，防止 6 秒内撤销产生幽灵孤儿条目
+    const moveTs = Date.now();
     state.items.forEach((it) => {
-      if (it.groupId === id) it.groupId = 'default';
+      if (it.groupId === id) {
+        it.groupId = 'default';
+        it.updatedAt = moveTs;
+      }
     });
     if (Array.isArray(state.undoBatches)) {
       state.undoBatches.forEach((batch) => {

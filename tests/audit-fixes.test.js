@@ -11,6 +11,7 @@ import { runExtractPipeline } from '../server/agent.js';
 import { runAssistantStream } from '../server/assistant.js';
 import { handleMcpRequest } from '../server/mcp.js';
 import { scoreCase } from '../server/eval.js';
+import { createAppState, createPersistence } from '../src/store/state.js';
 
 test('P0-1 安全回归：customAI（如 Ollama 留空 Key）绝不泄露服务端 DEEPSEEK_API_KEY', async () => {
   const resolved = resolveLLMProvider(
@@ -571,6 +572,168 @@ test('Batch1 P0-3/P0-4/P1-1/P1-5/P1-6 回归：损坏备份、防驱逐DoS、SSE
       });
       const assistText = await assistRes.text();
       assert.ok(assistText.includes('event: fallback'), '助手额度耗尽时必须下发 fallback 事件提示用户');
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('Batch6 冷启动盲审回归：IPv6 RFC8215/fec0/URL走私、MCP 防误删访客空间、损坏单次备份与 Split-Brain 防覆写', async () => {
+  // 1. P0-2: IPv6 RFC 8215 NAT64 / fec0::/10 / ::0.0.x.y / URL fragment & userinfo 走私全拦截
+  assert.equal(validateBaseUrl('http://[64:ff9b:1::169.254.169.254]/v1', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('http://[64:ff9b:1::127.0.0.1]/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://[fec0::1]/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('http://[::0.0.1.1]/v1', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('https://api.example.com/v1#smuggle', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('https://api.example.com/v1?x=1', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('https://user:pass@api.example.com/v1', { allowLoopback: true }).ok, false);
+  assert.equal(validateBaseUrl('http://198.18.0.1/v1', { allowLoopback: false }).ok, false);
+  assert.equal(validateBaseUrl('https://api.deepseek.com/v1/', { allowLoopback: false }).url, 'https://api.deepseek.com/v1');
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-b6-audit-'));
+  try {
+    // 2. P2-3: 损坏 JSON 多次 read() 只生成 1 份 .corrupt.* 备份，不膨胀磁盘
+    const badPath = path.join(dir, 'bad.json');
+    await fs.writeFile(badPath, '{broken json', 'utf8');
+    const badStore = createStorage(badPath);
+    await badStore.read();
+    await badStore.read();
+    await badStore.read();
+    const backups = (await fs.readdir(dir)).filter((n) => n.startsWith('bad.json.corrupt.'));
+    assert.equal(backups.length, 1, '同一损坏文件重复 read 只能生成 1 份备份');
+
+    // 3. P0-3: MCP 对不存在的 X-Workspace-Id 调用 update_todo 或零新增 extract_from_text 绝不驱逐磁盘上合法访客文件
+    const wsDir = path.join(dir, 'workspaces');
+    const { server } = createAppServer({
+      dataFile: path.join(dir, 'store.json'),
+      maxWorkspaces: 2,
+      config: { deepseekApiKey: '' }
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    try {
+      for (const wid of ['ws_victim_0001', 'ws_victim_0002']) {
+        const putRes = await fetch(`${base}/api/workspaces`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': wid },
+          body: JSON.stringify({
+            activeGroupId: 'default',
+            groups: [{ id: 'default', name: '默认群聊', rawChat: '' }],
+            items: [{ id: `it-${wid}`, text: '周五前交报告', dueDate: '2026-12-18', state: 'todo', done: false, groupId: 'default' }]
+          })
+        });
+        assert.equal(putRes.status, 200);
+      }
+
+      const updRes = await fetch(`${base}/api/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': 'ws_attacker_9991' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'update_todo', arguments: { id: 'not-exist', done: true } }
+        })
+      });
+      assert.equal(updRes.status, 200);
+
+      const idleRes = await fetch(`${base}/api/mcp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': 'ws_attacker_9992' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: { name: 'extract_from_text', arguments: { text: '同学甲 09:00 大家早上好哈哈哈' } }
+        })
+      });
+      assert.equal(idleRes.status, 200);
+
+      const remainFiles = (await fs.readdir(wsDir)).filter((n) => n.endsWith('.json')).sort();
+      assert.deepEqual(remainFiles, ['ws_victim_0001.json', 'ws_victim_0002.json'], '不得因无效 MCP 调用误删合法访客工作区');
+
+      // 4. P0-1: Split-Brain 回归——前端仅在 chatEl 输入触发 localDirty，MCP 更新 item，
+      //    前端 syncFromServer + save() 绝不能把 MCP 的 done/dueDate 覆盖回旧值
+      const origLocation = globalThis.location;
+      const origLocalStorage = globalThis.localStorage;
+      const origFetch = globalThis.fetch;
+      const origWindow = globalThis.window;
+      const memLS = new Map();
+      globalThis.location = { protocol: 'http:', hostname: '127.0.0.1' };
+      globalThis.localStorage = {
+        getItem: (k) => (memLS.has(k) ? memLS.get(k) : null),
+        setItem: (k, v) => { memLS.set(k, String(v)); },
+        removeItem: (k) => { memLS.delete(k); }
+      };
+      globalThis.window = {
+        setTimeout: (fn) => { fn(); return 1; },
+        clearTimeout: () => {}
+      };
+      globalThis.fetch = (u, opts) => origFetch(typeof u === 'string' && u.startsWith('/') ? `${base}${u}` : u, opts);
+
+      try {
+        const t0 = Date.now() - 5000;
+        await origFetch(`${base}/api/workspaces`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            activeGroupId: 'default',
+            groups: [{ id: 'default', name: '默认群聊', rawChat: '' }],
+            items: [{
+              id: 'sb-item-1',
+              text: '提交高数作业',
+              dueDate: '2026-12-15',
+              state: 'todo',
+              done: false,
+              groupId: 'default',
+              updatedAt: t0
+            }]
+          })
+        });
+
+        const listeners = {};
+        const fakeChatEl = {
+          value: '',
+          addEventListener: (ev, fn) => { listeners[ev] = fn; }
+        };
+        const st = createAppState();
+        const persistence = createPersistence(st, fakeChatEl);
+        await persistence.hydrateFromServer();
+        assert.equal(st.items[0].done, false);
+
+        fakeChatEl.value = '正在粘贴的新群聊…';
+        listeners.input();
+        assert.equal(st.localDirty, true);
+
+        const mcpUpd = await origFetch(`${base}/api/mcp`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'tools/call',
+            params: { name: 'update_todo', arguments: { id: 'sb-item-1', done: true, dueDate: '2026-12-20' } }
+          })
+        });
+        assert.equal(mcpUpd.status, 200);
+
+        await persistence.syncFromServer();
+        persistence.save();
+        await new Promise((r) => setTimeout(r, 80));
+
+        const finalSrv = await (await origFetch(`${base}/api/workspaces`)).json();
+        const finalItem = finalSrv.items.find((x) => x.id === 'sb-item-1');
+        assert.equal(finalItem.done, true, 'MCP 标记的 done=true 绝不能被 localDirty 客户端旧快照覆写');
+        assert.equal(finalItem.dueDate, '2026-12-20', 'MCP 修改的 dueDate 绝不能被 localDirty 客户端旧快照覆写');
+      } finally {
+        globalThis.location = origLocation;
+        globalThis.localStorage = origLocalStorage;
+        globalThis.fetch = origFetch;
+        globalThis.window = origWindow;
+      }
     } finally {
       server.closeAllConnections?.();
       await new Promise((resolve) => server.close(resolve));
