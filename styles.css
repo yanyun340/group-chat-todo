@@ -88,6 +88,8 @@
   --status-todo: var(--p-mint);
   --status-todo-marker: var(--status-todo); /* 描边 / 数据条：需要和纸底拉开 3:1 */
   --status-confirm: var(--p-orange);
+  --status-confirm-marker: var(--status-confirm);
+  --text-on-status-confirm: var(--text-on-strong);
   --status-done: var(--border-soft);
   /* 深底上的状态条：不能用纸底那一档，否则整根沉进墨色里 */
   --status-todo-on-strong: var(--status-todo-marker);
@@ -99,6 +101,7 @@
   --status-overdue-marker-on-strong: var(--p-pink);
   --status-weekend: var(--accent-3);
   --control-checked: var(--p-mint);
+  --control-checked-ink: var(--text);
 
   /* 统计块的数据系列（与状态色同源，但按"第几组数据"命名）。
      数字是文字，要和白底拉开 3:1；mint 作为状态底色时不需要这么深，
@@ -186,6 +189,8 @@
   --status-todo-marker: #3F6B48;     /* 描边 / 数据条：纸底 3.7:1 */
   --status-todo-on-strong: #9CC4A0;
   --status-confirm: #A84114;         /* 纸色字 5.2:1 */
+  --status-confirm-marker: #A84114;
+  --text-on-status-confirm: var(--text-on-strong);
   --status-confirm-on-strong: #E89A68;
   --status-done-on-strong: #B9A98C;
   --status-overdue: #9E2718;
@@ -193,6 +198,7 @@
   --status-overdue-marker-on-strong: #E08A6E;
   --status-weekend: #8F3A26;
   --control-checked: var(--status-todo);
+  --control-checked-ink: var(--text);
 
   /* 条目打开态：冷一档的淡蓝，和卡纸的暖黄拉开，但仍是纸的质感。 */
   --open-surface: #DCE2EE;
@@ -253,6 +259,8 @@
   --status-todo-marker: #6CC292;     /* 左侧状态条 / 数据条：亮青绿 */
   --status-todo-on-strong: #2E6B45;
   --status-confirm: #52301C;         /* 深暖橙 chip 底：暖白字 8.5:1 */
+  --status-confirm-marker: #EB935E;  /* 左侧状态条 / 数据条：亮暖橙，深炭底高可读 */
+  --text-on-status-confirm: #EDE6DA; /* 墨夜下待确认芯片必须用暖白字，避免与深棕底糊在一起 */
   --status-confirm-on-strong: #A84114;
   --status-done: rgba(237, 230, 218, 0.22);
   --status-done-on-strong: #6B6358;
@@ -262,6 +270,7 @@
   --status-overdue-marker-on-strong: #C33523;
   --status-weekend: #DF7D69;
   --control-checked: #5FA882;
+  --control-checked-ink: #171614;    /* 亮青绿勾选框配深炭对勾，7.1:1 高对比度 */
 
   --selected-surface: var(--surface-strong);
   --selected-text: var(--text-on-strong);
@@ -353,9 +362,9 @@ body {
 
 /* 右侧分两组：状态标签一组，「备份 / 主题」两个按钮一组。
    窄屏放不下时整组换行，不会把主题按钮单独甩到下一行。 */
-.topbar__right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.topbar__right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .topbar__tags { display: flex; gap: 8px; flex-wrap: wrap; }
-.topbar__actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.topbar__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
 
 .tag {
   display: inline-block;
@@ -861,7 +870,7 @@ body.is-dropping .col--results {
 }
 .list .item:last-child { border-bottom-color: transparent; }
 .item--todo { border-left-color: var(--status-todo-marker); }
-.item--confirm { border-left-color: var(--status-confirm); }
+.item--confirm { border-left-color: var(--status-confirm-marker); }
 .item--done { border-left-color: var(--status-done); }
 
 @media (hover: hover) and (pointer: fine) {
@@ -907,10 +916,10 @@ body.is-dropping .col--results {
   content: "";
   position: absolute;
   inset: 3px;
-  background: var(--text);
+  background: var(--control-checked-ink);
   clip-path: polygon(14% 44%, 0 62%, 46% 100%, 100% 12%, 84% 0, 42% 68%);
 }
-.item--selected .done-toggle { background: var(--surface-on-strong); }
+.item--selected .done-toggle:not(:checked) { background: var(--surface-on-strong); }
 
 /* 多选的勾选框：刻意跟「完成」的勾不一样——这里是实心方块，不是对勾。
    两个框在一行里从不同时出现，但语义得一眼分得开。 */
@@ -973,7 +982,7 @@ body.is-dropping .col--results {
 .chip--type-note { background: var(--surface-card); border-style: dashed; color: var(--text-muted); }
 .chip--deadline { background: var(--accent); color: var(--text-on-strong); }
 .chip--me { background: var(--surface-strong); color: var(--text-on-strong); }
-.chip--state { background: var(--status-confirm); color: var(--text-on-strong); }
+.chip--state { background: var(--status-confirm); color: var(--text-on-status-confirm); }
 .chip--state-done { background: var(--status-done); color: var(--text); }
 
 .item--selected .chip { border-color: var(--border); }
@@ -1084,7 +1093,7 @@ body.is-dropping .col--results {
   content: "";
   position: absolute;
   inset: 3px;
-  background: var(--text);
+  background: var(--control-checked-ink);
   clip-path: polygon(14% 44%, 0 62%, 46% 100%, 100% 12%, 84% 0, 42% 68%);
 }
 .cal__done input:focus-visible,
@@ -1153,7 +1162,7 @@ body.is-dropping .col--results {
 .cal__bars { display: flex; align-items: flex-end; gap: 3px; height: 12px; }
 .cal__bar { flex: none; width: 4px; height: 10px; background: var(--status-todo-marker); }
 .cal__bars .cal__bar { height: 100%; }
-.cal__bar--confirm { background: var(--status-confirm); }
+.cal__bar--confirm { background: var(--status-confirm-marker); }
 .cal__bar--done { background: var(--status-done); }
 .cal__bar--overdue { background: var(--status-overdue); }
 .cal__count { font-size: 10px; font-weight: 700; line-height: 1; color: var(--text); }
@@ -1172,7 +1181,7 @@ body.is-dropping .col--results {
   padding: 1px 4px;
   margin: -1px 0 0 -4px;
   background: var(--selected-accent);
-  color: var(--text);
+  color: var(--selected-text);
 }
 .cal__day.is-selected .cal__count { color: var(--selected-muted); }
 .cal__day.is-selected .cal__bar { outline: 1px solid var(--hairline-on-strong); background: var(--status-todo-on-strong); }
@@ -1286,7 +1295,7 @@ body.is-dropping .col--results {
               box-shadow 120ms var(--ease-out);
 }
 .cal-item--todo { --state: var(--status-todo-marker); border-left-color: var(--state); }
-.cal-item--confirm { --state: var(--status-confirm); border-left-color: var(--state); }
+.cal-item--confirm { --state: var(--status-confirm-marker); border-left-color: var(--state); }
 .cal-item--done { --state: var(--status-done); border-left-color: var(--state); }
 .cal-item--overdue { --node: var(--status-overdue); background: var(--status-overdue-surface); }
 .cal-item--selected {
@@ -1294,7 +1303,7 @@ body.is-dropping .col--results {
   color: var(--open-text);
   box-shadow: 3px 3px 0 var(--open-accent);
 }
-.cal-item--selected .cal-check { background: var(--surface-card); }
+.cal-item--selected .cal-check:not(:checked) { background: var(--surface-card); }
 
 @media (hover: hover) and (pointer: fine) {
   .cal-item:not(.cal-item--selected):hover {
@@ -1344,7 +1353,7 @@ body.is-dropping .col--results {
   color: var(--text);
   border: 1px solid var(--border);
 }
-.cal-item__tag--confirm { background: var(--status-confirm); color: var(--text-on-strong); }
+.cal-item__tag--confirm { background: var(--status-confirm); color: var(--text-on-status-confirm); }
 .cal-item__tag--done { background: var(--status-done); }
 .cal-item--selected .cal-item__tag { border-color: var(--border); }
 .cal-item__manual { color: var(--accent); font-weight: 700; }
@@ -1615,12 +1624,13 @@ body.is-dragging .trash--over {
   z-index: 60;
   display: grid;
   place-items: center;
-  padding: 24px;
+  padding: 16px;
+  overflow-y: auto;
 }
 .dialog[hidden] { display: none; }
 
 .dialog__backdrop {
-  position: absolute;
+  position: fixed;
   inset: 0;
   background: var(--ink-38);
   animation: fadeOnly 180ms ease both;
@@ -1630,11 +1640,13 @@ body.is-dragging .trash--over {
   position: relative;
   width: 100%;
   max-width: 430px;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   background: var(--surface-card);
   border: 2px solid var(--border);
   box-shadow: var(--shadow-lg);
-  padding: 26px 26px 22px;
-  animation: dialogIn 380ms var(--ease-out) both;
+  padding: 24px 24px 20px;
+  animation: dialogIn 280ms var(--ease-out) both;
 }
 
 .dialog__mark {
@@ -2737,8 +2749,14 @@ html.intro-force .intro { display: grid; }
   transform: scale(0.97);
 }
 
+/* 冲突日用内缩红色描边，不与 is-selected / is-overdue / :hover 的 box-shadow 互相覆盖 */
 .cal__day.is-conflict {
-  box-shadow: inset 0 0 0 2px var(--danger);
+  outline: 2px solid var(--danger);
+  outline-offset: -2px;
+}
+.cal__day.is-conflict:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .cal__day.is-conflict .cal__count {
@@ -2858,11 +2876,12 @@ html.intro-force .intro { display: grid; }
 
 /* ---- 评测弹窗 ---- */
 .dialog__card--eval {
-  width: min(760px, calc(100vw - 32px));
-  max-width: min(760px, calc(100vw - 32px));
-  max-height: min(86vh, 780px);
+  width: 100%;
+  max-width: 760px;
+  max-height: min(88dvh, 780px);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .eval-toolbar {
@@ -2918,7 +2937,7 @@ html.intro-force .intro { display: grid; }
 
 .eval-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
   gap: 12px;
   margin-bottom: 14px;
 }
@@ -3720,7 +3739,7 @@ html.intro-force .intro { display: grid; }
   width: 100%;
   background: var(--surface);
   color: var(--text);
-  font-family: var(--sans);
+  font-family: var(--body);
   overflow: hidden;
 }
 
@@ -3774,7 +3793,7 @@ html.intro-force .intro { display: grid; }
   display: flex;
   align-items: center;
   gap: 5px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-width: 0;
 }
 
@@ -3928,7 +3947,7 @@ html.intro-force .intro { display: grid; }
 }
 
 .pip-item--confirm {
-  border-left-color: var(--status-confirm);
+  border-left-color: var(--status-confirm-marker);
 }
 
 .pip-item--done {
@@ -4060,4 +4079,48 @@ html.intro-force .intro { display: grid; }
   .pip-item {
     transition: none;
   }
+}
+
+/* ---- 移动端 390px 窄屏与弹窗/评测适配 ---- */
+@media (max-width: 560px) {
+  .topbar {
+    margin: 10px 12px 0;
+    padding: 8px 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .topbar__right {
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .topbar__actions {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+  .topbar__btn,
+  .theme-toggle {
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+  .dialog {
+    padding: 10px;
+  }
+  .dialog__card {
+    padding: 18px 16px 16px;
+    max-height: calc(100dvh - 20px);
+  }
+  .eval-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.group-pill__del[data-del-armed="1"] {
+  width: auto;
+  padding: 0 7px;
+  background: var(--danger);
+  color: var(--text-on-strong);
+  border-color: var(--danger);
+  font-size: 11px;
+  font-weight: 700;
 }

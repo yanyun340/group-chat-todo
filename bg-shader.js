@@ -133,9 +133,40 @@
     canvas.height = h;
     gl.viewport(0, 0, w, h);
     bindState();          // 尺寸改变重置了状态，重新绑定
-    if (reduce) draw(0);  // 静止模式下无 rAF 循环，resize 后必须手动重绘，否则黑屏
+    draw(reduce ? 0 : lastTime); // 无论是否减弱动效均立刻重绘一帧，避免缩放瞬间闪黑帧
   }
   window.addEventListener('resize', resize);
+  canvas.addEventListener('webglcontextlost', function (e) {
+    e.preventDefault();
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+  });
+  canvas.addEventListener('webglcontextrestored', function () {
+    var vs2 = compile(gl.VERTEX_SHADER, VERT);
+    var fs2 = compile(gl.FRAGMENT_SHADER, FRAG);
+    if (!vs2 || !fs2) return;
+    var p2 = gl.createProgram();
+    gl.attachShader(p2, vs2);
+    gl.attachShader(p2, fs2);
+    gl.linkProgram(p2);
+    if (!gl.getProgramParameter(p2, gl.LINK_STATUS)) return;
+    prog = p2;
+    buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+      -1, -1, 1, -1, -1, 1,
+      -1, 1, 1, -1, 1, 1
+    ]), gl.STATIC_DRAW);
+    loc = gl.getAttribLocation(prog, 'a');
+    uRes = gl.getUniformLocation(prog, 'u_res');
+    uTime = gl.getUniformLocation(prog, 'u_time');
+    uMouse = gl.getUniformLocation(prog, 'u_mouse');
+    uTheme = gl.getUniformLocation(prog, 'u_theme');
+    resize();
+    if (!reduce && !raf) raf = requestAnimationFrame(frame);
+  });
   resize();
 
   if (reduce) {

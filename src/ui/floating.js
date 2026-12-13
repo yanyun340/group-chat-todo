@@ -287,6 +287,7 @@ export function initFloating(ctx) {
       + '</div>'
     );
 
+    const prevScroll = rootEl.querySelector('.pip-content')?.scrollTop || 0;
     rootEl.innerHTML = ''
       + '<header class="pip-head">'
       +   '<div class="pip-head__main">'
@@ -304,6 +305,8 @@ export function initFloating(ctx) {
       + '</header>'
       + fallbackBanner
       + '<main class="pip-content">' + bodyHTML + '</main>';
+    const nextContent = rootEl.querySelector('.pip-content');
+    if (nextContent && prevScroll > 0) nextContent.scrollTop = prevScroll;
   }
 
   function handleRootClick(e) {

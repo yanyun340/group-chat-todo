@@ -15,6 +15,7 @@ export function initList(ctx) {
     dom,
     save,
     markDeleted,
+    unmarkDeleted,
     renderAll,
     renderGroups,
     renderCalendar,
@@ -35,10 +36,29 @@ export function initList(ctx) {
   let pendingDeleteIds = null;
   let lastDelBtn = null;
   let suppressClick = false;
+  let suppressClickTimer = null;
   let drag = null;
   let kbDrag = null;
+  let bulkAnimToken = 0;
   let flipTokenCounter = 0;
   let settleTokenCounter = 0;
+
+  function armSuppressClick() {
+    suppressClick = true;
+    window.clearTimeout(suppressClickTimer);
+    suppressClickTimer = window.setTimeout(() => {
+      suppressClick = false;
+      suppressClickTimer = null;
+    }, 250);
+  }
+
+  function clearKbDragState() {
+    if (!kbDrag) return;
+    kbDrag.classList.remove('item--dragging');
+    const old = kbDrag.querySelector('.drag');
+    if (old) old.setAttribute('aria-pressed', 'false');
+    kbDrag = null;
+  }
 
   const DRAG_HYSTERESIS_PX = 6;
   const SETTLE_MS = 180;
@@ -154,6 +174,9 @@ export function initList(ctx) {
   }
 
   function renderList() {
+    // 列表重绘前清理键盘拖拽离屏引用与挂起的批量动画代次，避免死锁或陈旧回调
+    clearKbDragState();
+    bulkAnimToken += 1;
     const visible = visibleItems();
     if (dom.doneAllBtn) {
       dom.doneAllBtn.disabled = !visible.some((i) => !i.done);
@@ -204,6 +227,7 @@ export function initList(ctx) {
   }
 
   function enterSelectMode() {
+    clearKbDragState();
     state.selectMode = true;
     state.picked.clear();
     state.lastPickId = null;
@@ -312,12 +336,15 @@ export function initList(ctx) {
     if (!state.undoBatches.length) return;
     const total = state.undoBatches.reduce((n, b) => n + b.length, 0);
     const next = state.items.slice();
+    const restoredIds = [];
     state.undoBatches.slice().reverse().forEach((batch) => {
       batch.forEach((r) => {
+        if (r?.item?.id) restoredIds.push(r.item.id);
         next.splice(Math.min(r.index, next.length), 0, r.item);
       });
     });
     state.items = next;
+    unmarkDeleted?.(restoredIds);
     save();
     renderGroups();
     renderAll();
@@ -582,8 +609,7 @@ export function initList(ctx) {
 
     if (d.moved && d.overTrash) {
       document.body.classList.remove('is-dragging');
-      suppressClick = true;
-      window.setTimeout(() => { suppressClick = false; }, 250);
+      armSuppressClick();
       dropIntoTrash(d.el, d.id);
       return;
     }
@@ -601,8 +627,7 @@ export function initList(ctx) {
       save();
       announce('顺序已更新');
     }
-    suppressClick = true;
-    window.setTimeout(() => { suppressClick = false; }, 250);
+    armSuppressClick();
   }
 
   function endKbDrag(commit) {
@@ -634,6 +659,24 @@ export function initList(ctx) {
     const n = targets.length;
     if (!n) return;
 
+    const token = ++bulkAnimToken;
+    const now = Date.now();
+    // 立即提交数据变更，避免交错定时器在切群/切标签后篡改其他视图
+    const targetIds = targets.map((el) => el.dataset.id);
+    targetIds.forEach((id) => {
+      const it = state.items.find((x) => x.id === id);
+      if (it) {
+        it.done = true;
+        it.doneAt = now;
+        it.updatedAt = now;
+      }
+    });
+    save();
+    if (state.selectedId && targetIds.includes(state.selectedId)) {
+      const sel = state.items.find((x) => x.id === state.selectedId);
+      if (sel) renderDetail(sel);
+    }
+
     const reduce = prefersReduce();
     const step = reduce ? 0 : Math.max(24, Math.min(BULK_STEP_MS, Math.round(520 / n)));
     const exitStep = reduce ? 0 : Math.max(20, Math.round(320 / n));
@@ -642,9 +685,7 @@ export function initList(ctx) {
     dom.doneAllBtn.disabled = true;
     targets.forEach((el, i) => {
       window.setTimeout(() => {
-        const it = state.items.find((x) => x.id === el.dataset.id);
-        if (!it) return;
-        it.done = true;
+        if (token !== bulkAnimToken || !el.isConnected) return;
         const cb = el.querySelector('.done-toggle');
         if (cb) cb.checked = true;
         el.classList.add('item--done', 'item--checking');
@@ -652,13 +693,14 @@ export function initList(ctx) {
     });
 
     window.setTimeout(() => {
-      save();
+      if (token !== bulkAnimToken) return;
       targets.forEach((el, i) => {
         window.setTimeout(() => {
+          if (token !== bulkAnimToken || !el.isConnected) return;
           el.classList.remove('item--checking');
           el.classList.add('item--leaving-done');
           window.setTimeout(() => {
-            if (!el.isConnected) return;
+            if (token !== bulkAnimToken || !el.isConnected) return;
             const before = captureTops();
             el.style.display = 'none';
             flipItems(before, { ms: 200 });
@@ -666,6 +708,7 @@ export function initList(ctx) {
         }, reduce ? 0 : i * exitStep);
       });
       window.setTimeout(() => {
+        if (token !== bulkAnimToken) return;
         renderGroups();
         renderAll();
         setActiveTab();
@@ -676,31 +719,45 @@ export function initList(ctx) {
   }
 
   function batchComplete() {
+    if (dom.batchDoneBtn?.disabled) return;
     const ids = Array.from(state.picked);
     if (!ids.length) return;
+    const token = ++bulkAnimToken;
+    const now = Date.now();
+    if (dom.batchDoneBtn) dom.batchDoneBtn.disabled = true;
     const reduce = prefersReduce();
     const els = ids.map((id) => findRowById(id)).filter(Boolean);
-    const step = reduce ? 0 : Math.min(30, Math.round(240 / els.length));
+    const step = reduce ? 0 : Math.min(30, Math.round(240 / Math.max(1, els.length)));
+    // 立即提交数据状态，防止中断后数据丢失或重复点击双提交
+    ids.forEach((id) => {
+      const it = state.items.find((i) => i.id === id);
+      if (it) {
+        it.done = true;
+        it.doneAt = now;
+        it.updatedAt = now;
+      }
+    });
+    state.picked.clear();
+    state.lastPickId = null;
+    save();
     els.forEach((el, i) => {
-      window.setTimeout(() => { el.classList.add('item--leaving-done'); }, i * step);
+      window.setTimeout(() => {
+        if (token !== bulkAnimToken || !el.isConnected) return;
+        el.classList.add('item--leaving-done');
+      }, i * step);
     });
     window.setTimeout(() => {
-      ids.forEach((id) => {
-        const it = state.items.find((i) => i.id === id);
-        if (it) it.done = true;
-      });
-      state.picked.clear();
-      state.lastPickId = null;
-      save();
+      if (token !== bulkAnimToken) return;
       renderGroups();
       renderAll();
       setActiveTab();
-    }, els.length ? (els.length - 1) * step + 200 : 0);
+    }, els.length && !reduce ? (els.length - 1) * step + 200 : 0);
     announce('已把 ' + ids.length + ' 条标为已完成');
   }
 
   function batchDelete() {
     if (!state.picked.size) return;
+    lastDelBtn = dom.batchDeleteBtn;
     openDeleteDialog(Array.from(state.picked));
   }
 
@@ -742,6 +799,8 @@ export function initList(ctx) {
 
     if (e.target.classList.contains('done-toggle')) {
       item.done = e.target.checked;
+      item.doneAt = item.done ? Date.now() : null;
+      item.updatedAt = Date.now();
       save();
       renderGroups();
       renderSummary();
@@ -759,6 +818,7 @@ export function initList(ctx) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const handle = e.target.closest && e.target.closest('.drag');
     if (!handle) return;
+    clearKbDragState();
     const itemEl = handle.closest('.item');
     if (!itemEl || drag) return;
     e.preventDefault();
@@ -828,6 +888,7 @@ export function initList(ctx) {
     if (e.target.hasAttribute('data-close')) closeDeleteDialog();
   });
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (!dom.deleteDialogEl.hidden && e.key === 'Escape') closeDeleteDialog();
   });
 

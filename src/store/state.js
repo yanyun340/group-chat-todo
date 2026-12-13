@@ -88,15 +88,45 @@ export function normalizeLegacyData(data) {
 
 function mergeRemoteIntoState(state, norm) {
   const deletedGroupSet = new Set(state.deletedGroupIds || []);
-  const existingGroupIds = new Set(state.groups.map((g) => g.id));
+  const remoteGroupIds = new Set(norm.groups.map((g) => g.id));
+  const remoteGroupById = new Map(norm.groups.map((g) => [g.id, g]));
+
+  // 当本地无未提交脏改时，对齐另一标签页删除的群聊与条目，避免随后 PUT 复活已删数据
+  if (!state.localDirty) {
+    state.groups = state.groups.filter((g) => remoteGroupIds.has(g.id));
+  }
+
+  const existingGroupById = new Map(state.groups.map((g) => [g.id, g]));
   for (const g of norm.groups) {
-    if (!existingGroupIds.has(g.id) && !deletedGroupSet.has(String(g.id))) {
-      existingGroupIds.add(g.id);
+    if (deletedGroupSet.has(String(g.id))) continue;
+    const localG = existingGroupById.get(g.id);
+    if (!localG) {
+      existingGroupById.set(g.id, g);
       state.groups.push(g);
+    } else if (!state.localDirty && typeof g.rawChat === 'string') {
+      localG.rawChat = g.rawChat;
+      localG.name = g.name;
+      localG.tag = g.tag;
+      localG.updatedAt = g.updatedAt;
+    } else if (typeof g.rawChat === 'string' && g.rawChat.trim() && !(localG.rawChat || '').includes(g.rawChat.trim())) {
+      const prev = (localG.rawChat || '').trim();
+      localG.rawChat = prev ? `${prev}\n${g.rawChat.trim()}` : g.rawChat.trim();
     }
+  }
+  if (!state.groups.length) {
+    state.groups = norm.groups.length ? norm.groups.slice() : [createDefaultGroup()];
+  }
+  if (state.activeGroupId !== 'all' && !state.groups.some((g) => g.id === state.activeGroupId)) {
+    state.activeGroupId = state.groups[0].id;
   }
 
   const deletedSet = new Set(state.deletedIds || []);
+  const remoteById = new Map(norm.items.map((it) => [String(it.id), it]));
+
+  if (!state.localDirty) {
+    state.items = state.items.filter((it) => remoteById.has(String(it.id)));
+  }
+
   const knownIds = new Set(state.items.map((it) => String(it.id)));
   const knownKeys = new Set(
     state.items.map((it) => (it.groupId || 'default') + '::' + normalize(it.text || ''))
@@ -115,18 +145,23 @@ function mergeRemoteIntoState(state, norm) {
     added += 1;
   }
 
-  // 对已有条目同步外部 MCP update_todo 的状态变更（仅当本地未处于脏状态）
+  // 对已有条目同步远端状态变更（仅当本地未处于脏状态）
   if (!state.localDirty) {
-    const remoteById = new Map(norm.items.map((it) => [String(it.id), it]));
     for (const local of state.items) {
       const rem = remoteById.get(String(local.id));
       if (!rem) continue;
       if (typeof rem.done === 'boolean') local.done = rem.done;
+      if (rem.doneAt !== undefined) local.doneAt = rem.doneAt;
+      if (rem.state === 'todo' || rem.state === 'confirm') local.state = rem.state;
+      if (typeof rem.text === 'string' && rem.text.trim()) local.text = rem.text;
+      if (rem.groupId && remoteGroupById.has(rem.groupId)) local.groupId = rem.groupId;
       if (rem.dueDate !== undefined) {
         local.dueDate = rem.dueDate;
         local.dueDateSource = rem.dueDateSource || (rem.manualDue ? 'manual' : local.dueDateSource);
+        local.manualDue = rem.manualDue;
         local.dueDateInferred = rem.dueDateInferred === true;
       }
+      if (typeof rem.updatedAt === 'number') local.updatedAt = rem.updatedAt;
     }
   }
 
@@ -175,7 +210,19 @@ export function createPersistence(state, chatEl, options = {}) {
   const onExternalSync = typeof options.onExternalSync === 'function' ? options.onExternalSync : null;
   let syncTimer = null;
   let lastPullAt = 0;
+  let dirtyVersion = 0;
+  let pushInFlight = false;
+  let pushQueued = false;
   const lastWarnAt = new Map();
+
+  // 用户在输入框打字/粘贴即视为脏改，避免冷启动慢网络 hydrate 覆盖刚贴的内容
+  if (chatEl && typeof chatEl.addEventListener === 'function') {
+    chatEl.addEventListener('input', () => {
+      state.localDirty = true;
+      dirtyVersion += 1;
+      syncChatToActiveGroup(state, chatEl);
+    });
+  }
 
   function warnThrottled(tag, detail) {
     const now = Date.now();
@@ -205,50 +252,83 @@ export function createPersistence(state, chatEl, options = {}) {
     state.deletedIds = Array.from(set).slice(-200);
   }
 
-  async function pushToServer(payload) {
+  function unmarkDeleted(ids) {
+    if (!Array.isArray(ids) || !ids.length) return;
+    const restore = new Set(ids.map((id) => String(id)));
+    state.deletedIds = (state.deletedIds || []).filter((id) => !restore.has(String(id)));
+  }
+
+  async function pushToServer() {
     if (location.protocol === 'file:') return;
+    if (pushInFlight) {
+      pushQueued = true;
+      return;
+    }
+    pushInFlight = true;
     try {
-      const body = {
-        ...payload,
-        baseRevision: state.serverRevision,
-        syncedAt: state.lastSyncedAt,
-        deletedIds: state.deletedIds,
-        deletedGroupIds: state.deletedGroupIds
-      };
-      const res = await fetch('/api/workspaces', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...getWorkspaceHeaders() },
-        body: JSON.stringify(body)
-      });
-      if (!res.ok) {
-        warnThrottled(`push:${res.status}`, `工作区同步写入失败 (HTTP ${res.status})`);
-        return;
-      }
-      const json = await res.json();
-      state.serverOnline = true;
-      state.localDirty = false;
-      state.deletedIds = [];
-      state.deletedGroupIds = [];
-      if (json?.data) {
-        state.serverRevision = json.data.revision || state.serverRevision;
-        state.lastSyncedAt = json.data.updatedAt || Date.now();
-        if (json.mergedExternal > 0) {
-          const norm = normalizeLegacyData(json.data);
-          state.groups = norm.groups;
-          state.items = norm.items;
-          state.importedAt = norm.importedAt;
-          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* 忽略 */ }
-          onExternalSync?.(json.mergedExternal);
+      do {
+        pushQueued = false;
+        const sentDirtyVer = dirtyVersion;
+        const sentDeletedIds = (state.deletedIds || []).slice();
+        const sentDeletedGroupIds = (state.deletedGroupIds || []).slice();
+        const body = {
+          ...snapshot(),
+          baseRevision: state.serverRevision,
+          syncedAt: state.lastSyncedAt,
+          deletedIds: sentDeletedIds,
+          deletedGroupIds: sentDeletedGroupIds
+        };
+        const res = await fetch('/api/workspaces', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...getWorkspaceHeaders() },
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) {
+          warnThrottled(`push:${res.status}`, `工作区同步写入失败 (HTTP ${res.status})`);
+          return;
         }
-      }
+        const json = await res.json();
+        state.serverOnline = true;
+        // 仅移除本次已确认送达的墓碑 ID，绝不抹除请求在途期间新产生的删除记录
+        const sentDelSet = new Set(sentDeletedIds);
+        const sentDelGrpSet = new Set(sentDeletedGroupIds);
+        state.deletedIds = (state.deletedIds || []).filter((id) => !sentDelSet.has(id));
+        state.deletedGroupIds = (state.deletedGroupIds || []).filter((id) => !sentDelGrpSet.has(id));
+
+        const stillClean = dirtyVersion === sentDirtyVer;
+        if (stillClean) state.localDirty = false;
+
+        if (json?.data) {
+          state.serverRevision = json.data.revision || state.serverRevision;
+          state.lastSyncedAt = json.data.updatedAt || Date.now();
+          if (json.mergedExternal > 0) {
+            const norm = normalizeLegacyData(json.data);
+            if (stillClean) {
+              state.groups = norm.groups;
+              state.items = norm.items;
+              state.importedAt = norm.importedAt;
+              syncChatFromActiveGroup(state, chatEl);
+            } else {
+              mergeRemoteIntoState(state, norm);
+              pushQueued = true;
+            }
+            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* 忽略 */ }
+            onExternalSync?.(json.mergedExternal);
+          }
+        }
+        if (!stillClean) pushQueued = true;
+      } while (pushQueued);
     } catch (err) {
       // 离线或静态托管时降级到 localStorage，保留节流告警方便排障
       warnThrottled('push:err', err?.message || err);
+    } finally {
+      pushInFlight = false;
     }
   }
 
   function save() {
     state.localDirty = true;
+    dirtyVersion += 1;
     const payload = snapshot();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -256,7 +336,7 @@ export function createPersistence(state, chatEl, options = {}) {
 
     if (location.protocol !== 'file:') {
       window.clearTimeout(syncTimer);
-      syncTimer = window.setTimeout(() => { pushToServer(payload); }, 260);
+      syncTimer = window.setTimeout(() => { pushToServer(); }, 260);
     }
   }
 
@@ -348,6 +428,7 @@ export function createPersistence(state, chatEl, options = {}) {
       const added = mergeRemoteIntoState(state, norm);
       state.serverRevision = norm.revision;
       state.lastSyncedAt = norm.updatedAt || Date.now();
+      if (!state.localDirty) syncChatFromActiveGroup(state, chatEl);
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot())); } catch { /* 忽略 */ }
       if (onSynced) onSynced(added);
       return added;
@@ -357,7 +438,7 @@ export function createPersistence(state, chatEl, options = {}) {
     }
   }
 
-  return { save, markDeleted, loadLocal, hydrateFromServer, syncFromServer };
+  return { save, markDeleted, unmarkDeleted, loadLocal, hydrateFromServer, syncFromServer };
 }
 
 export function sanitizeBackupItem(raw, fallbackGroupId = 'default') {
@@ -610,6 +691,7 @@ export function initBackup(ctx) {
     });
   }
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (dom.backupDialogEl && !dom.backupDialogEl.hidden && e.key === 'Escape') closeBackupDialog();
   });
 }

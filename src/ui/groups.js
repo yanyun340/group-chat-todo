@@ -10,6 +10,14 @@ import {
 export function initGroups(ctx) {
   const { state, dom, save, renderAll, resetSelection, exitSelectMode, announce } = ctx;
   let returnFocus = null;
+  let armedDelId = null;
+  let armedDelTimer = null;
+
+  function disarmDelete() {
+    armedDelId = null;
+    window.clearTimeout(armedDelTimer);
+    armedDelTimer = null;
+  }
 
   function countOpen(groupId) {
     return state.items.filter((it) => !it.done && (groupId === 'all' || (it.groupId || 'default') === groupId)).length;
@@ -38,7 +46,7 @@ export function initGroups(ctx) {
             `<span class="group-pill__count">${n}</span>` +
           `</button>` +
           (canDel
-            ? `<button type="button" class="group-pill__del" data-del-group="${escapeHTML(g.id)}" title="删除群聊空间「${escapeHTML(g.name)}」" aria-label="删除群聊空间 ${escapeHTML(g.name)}">×</button>`
+            ? `<button type="button" class="group-pill__del" data-del-group="${escapeHTML(g.id)}" data-del-armed="${armedDelId === g.id ? '1' : '0'}" title="${armedDelId === g.id ? '再次点击确认删除「' + escapeHTML(g.name) + '」' : '删除群聊空间「' + escapeHTML(g.name) + '」'}" aria-label="${armedDelId === g.id ? '确认删除群聊空间 ' + escapeHTML(g.name) : '删除群聊空间 ' + escapeHTML(g.name)}">${armedDelId === g.id ? '确认删?' : '×'}</button>`
             : '') +
         `</span>`
       );
@@ -56,6 +64,9 @@ export function initGroups(ctx) {
 
   function switchGroup(nextId) {
     if (nextId === state.activeGroupId) return;
+    disarmDelete();
+    // 切群前中止在途提取/识图流，防止 A 群流式结果串写进 B 群 rawChat
+    ctx.ai?.cancelPending?.();
     syncChatToActiveGroup(state, dom.chatEl);
     state.activeGroupId = nextId;
     if (state.selectMode) exitSelectMode();
@@ -74,16 +85,42 @@ export function initGroups(ctx) {
     if (id === 'default' || state.groups.length <= 1) return;
     const g = state.groups.find((x) => x.id === id);
     if (!g) return;
-    // 该群里的条目归入默认群，不丢用户数据
+    // 防误触：首次点击进入 3.5 秒确认态，再次点击真正删除
+    if (armedDelId !== id) {
+      armedDelId = id;
+      window.clearTimeout(armedDelTimer);
+      renderGroups();
+      announce(`再次点击确认删除群聊「${g.name}」（其待办将并入默认群聊）`);
+      armedDelTimer = window.setTimeout(() => {
+        if (armedDelId === id) {
+          armedDelId = null;
+          renderGroups();
+        }
+      }, 3500);
+      return;
+    }
+    disarmDelete();
+    ctx.ai?.cancelPending?.();
+    // 该群里的条目与撤销缓存条目均同步归入默认群，防止 6 秒内撤销产生幽灵孤儿条目
     state.items.forEach((it) => {
       if (it.groupId === id) it.groupId = 'default';
     });
+    if (Array.isArray(state.undoBatches)) {
+      state.undoBatches.forEach((batch) => {
+        batch.forEach((entry) => {
+          if (entry?.item && entry.item.groupId === id) {
+            entry.item.groupId = 'default';
+          }
+        });
+      });
+    }
     state.groups = state.groups.filter((x) => x.id !== id);
     const delSet = new Set(state.deletedGroupIds || []);
     delSet.add(String(id));
     state.deletedGroupIds = Array.from(delSet).slice(-50);
     if (state.activeGroupId === id) {
       state.activeGroupId = 'default';
+      if (state.selectMode) exitSelectMode();
       syncChatFromActiveGroup(state, dom.chatEl);
     }
     save();
@@ -127,6 +164,8 @@ export function initGroups(ctx) {
       dom.groupNameEl.focus();
       return;
     }
+    disarmDelete();
+    ctx.ai?.cancelPending?.();
     syncChatToActiveGroup(state, dom.chatEl);
     const now = Date.now();
     const g = {
@@ -169,6 +208,7 @@ export function initGroups(ctx) {
       if (e.target.hasAttribute && e.target.hasAttribute('data-group-close')) closeGroupDialog();
     });
     dom.groupDialogEl.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === 'Enter' && e.target === dom.groupNameEl) {
         e.preventDefault();
         confirmAddGroup();
@@ -176,6 +216,7 @@ export function initGroups(ctx) {
     });
   }
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (dom.groupDialogEl && !dom.groupDialogEl.hidden && e.key === 'Escape') closeGroupDialog();
   });
 

@@ -1,5 +1,5 @@
 // 右侧「解析」详情面板：提取依据、条件骨架、原文高亮、打开原文、手动排期与转正
-import { fmtDayCN, keyToDate } from '../rules/dates.js';
+import { fmtDayCN, isValidDateKey, keyToDate } from '../rules/dates.js';
 import { displayText, escapeHTML, extractConditions } from '../rules/extractor.js';
 import { getGroupById } from '../store/state.js';
 
@@ -10,13 +10,29 @@ export function chipHTML(label, cls) {
 }
 
 export function highlightedSource(item) {
-  let html = escapeHTML(item.text);
-  (item.highlights || []).forEach((h) => {
-    if (!h) return;
-    const esc = escapeHTML(h);
-    html = html.replace(esc, '<mark>' + esc + '</mark>');
-  });
-  return html;
+  const src = String(item.text || '');
+  const terms = (item.highlights || []).filter((h) => typeof h === 'string' && h.trim());
+  if (!terms.length) return escapeHTML(src);
+  // 计算不重叠高亮区间后再统一拼接，避免 String.replace 的 $&/$' 展开与嵌套 <mark>
+  const ranges = [];
+  for (const term of terms) {
+    const idx = src.indexOf(term);
+    if (idx < 0) continue;
+    const end = idx + term.length;
+    if (ranges.some((r) => idx < r.end && end > r.start)) continue;
+    ranges.push({ start: idx, end });
+  }
+  if (!ranges.length) return escapeHTML(src);
+  ranges.sort((a, b) => a.start - b.start);
+  let out = '';
+  let cursor = 0;
+  for (const r of ranges) {
+    if (r.start > cursor) out += escapeHTML(src.slice(cursor, r.start));
+    out += '<mark>' + escapeHTML(src.slice(r.start, r.end)) + '</mark>';
+    cursor = r.end;
+  }
+  if (cursor < src.length) out += escapeHTML(src.slice(cursor));
+  return out;
 }
 
 export function markSegment(text, seg) {
@@ -115,11 +131,12 @@ export function initDetail(ctx) {
 
     const normRaw = (s) => String(s || '').replace(/^[\s，,。.、；;：:]+|[\s，,。.、；;：:]+$/g, '');
     const hasRaw = !!item.raw && normRaw(item.raw) !== normRaw(item.text);
+    const hasLine = typeof item.line === 'number' && Number.isFinite(item.line) && item.line > 0;
     closeRaw(true);
     dom.detailRawBtn.hidden = !hasRaw;
     if (hasRaw) {
-      dom.detailRawBtn.textContent = '打开原文 · 第 ' + item.line + ' 行';
-      dom.detailRawLabelEl.textContent = '粘贴的第 ' + item.line + ' 行';
+      dom.detailRawBtn.textContent = hasLine ? ('打开原文 · 第 ' + item.line + ' 行') : '打开原文';
+      dom.detailRawLabelEl.textContent = hasLine ? ('粘贴的第 ' + item.line + ' 行') : '原始记录';
       dom.detailRawTextEl.innerHTML = markSegment(item.raw, item.evidence || item.text);
     } else {
       dom.detailRawLabelEl.textContent = '';
@@ -130,9 +147,10 @@ export function initDetail(ctx) {
   function toggleRaw() {
     const item = state.items.find((i) => i.id === state.selectedId);
     if (!item || !item.raw) return;
+    const hasLine = typeof item.line === 'number' && Number.isFinite(item.line) && item.line > 0;
     if (dom.detailRawEl.classList.contains('raw--on')) {
       closeRaw(false);
-      dom.detailRawBtn.textContent = '打开原文 · 第 ' + item.line + ' 行';
+      dom.detailRawBtn.textContent = hasLine ? ('打开原文 · 第 ' + item.line + ' 行') : '打开原文';
       return;
     }
     dom.detailRawBtn.textContent = '收起原文';
@@ -143,7 +161,7 @@ export function initDetail(ctx) {
   }
 
   function revealSide() {
-    if (!window.matchMedia('(max-width: 919px)').matches) return;
+    if (!window.matchMedia('(max-width: 900px)').matches) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     dom.sideEl.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
   }
@@ -166,7 +184,6 @@ export function initDetail(ctx) {
     dom.consoleEl.hidden = false;
     renderList();
     if (state.view === 'calendar') renderCalendar();
-    revealSide();
   }
 
   function resetSelection() {
@@ -176,23 +193,24 @@ export function initDetail(ctx) {
   }
 
   function setItemDueDate(item, key) {
-    item.dueDate = key || null;
+    const cleanKey = key ? String(key).trim() : null;
+    if (cleanKey && !isValidDateKey(cleanKey)) return;
+    item.dueDate = cleanKey;
     item.dueDateSource = 'manual';
-    item.manualDue = Boolean(key);
+    item.manualDue = Boolean(cleanKey);
     item.dueDateInferred = false;
-    if (key && state.view === 'calendar') {
-      const d = keyToDate(key);
+    item.updatedAt = Date.now();
+    if (cleanKey && state.view === 'calendar') {
+      const d = keyToDate(cleanKey);
       if (d) {
         state.calYear = d.getFullYear();
         state.calMonth = d.getMonth();
-        state.calSelected = key;
+        state.calSelected = cleanKey;
       }
     }
     save();
     renderAll();
-    if (state.selectedId === item.id) renderDetail(item);
-    if (state.view === 'calendar') renderCalendar();
-    announce(key ? '已排期到 ' + fmtDayCN(key) : '已清除日历排期');
+    announce(cleanKey ? '已排期到 ' + fmtDayCN(cleanKey) : '已清除日历排期');
   }
 
   function promoteToTodo() {

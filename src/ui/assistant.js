@@ -493,6 +493,14 @@ export function initAssistant(ctx = {}) {
       : '';
 
     const cards = msg.drafts.map((draft, dIdx) => {
+      // 若草案指向的群已被删除，渲染前规范回落到有效群聊，保持下拉显示与实际写入一致
+      if (draft.status === 'pending' && !groups.some((g) => g.id === draft.groupId)) {
+        const fb = groups.find((g) => g.id === getTargetGroupId(state)) || groups[0];
+        if (fb) {
+          draft.groupId = fb.id;
+          draft.groupName = fb.name;
+        }
+      }
       if (draft.status === 'added') {
         const metaParts = [draft.dueDate || '未排期', draft.groupName || '默认群聊'];
         const badge = draft.duplicated ? '清单中已有' : '已加入待办与日历';
@@ -1041,6 +1049,7 @@ export function initAssistant(ctx = {}) {
     }
   });
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape' && dom.assistantDrawerEl && !dom.assistantDrawerEl.hidden) {
       close();
     }

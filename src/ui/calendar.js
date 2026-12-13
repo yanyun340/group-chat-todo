@@ -36,6 +36,7 @@ export function initCalendar(ctx) {
   let addReturnFocus = null;
   let digestReturnFocus = null;
   let digestScope = 'week';
+  let digestReqSeq = 0;
   let calNoticeTimer = null;
   const CONFLICT_THRESHOLD = 3;
 
@@ -76,7 +77,7 @@ export function initCalendar(ctx) {
       return;
     }
     const chips = conflicts.map((c) => (
-      '<button type="button" class="cal-conflict__chip" data-jump-date="' + c.date + '">' +
+      '<button type="button" class="cal-conflict__chip" data-jump-date="' + escapeHTML(c.date) + '">' +
       escapeHTML(fmtDayCN(c.date)) + ' · ' + c.count + '条</button>'
     )).join('');
     dom.calConflictEl.innerHTML =
@@ -303,14 +304,14 @@ export function initCalendar(ctx) {
     }
   }
 
-  function setView(next) {
+  function setView(next, opts = {}) {
     if (next !== 'calendar' && next !== 'list') return;
     if (state.viewFlipBusy) cancelViewFlip();
     if (next === state.view) return;
 
     const isCal = next === 'calendar';
     const msg = isCal ? '已切换到日历视图' : '已切换到列表视图';
-    if (!dom.listboxEl || prefersReduce()) {
+    if (opts.instant || !dom.listboxEl || prefersReduce()) {
       applyView(next);
       announce(msg);
       return;
@@ -679,6 +680,7 @@ export function initCalendar(ctx) {
 
   async function refreshDigest() {
     if (!dom.digestPreviewEl) return;
+    const reqSeq = ++digestReqSeq;
     const groupId = dom.digestAllGroupsEl && dom.digestAllGroupsEl.checked ? 'all' : state.activeGroupId;
     if (dom.digestScopeBtns) {
       dom.digestScopeBtns.forEach((btn) => {
@@ -704,6 +706,7 @@ export function initCalendar(ctx) {
         // 离线回退
       }
     }
+    if (reqSeq !== digestReqSeq) return;
     if (!data) data = buildFallbackDigest(state.items, groupId, digestScope);
     renderDigestStats(data.stats);
     dom.digestPreviewEl.value = data.markdown || '';
@@ -714,7 +717,10 @@ export function initCalendar(ctx) {
     if (!dom.digestDialogEl) return;
     digestReturnFocus = document.activeElement;
     if (dom.digestAllGroupsEl) {
-      dom.digestAllGroupsEl.checked = state.activeGroupId === 'all';
+      const inAll = state.activeGroupId === 'all';
+      dom.digestAllGroupsEl.checked = inAll;
+      dom.digestAllGroupsEl.disabled = inAll;
+      dom.digestAllGroupsEl.title = inAll ? '当前已在「全部群」视图，自动汇总全部群聊' : '';
     }
     dom.digestDialogEl.hidden = false;
     refreshDigest();
@@ -810,6 +816,7 @@ export function initCalendar(ctx) {
     });
   }
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key !== 'Escape') return;
     if (dom.addDialogEl && !dom.addDialogEl.hidden) closeAddDialog();
     if (dom.digestDialogEl && !dom.digestDialogEl.hidden) closeDigestDialog();

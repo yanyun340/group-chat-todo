@@ -225,6 +225,7 @@ const ctx = {
   dom,
   save: persistence.save,
   markDeleted: persistence.markDeleted,
+  unmarkDeleted: persistence.unmarkDeleted,
   announce,
   setHint,
   setActiveTab,
@@ -276,6 +277,7 @@ impl.renderFloating = floatingCtrl.render;
 impl.focusItem = function focusItem(id) {
   const item = state.items.find((i) => i.id === id);
   if (!item) return;
+  if (state.selectMode) ctx.exitSelectMode();
   // 若目标待办位于其他群，走 switchGroup 完成原群聊文本保存与目标群回填，避免串写 rawChat
   const itemGroupId = item.groupId || 'default';
   if (state.activeGroupId !== 'all' && state.activeGroupId !== itemGroupId) {
@@ -286,8 +288,10 @@ impl.focusItem = function focusItem(id) {
     state.filter = targetFilter;
     setActiveTab();
   }
-  if (state.view === 'calendar') ctx.setView('list');
+  if (state.view === 'calendar') ctx.setView('list', { instant: true });
   ctx.selectItem(id);
+  const row = dom.listEl?.querySelector(`.item[data-id="${CSS.escape(String(id))}"]`);
+  row?.scrollIntoView?.({ block: 'nearest' });
 };
 
 impl.renderAll = function renderAll() {
@@ -298,6 +302,11 @@ impl.renderAll = function renderAll() {
   ctx.renderSummary();
   ctx.renderList();
   if (state.view === 'calendar') ctx.renderCalendar();
+  if (state.selectedId) {
+    const sel = state.items.find((i) => i.id === state.selectedId);
+    if (sel) ctx.renderDetail(sel);
+    else ctx.resetSelection();
+  }
   floatingCtrl.render();
 };
 
@@ -334,7 +343,10 @@ impl.applyExtractResult = function applyExtractResult(list, opts = {}) {
 
   if (added) {
     state.importedAt = now;
-    state.filter = 'todo';
+    const openScoped = scopedItems(state).filter((i) => !i.done);
+    const hasOpenTodo = openScoped.some((i) => i.state === 'todo');
+    const hasOpenConfirm = openScoped.some((i) => i.state === 'confirm');
+    state.filter = (!hasOpenTodo && hasOpenConfirm) ? 'confirm' : 'todo';
     ctx.resetSelection();
   } else if (upgraded) {
     ctx.resetSelection();
@@ -397,9 +409,9 @@ impl.appendStreamItem = function appendStreamItem(item) {
   item.importedAt = now;
   state.items.push(item);
   state.importedAt = now;
-  state.filter = item.state === 'confirm' && scopedItems(state).every((i) => i.state === 'confirm')
-    ? 'confirm'
-    : 'todo';
+  const openScoped = scopedItems(state).filter((i) => !i.done);
+  const hasOpenTodo = openScoped.some((i) => i.state === 'todo');
+  state.filter = (item.state === 'confirm' && !hasOpenTodo) ? 'confirm' : 'todo';
   ensureDueDates([item], now);
   ctx.renderGroups();
   ctx.renderAll();
@@ -425,7 +437,7 @@ const evalCtrl = initEval({
 });
 dom.evalOpenAiBtn?.addEventListener('click', () => {
   dom.aiCancelBtn?.click();
-  evalCtrl.open();
+  evalCtrl.open(dom.aiSettingsBtn || dom.evalOpenBtn);
 });
 const assistantCtrl = initAssistant({
   state,
@@ -451,7 +463,9 @@ const assistantCtrl = initAssistant({
       if (dueDate && !existing.dueDate) {
         existing.dueDate = dueDate;
         existing.dueDateSource = 'manual';
+        existing.manualDue = true;
         existing.dueDateInferred = false;
+        existing.updatedAt = Date.now();
         persistence.save();
         ctx.renderGroups();
         ctx.renderAll();

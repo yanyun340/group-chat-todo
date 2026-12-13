@@ -205,6 +205,8 @@ export function initIngest(ctx) {
     const file = imgItem.getAsFile();
     if (!file) return;
     e.preventDefault();
+    // 若右侧正处于「解析」详情视图，自动切回输入台让用户立即看到截图预览
+    if (dom.consoleEl && dom.consoleEl.hidden) ctx.closeDetail?.();
     handleImageFile(file, '剪贴板截图');
   });
 
@@ -267,11 +269,15 @@ export function initIngest(ctx) {
         setHint('视觉识别模块未就绪，请刷新重试。', 'warn');
         return;
       }
+      if (ctx.ai.isBusy?.()) {
+        setHint('当前正在提取待办，请稍候完成后再识别截图。', 'warn');
+        return;
+      }
       dom.ingestRunBtn.disabled = true;
       try {
         await ctx.ai.visionExtract(pendingImage.dataUrl);
       } finally {
-        dom.ingestRunBtn.disabled = false;
+        dom.ingestRunBtn.disabled = Boolean(ctx.ai.isBusy?.());
       }
     });
   }

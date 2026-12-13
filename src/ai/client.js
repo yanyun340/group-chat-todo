@@ -157,6 +157,7 @@ export function initAI(ctx) {
     if (!cfg.key && cfg.provider !== 'ollama') throw new Error('还没有填 API Key');
 
     const ctrl = new AbortController();
+    activeStreamCtrl = ctrl;
     const timer = window.setTimeout(() => { ctrl.abort(); }, opts.timeout || 25000);
     const body = {
       model: cfg.model,
@@ -181,10 +182,11 @@ export function initAI(ctx) {
         signal: ctrl.signal
       });
     } catch (e) {
-      if (e && e.name === 'AbortError') throw new Error('请求超时');
+      if (e && e.name === 'AbortError') throw new Error('请求已取消或超时');
       throw new Error('网络请求失败（检查地址、代理或跨域限制）');
     } finally {
       window.clearTimeout(timer);
+      if (activeStreamCtrl === ctrl) activeStreamCtrl = null;
     }
 
     if (!res.ok) {
@@ -238,8 +240,11 @@ export function initAI(ctx) {
     dom.aiProviderHintEl.textContent = (preset && preset.hint) || '';
   }
 
+  let aiReturnFocus = null;
+
   function openAIDialog() {
     if (!dom.aiDialogEl) return;
+    aiReturnFocus = document.activeElement;
     const prov = AI_PRESETS[aiConfig.provider] ? aiConfig.provider : 'custom';
     dom.aiProviderEl.value = prov;
     dom.aiBaseEl.value = aiConfig.baseUrl || '';
@@ -253,6 +258,10 @@ export function initAI(ctx) {
 
   function closeAIDialog() {
     if (dom.aiDialogEl) dom.aiDialogEl.hidden = true;
+    if (aiReturnFocus && typeof aiReturnFocus.focus === 'function') {
+      aiReturnFocus.focus();
+    }
+    aiReturnFocus = null;
   }
 
   function readAIForm() {
@@ -299,13 +308,27 @@ export function initAI(ctx) {
     let serverTruncated = truncated;
     let effectiveMaxChars = maxChars;
 
+    const targetGroupId = getTargetGroupId(state);
+    const streamAddedIds = [];
+    const rollbackStreamItems = () => {
+      if (!streamAddedIds.length) return;
+      const dropSet = new Set(streamAddedIds.splice(0, streamAddedIds.length));
+      state.items = state.items.filter((it) => !dropSet.has(it.id));
+      received = 0;
+      added = 0;
+      upgraded = 0;
+      skipped = 0;
+      ctx.renderGroups?.();
+      ctx.renderAll?.();
+    };
+
     try {
       const res = await fetch('/api/extract/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           text: chat,
-          groupId: getTargetGroupId(state),
+          groupId: targetGroupId,
           customAI
         }),
         signal: ctrl.signal
@@ -334,12 +357,15 @@ export function initAI(ctx) {
           dropped = Number(data?.dropped) || dropped;
           pipeline?.onHallucination(data);
         } else if (event === 'fallback') {
+          if (data?.resetStream) rollbackStreamItems();
           fallback = true;
           fallbackReason = data?.reason || '已自动切回本地规则引擎';
           pipeline?.onFallback(data);
         } else if (event === 'item' && data?.item) {
           received += 1;
-          const r = appendStreamItem ? appendStreamItem(data.item) : { added: 0, upgraded: 0, skipped: 0 };
+          const itemWithGroup = { ...data.item, groupId: data.item.groupId || targetGroupId };
+          const r = appendStreamItem ? appendStreamItem(itemWithGroup) : { added: 0, upgraded: 0, skipped: 0 };
+          if (r.added > 0 && itemWithGroup.id) streamAddedIds.push(itemWithGroup.id);
           added += r.added;
           upgraded += r.upgraded;
           skipped += r.skipped;
@@ -399,6 +425,7 @@ export function initAI(ctx) {
       save?.();
     } catch (e) {
       if (seq !== aiSeq || e?.name === 'AbortError') return;
+      rollbackStreamItems();
       const local = extractAll(rawText);
       const reason = `流式服务连接失败（${e.message}），已自动切回本地规则引擎`;
       pipeline?.onStep({ stage: 'prefilter', status: 'done', summary: `本地规则命中 ${local.items.length} 条候选` });
@@ -495,21 +522,24 @@ export function initAI(ctx) {
   }
 
   async function visionExtract(imageDataUrl) {
-    if (!imageDataUrl) return;
+    if (!imageDataUrl) return false;
     if (aiBusy) {
       setHint('当前正在提取待办，请稍候完成后再识别截图。', 'warn');
-      return;
+      return false;
     }
+    if (state.selectMode) ctx.exitSelectMode?.();
+    ctx.hideUndo?.();
     await waitForServerHealth(1200);
     if (!useServerStream()) {
       setHint('截图识图需要通过 npm start 启动轻量服务；离线双击模式请直接粘贴文字或拖入 .txt/.json 文件。', 'warn');
-      return;
+      return false;
     }
 
     const seq = ++aiSeq;
     aiBusy = true;
     updateAIUI();
 
+    const targetGroupId = getTargetGroupId(state);
     const customAI = aiReady() ? { ...aiConfig } : null;
     const modelLabel = customAI
       ? customAI.model
@@ -540,7 +570,7 @@ export function initAI(ctx) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           imageDataUrl,
-          groupId: getTargetGroupId(state),
+          groupId: targetGroupId,
           customAI
         }),
         signal: ctrl.signal
@@ -563,16 +593,31 @@ export function initAI(ctx) {
           pipeline?.onThought(data?.delta || '');
         } else if (event === 'transcript' && data?.text) {
           transcript = String(data.text);
-          if (dom.chatEl) {
-            const existing = dom.chatEl.value.trim();
-            if (!existing) {
-              dom.chatEl.value = transcript;
-              lineOffset = 0;
-            } else if (!existing.includes(transcript)) {
-              // 追加而非覆盖已有群聊原文，保留旧条目的行号定位
-              lineOffset = existing.split(/\r?\n/).length + 1;
-              dom.chatEl.value = `${existing}\n\n${transcript}`;
+          const targetGrp = (state.groups || []).find((g) => g.id === targetGroupId);
+          const isCurrentGroup = getTargetGroupId(state) === targetGroupId;
+          const baseText = isCurrentGroup && dom.chatEl
+            ? dom.chatEl.value
+            : (targetGrp ? (targetGrp.rawChat || '') : '');
+          const trimmedBase = baseText.replace(/\s+$/, '');
+          let nextText = baseText;
+          if (!trimmedBase.trim()) {
+            nextText = transcript;
+            lineOffset = 0;
+          } else {
+            const idx = baseText.indexOf(transcript);
+            if (idx >= 0) {
+              lineOffset = baseText.slice(0, idx).split(/\r?\n/).length - 1;
+            } else {
+              lineOffset = trimmedBase.split(/\r?\n/).length + 1;
+              nextText = `${trimmedBase}\n\n${transcript}`;
             }
+          }
+          if (targetGrp) {
+            targetGrp.rawChat = nextText;
+            targetGrp.updatedAt = Date.now();
+          }
+          if (isCurrentGroup && dom.chatEl) {
+            dom.chatEl.value = nextText;
           }
         } else if (event === 'hallucination') {
           dropped = Number(data?.dropped) || dropped;
@@ -584,8 +629,8 @@ export function initAI(ctx) {
         } else if (event === 'item' && data?.item) {
           received += 1;
           const item = lineOffset > 0 && typeof data.item.line === 'number'
-            ? { ...data.item, line: data.item.line + lineOffset }
-            : data.item;
+            ? { ...data.item, line: data.item.line + lineOffset, groupId: data.item.groupId || targetGroupId }
+            : { ...data.item, groupId: data.item.groupId || targetGroupId };
           const r = appendStreamItem ? appendStreamItem(item) : { added: 0, upgraded: 0, skipped: 0 };
           added += r.added;
           upgraded += r.upgraded;
@@ -756,6 +801,7 @@ export function initAI(ctx) {
     });
   }
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (dom.aiDialogEl && !dom.aiDialogEl.hidden && e.key === 'Escape') closeAIDialog();
   });
 
@@ -764,6 +810,7 @@ export function initAI(ctx) {
     loadAICache,
     aiReady,
     canUseAI,
+    isBusy: () => aiBusy,
     updateAIUI,
     setAINote,
     cancelPending,

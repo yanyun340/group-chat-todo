@@ -143,6 +143,7 @@ export function initEval(ctx = {}) {
   let running = false;
   let lastResult = null;
   let returnFocus = null;
+  let evalAbortCtrl = null;
 
   function setStatus(msg, kind = '') {
     if (!dom.evalStatusEl) return;
@@ -194,12 +195,20 @@ export function initEval(ctx = {}) {
         }
       }
 
+      evalAbortCtrl = new AbortController();
       const resp = await fetch('/api/eval/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(payload),
+        signal: evalAbortCtrl.signal
       });
-      const json = await resp.json();
+      const rawText = await resp.text();
+      let json = null;
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error(`评测服务返回非 JSON 响应（HTTP ${resp.status}）`);
+      }
       if (!resp.ok || json.ok === false) {
         throw new Error(json.error || `评测失败（HTTP ${resp.status}）`);
       }
@@ -217,19 +226,21 @@ export function initEval(ctx = {}) {
       announce(summary);
       return result;
     } catch (err) {
+      if (err?.name === 'AbortError') return null;
       const msg = err?.message || '评测请求失败';
       setStatus(msg, 'warn');
       announce(msg);
       return null;
     } finally {
+      evalAbortCtrl = null;
       running = false;
       if (dom.evalRunBtn) dom.evalRunBtn.disabled = false;
     }
   }
 
-  function open() {
+  function open(fallbackReturnFocus = null) {
     if (!dom.evalDialogEl) return;
-    returnFocus = document.activeElement;
+    returnFocus = fallbackReturnFocus || document.activeElement;
     dom.evalDialogEl.hidden = false;
     renderResult(lastResult);
     dom.evalRunBtn?.focus();
@@ -237,10 +248,15 @@ export function initEval(ctx = {}) {
 
   function close() {
     if (!dom.evalDialogEl) return;
+    if (evalAbortCtrl) {
+      try { evalAbortCtrl.abort(); } catch { /* 忽略 */ }
+      evalAbortCtrl = null;
+    }
     dom.evalDialogEl.hidden = true;
     if (returnFocus && typeof returnFocus.focus === 'function') {
       returnFocus.focus();
     }
+    returnFocus = null;
   }
 
   dom.evalOpenBtn?.addEventListener('click', open);
@@ -252,6 +268,7 @@ export function initEval(ctx = {}) {
     }
   });
   document.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === 'Escape' && dom.evalDialogEl && !dom.evalDialogEl.hidden) {
       close();
     }
