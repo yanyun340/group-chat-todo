@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { detectChatChanges, filterRedundantExtractedItems } from '../src/rules/changes.js';
+import { detectChatChanges, filterRedundantExtractedItems, findDuplicateTodo } from '../src/rules/changes.js';
 import { extractAll } from '../src/rules/extractor.js';
 import { runExtractPipeline } from '../server/agent.js';
 import { createAppServer } from '../server/index.js';
@@ -200,4 +200,171 @@ test('Batch6 变更检测边界回归：拦截注入行、延期另行通知不�
   assert.equal(chgs[0].kind, 'cancel');
   const extracted = filterRedundantExtractedItems(extractAll(cancelMsg).items, chgs);
   assert.equal(extracted.length, 0);
+});
+
+test('findDuplicateTodo：精准拦截 AI 改写重复条目且不误杀不同章节/日期/群组/拆条任务', () => {
+  const existing = [
+    {
+      id: 'ppt-1',
+      text: '提交科创路演PPT初稿',
+      deadline: '12月16日晚上9点',
+      dueDate: '2026-12-16',
+      source: '社长',
+      evidence: '请于12月16日晚上9点前把科创路演PPT初稿发到群里汇总',
+      groupId: 'club'
+    },
+    {
+      id: 'meet-1',
+      text: '下午3点在活动室302开创新赛分工例会',
+      deadline: '明天下午3点',
+      dueDate: '2026-12-15',
+      source: '队长',
+      evidence: '明天下午3点在活动室302开创新赛分工例会',
+      groupId: 'club'
+    },
+    {
+      id: 'math-ch6',
+      text: '交高数作业（第6章）',
+      deadline: '本周五',
+      dueDate: '2026-12-18',
+      source: '课代表',
+      evidence: '本周五交高数作业（第6章）',
+      groupId: 'class'
+    }
+  ];
+
+  // 1. 同一条科创路演 PPT 的 4 种 AI 改写全部命中去重
+  for (const text of [
+    '请于12月16日晚上9点前把科创路演PPT初稿发到群里汇总',
+    '12月16日晚上9点前把科创路演PPT初稿发群里汇总',
+    '将科创路演PPT初稿发到群里汇总',
+    '科创路演PPT初稿于12月16日晚上9点前发群里汇总'
+  ]) {
+    const dup = findDuplicateTodo(existing, {
+      text,
+      deadline: '12月16日晚上9点',
+      dueDate: '2026-12-16',
+      source: '社长',
+      groupId: 'club'
+    });
+    assert.equal(dup?.id, 'ppt-1', `应识别重复：${text}`);
+  }
+
+  // 2. 同一场活动室302例会的 3 种 AI 改写全部命中去重
+  for (const text of [
+    '明天下午3点到活动室302参加创新赛分工例会',
+    '到活动室302参加创新赛分工例会',
+    '明天下午3点在活动室302参加创新赛分工例会'
+  ]) {
+    const dup = findDuplicateTodo(existing, {
+      text,
+      deadline: '明天下午3点',
+      dueDate: '2026-12-15',
+      source: '队长',
+      groupId: 'club'
+    });
+    assert.equal(dup?.id, 'meet-1', `应识别重复：${text}`);
+  }
+
+  // 3. 反例：不同章节（第6章 vs 第7章）绝不误合并
+  assert.equal(
+    findDuplicateTodo(existing, {
+      text: '交高数作业（第7章）',
+      deadline: '本周五',
+      dueDate: '2026-12-18',
+      source: '课代表',
+      groupId: 'class'
+    }),
+    null
+  );
+
+  // 4. 反例：不同日期（下周二例会 vs 明天例会）绝不误合并
+  assert.equal(
+    findDuplicateTodo(existing, {
+      text: '到活动室302参加创新赛分工例会',
+      deadline: '12月22日下午3点',
+      dueDate: '2026-12-22',
+      source: '队长',
+      groupId: 'club'
+    }),
+    null
+  );
+
+  // 5. 反例：不同群聊绝不误合并
+  assert.equal(
+    findDuplicateTodo(existing, {
+      text: '提交科创路演PPT初稿',
+      deadline: '12月16日晚上9点',
+      dueDate: '2026-12-16',
+      source: '社长',
+      groupId: 'other-group'
+    }),
+    null
+  );
+
+  // 6. 反例：同一条长通知拆出的两个不同事项（原文相同但核心主题完全不同）绝不误合并
+  assert.equal(
+    findDuplicateTodo(existing, {
+      text: '提交英语作文',
+      deadline: '本周五',
+      dueDate: '2026-12-18',
+      source: '课代表',
+      evidence: '本周五交高数作业（第6章）',
+      groupId: 'class'
+    }),
+    null
+  );
+
+  // 7. 盲审回归反例：共享班号不同章节、中文序号、括号科目、字母分组、子任务与同日不同时段绝不误合并
+  const extraExisting = [
+    { id: 'c1', text: '提交计科2401班第6章高数作业', dueDate: '2026-12-18', groupId: 'g' },
+    { id: 'c2', text: '交高数作业（第六章）', dueDate: '2026-12-18', groupId: 'g' },
+    { id: 'c3', text: '提交期中实验报告（高数）', dueDate: '2026-12-18', groupId: 'g' },
+    { id: 'c4', text: '提交A组项目设计文档', dueDate: '2026-12-18', groupId: 'g' },
+    { id: 'c5', text: '提交毕业论文', dueDate: '2026-12-18', groupId: 'g' },
+    {
+      id: 'c6',
+      text: '提交毕业论文开题报告',
+      dueDate: '2026-12-18',
+      evidence: '周五前提交毕业论文开题报告和毕业论文文献综述',
+      groupId: 'g'
+    },
+    { id: 'c7', text: '明天上午9点在活动室302值班', deadline: '明天上午9点', dueDate: '2026-12-15', groupId: 'g' }
+  ];
+  assert.equal(findDuplicateTodo(extraExisting, { text: '提交计科2401班第7章高数作业', dueDate: '2026-12-18', groupId: 'g' }), null);
+  assert.equal(findDuplicateTodo(extraExisting, { text: '交高数作业（第七章）', dueDate: '2026-12-18', groupId: 'g' }), null);
+  assert.equal(findDuplicateTodo(extraExisting, { text: '提交期中实验报告（大物）', dueDate: '2026-12-18', groupId: 'g' }), null);
+  assert.equal(findDuplicateTodo(extraExisting, { text: '提交B组项目设计文档', dueDate: '2026-12-18', groupId: 'g' }), null);
+  assert.equal(findDuplicateTodo(extraExisting, { text: '提交毕业论文查重报告', dueDate: '2026-12-18', groupId: 'g' }), null);
+  assert.equal(findDuplicateTodo(extraExisting, { text: '提交毕业论文中期报告', dueDate: '2026-12-18', groupId: 'g' }), null);
+  assert.equal(
+    findDuplicateTodo(extraExisting, {
+      text: '提交毕业论文文献综述',
+      dueDate: '2026-12-18',
+      evidence: '周五前提交毕业论文开题报告和毕业论文文献综述',
+      groupId: 'g'
+    }),
+    null
+  );
+  assert.equal(
+    findDuplicateTodo(extraExisting, {
+      text: '明天下午3点在活动室302值班',
+      deadline: '明天下午3点',
+      dueDate: '2026-12-15',
+      groupId: 'g'
+    }),
+    null
+  );
+
+  // 8. 通用通道来源（Webhook 推送）不因 source 不同而漏去重
+  assert.equal(
+    findDuplicateTodo(existing, {
+      text: '将科创路演PPT初稿发到群里汇总',
+      deadline: '12月16日晚上9点',
+      dueDate: '2026-12-16',
+      source: 'Webhook 推送',
+      groupId: 'club'
+    })?.id,
+    'ppt-1'
+  );
 });

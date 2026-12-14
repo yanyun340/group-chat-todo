@@ -67,6 +67,7 @@ export function initGroups(ctx) {
     disarmDelete();
     // 切群前中止在途提取/识图流，防止 A 群流式结果串写进 B 群 rawChat
     ctx.ai?.cancelPending?.();
+    ctx.pipeline?.hide?.();
     ctx.changes?.hide?.();
     syncChatToActiveGroup(state, dom.chatEl);
     state.activeGroupId = nextId;
@@ -102,6 +103,8 @@ export function initGroups(ctx) {
     }
     disarmDelete();
     ctx.ai?.cancelPending?.();
+    ctx.pipeline?.hide?.();
+    ctx.changes?.hide?.();
     // 该群里的条目与撤销缓存条目均同步归入默认群，防止 6 秒内撤销产生幽灵孤儿条目
     const moveTs = Date.now();
     state.items.forEach((it) => {
@@ -171,6 +174,7 @@ export function initGroups(ctx) {
     }
     disarmDelete();
     ctx.ai?.cancelPending?.();
+    ctx.pipeline?.hide?.();
     ctx.changes?.hide?.();
     syncChatToActiveGroup(state, dom.chatEl);
     const now = Date.now();

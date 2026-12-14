@@ -7,6 +7,7 @@ import { createStorage } from './storage.js';
 import { generateDigest } from './digest.js';
 import { runExtractPipeline } from './agent.js';
 import { extractAll, normalize } from '../src/rules/extractor.js';
+import { findDuplicateTodo } from '../src/rules/changes.js';
 import { ensureDueDates, isValidDateKey } from '../src/rules/dates.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -195,21 +196,15 @@ async function execTool(name, args = {}, deps = {}) {
         now
       );
 
-      const existingKeys = new Set(
-        store.items
-          .filter((it) => (it.groupId || 'default') === targetGroupId)
-          .map((it) => normalize(it.text))
-      );
-
+      const pool = store.items.slice();
       added = [];
       mergedDupes = Number(extracted?.dupes) || 0;
       for (const it of incoming) {
-        const key = normalize(it.text);
-        if (existingKeys.has(key)) {
+        if (findDuplicateTodo(pool, it, { groupId: targetGroupId })) {
           mergedDupes++;
           continue;
         }
-        existingKeys.add(key);
+        pool.push(it);
         added.push(it);
       }
 

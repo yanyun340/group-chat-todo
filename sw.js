@@ -1,5 +1,5 @@
 // 话里有事 · 轻量 PWA Service Worker（零依赖 · 严格跳过 /api/ 与 SSE 流）
-const CACHE_NAME = 'hualiyoushi-shell-v18';
+const CACHE_NAME = 'hualiyoushi-shell-v24';
 const SHELL_ASSETS = [
   '/',
   '/index.html',

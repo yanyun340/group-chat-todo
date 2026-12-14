@@ -24,7 +24,7 @@ import { handleMcpRequest } from './mcp.js';
 import { runAssistantStream } from './assistant.js';
 import { validateAudioPayload, resolveASRProvider, transcribeAudio } from './asr.js';
 import { extractAll, normalize } from '../src/rules/extractor.js';
-import { detectChatChanges, filterRedundantExtractedItems } from '../src/rules/changes.js';
+import { detectChatChanges, filterRedundantExtractedItems, findDuplicateTodo } from '../src/rules/changes.js';
 import { ensureDueDates } from '../src/rules/dates.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1007,18 +1007,13 @@ export function createAppServer(options = {}) {
           ensureDueDates(extracted, now);
           extractedCount = extracted.length;
 
-          const known = new Set(
-            store.items.map((it) => (it.groupId || 'default') + '::' + normalize(it.text || ''))
-          );
           addedItems = [];
           skipped = 0;
           for (const it of extracted) {
-            const key = targetGroupId + '::' + normalize(it.text || '');
-            if (known.has(key)) {
+            if (findDuplicateTodo(store.items, it, { groupId: targetGroupId })) {
               skipped++;
               continue;
             }
-            known.add(key);
             store.items.push(it);
             addedItems.push(it);
           }

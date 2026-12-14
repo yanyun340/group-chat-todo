@@ -26,8 +26,217 @@ function extractTopicCore(text) {
     s = s.slice(0, tm.index) + ' ' + s.slice(tm.index + tm[0].length);
   }
   s = s.replace(STOP_PHRASES_RE, ' ');
-  s = normalize(s).replace(/^\d+[.、]?/, '');
+  s = normalize(s).replace(/^\d+[.、]?/, '').toLowerCase();
   return s;
+}
+
+function stripTimeExpressions(text) {
+  let s = String(text || '');
+  for (let i = 0; i < 4; i++) {
+    const tm = findTime(s);
+    if (!tm) break;
+    s = s.slice(0, tm.index) + ' ' + s.slice(tm.index + tm[0].length);
+  }
+  return s;
+}
+
+const CN_ORDINAL_RE = /第([一二三四五六七八九十百两\d]+)[章节次组轮批周课讲期]/g;
+const LETTER_GROUP_RE = /(?:^|[^A-Za-z])([A-Za-z])\s*(?:组|班|区|栋|楼|层|号|类|队)/g;
+const BRACKET_CONTENT_RE = /[（(]([^）)]{1,24})[）)]/g;
+const BRACKET_IGNORE_RE = /^(?:已改期|已延期|自动同步新日期|待确认|可选|选做|自愿|重要|紧急)$/;
+const GENERIC_CHANNEL_SOURCE_RE = /(?:webhook|mcp|推送|机器人|外部|系统|导入|同步)/i;
+
+function extractNonTimeNumbers(text) {
+  const stripped = stripTimeExpressions(text);
+  const matches = stripped.match(/\d+/g);
+  return matches ? Array.from(new Set(matches)) : [];
+}
+
+function setsHaveMutuallyExclusiveItems(arrA, arrB) {
+  if (!arrA.length || !arrB.length) return false;
+  const setB = new Set(arrB);
+  const setA = new Set(arrA);
+  const onlyA = arrA.some((x) => !setB.has(x));
+  const onlyB = arrB.some((x) => !setA.has(x));
+  return onlyA && onlyB;
+}
+
+function extractMatches(text, re) {
+  const out = [];
+  const s = String(text || '');
+  re.lastIndex = 0;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (m[1]) out.push(m[1].toUpperCase());
+  }
+  return Array.from(new Set(out));
+}
+
+function extractMeaningfulBrackets(text) {
+  const out = [];
+  const s = String(text || '');
+  BRACKET_CONTENT_RE.lastIndex = 0;
+  let m;
+  while ((m = BRACKET_CONTENT_RE.exec(s)) !== null) {
+    const inner = normalize(m[1]).toLowerCase();
+    if (inner && !BRACKET_IGNORE_RE.test(inner)) out.push(inner);
+  }
+  return out;
+}
+
+function identifiersConflict(textA, textB) {
+  // 1. 双向独有数字冲突（拦截「计科2401班第6章」vs「计科2401班第7章」、「A101第1组」vs「A101第2组」）
+  if (setsHaveMutuallyExclusiveItems(extractNonTimeNumbers(textA), extractNonTimeNumbers(textB))) {
+    return true;
+  }
+  // 2. 中文序号冲突（拦截「第六章」vs「第七章」、「第一次」vs「第二次」）
+  if (setsHaveMutuallyExclusiveItems(extractMatches(textA, CN_ORDINAL_RE), extractMatches(textB, CN_ORDINAL_RE))) {
+    return true;
+  }
+  // 3. 字母分组冲突（拦截「A组」vs「B组」）
+  if (setsHaveMutuallyExclusiveItems(extractMatches(textA, LETTER_GROUP_RE), extractMatches(textB, LETTER_GROUP_RE))) {
+    return true;
+  }
+  // 4. 双边括号备注互不包含（拦截「实验报告（高数）」vs「实验报告（大物）」）
+  const brA = extractMeaningfulBrackets(textA);
+  const brB = extractMeaningfulBrackets(textB);
+  if (brA.length && brB.length) {
+    const anyCompatible = brA.some((a) => brB.some((b) => a === b || a.includes(b) || b.includes(a)));
+    if (!anyCompatible) return true;
+  }
+  return false;
+}
+
+function extractDayPart(str) {
+  const s = String(str || '');
+  if (/上午|早上|早晨|清晨|早\d/.test(s)) return 'morning';
+  if (/中午|午间/.test(s)) return 'noon';
+  if (/下午|午后/.test(s)) return 'afternoon';
+  if (/晚上|今晚|明晚|傍晚|晚间|晚\d/.test(s)) return 'evening';
+  return '';
+}
+
+function extractClockMinutes(str) {
+  const s = String(str || '');
+  // 仅识别明确的「X点Y分 / X点半 / X:Y / X点」，避免把「9点 12月」「9点 302」中的后续无关数字误当分钟
+  const m = s.match(/(?:^|[^\d])(\d{1,2})\s*(?:(?:点|时)(?:(\d{1,2})分|(半))?|[:：](\d{1,2}))/);
+  if (!m) return null;
+  let hour = Number(m[1]);
+  const minStr = m[2] || m[4];
+  const min = m[3] === '半' ? 30 : (minStr ? Number(minStr) : 0);
+  if (hour > 24 || min > 59) return null;
+  const part = extractDayPart(s);
+  if ((part === 'afternoon' || part === 'evening') && hour >= 1 && hour <= 11) {
+    hour += 12;
+  }
+  return hour * 60 + min;
+}
+
+function deadlinesConflict(a, b) {
+  if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return true;
+  const timeTextA = `${a.deadline || ''} | ${a.text || ''}`;
+  const timeTextB = `${b.deadline || ''} | ${b.text || ''}`;
+  // 同日不同时段/时刻冲突（拦截「明天上午9点值班」vs「明天下午3点值班」）
+  const partA = extractDayPart(timeTextA);
+  const partB = extractDayPart(timeTextB);
+  if (partA && partB && partA !== partB) return true;
+  const clockA = extractClockMinutes(timeTextA);
+  const clockB = extractClockMinutes(timeTextB);
+  if (clockA !== null && clockB !== null && clockA !== clockB) return true;
+  if (a.dueDate && b.dueDate && a.dueDate === b.dueDate) return false;
+  if (a.deadline && b.deadline) {
+    const da = normalize(a.deadline).toLowerCase();
+    const db = normalize(b.deadline).toLowerCase();
+    if (da && db && da !== db && !da.includes(db) && !db.includes(da)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function computeDedupScore(coreA, coreB) {
+  if (!coreA || !coreB) return 0;
+  if (coreA === coreB) return 1;
+  if (coreA.length < 3 || coreB.length < 3) return 0;
+
+  const shortStr = coreA.length <= coreB.length ? coreA : coreB;
+  const longStr = coreA.length <= coreB.length ? coreB : coreA;
+  // 子串包含要求按较短方字数分层把关长度比：
+  // - 4~5 字短主题（如「毕业论文」）要求 ratio >= 0.72，防止误吞「毕业论文查重报告」；
+  // - >=6 字较具体主题（如「科创路演ppt初稿」）允许 ratio >= 0.55，兼容 AI 补写「发群里汇总」等动作后缀。
+  if (shortStr.length >= 4 && longStr.includes(shortStr)) {
+    const ratio = shortStr.length / longStr.length;
+    const minRatio = shortStr.length >= 6 ? 0.55 : 0.72;
+    if (ratio >= minRatio) {
+      return 0.75 + 0.25 * ratio;
+    }
+  }
+
+  const bgA = bigrams(coreA);
+  const bgB = bigrams(coreB);
+  if (!bgA.size || !bgB.size) return 0;
+  let inter = 0;
+  for (const g of bgA) {
+    if (bgB.has(g)) inter += 1;
+  }
+  if (inter === 0) return 0;
+  return (2 * inter) / (bgA.size + bgB.size);
+}
+
+/**
+ * 在同一群聊空间的既有待办中查找与 candidate 语义重复的条目（前后端共用唯一去重源）。
+ * 防止大模型每次重提取同一条群聊时因措辞微调（如「提交PPT初稿」vs「把PPT初稿发到群里汇总」）导致重复入库，
+ * 同时通过双向数字/中文序号/字母组别/括号备注、同日时段与严格长度比护栏避免误合并不同子任务。
+ */
+export function findDuplicateTodo(existingItems, candidate, opts = {}) {
+  if (!Array.isArray(existingItems) || !existingItems.length || !candidate || !candidate.text) {
+    return null;
+  }
+  const targetGroupId = opts.groupId || candidate.groupId || 'default';
+  const candNorm = normalize(candidate.text).toLowerCase();
+  if (!candNorm) return null;
+
+  const candCore = extractTopicCore(candidate.text);
+  const candEv = normalize(candidate.evidence || candidate.raw || '').toLowerCase();
+  const candSource = String(candidate.source || '').trim();
+  const candGenericSource = !candSource || GENERIC_CHANNEL_SOURCE_RE.test(candSource);
+
+  for (const it of existingItems) {
+    if (!it || !it.text) continue;
+    if ((it.groupId || 'default') !== targetGroupId) continue;
+
+    // 1. 归一化文本完全一致
+    const itNorm = normalize(it.text).toLowerCase();
+    if (itNorm === candNorm) return it;
+
+    // 强区分标识冲突护栏（双向数字差集、中文序号、字母组别、双边括号备注）
+    if (identifiersConflict(it.text, candidate.text)) continue;
+
+    const itCore = extractTopicCore(it.text);
+    const dedupScore = computeDedupScore(itCore, candCore);
+
+    // 2. 同群同一句群聊原文证据 + 高重合核心事项（不误合长通知拆出的不同子任务）
+    const itEv = normalize(it.evidence || it.raw || '').toLowerCase();
+    if (candEv.length >= 6 && itEv.length >= 6) {
+      const sameEvidence = candEv === itEv
+        || (candEv.length >= 8 && itEv.includes(candEv))
+        || (itEv.length >= 8 && candEv.includes(itEv));
+      if (sameEvidence && dedupScore >= 0.65 && !deadlinesConflict(it, candidate)) {
+        return it;
+      }
+    }
+
+    // 3. 同群核心主题高重合（≥4 字防短词误杀）+ 截止时间/时段不冲突 + 真实发言人不互斥
+    if (candCore.length >= 4 && itCore.length >= 4 && dedupScore >= 0.72) {
+      if (deadlinesConflict(it, candidate)) continue;
+      const itSource = String(it.source || '').trim();
+      const itGenericSource = !itSource || GENERIC_CHANNEL_SOURCE_RE.test(itSource);
+      if (!candGenericSource && !itGenericSource && candSource !== itSource) continue;
+      return it;
+    }
+  }
+
+  return null;
 }
 
 function bigrams(str) {

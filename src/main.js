@@ -1,9 +1,9 @@
 // 话里有事 v2 前端入口：模块化装配与生命周期启动
 import { SAMPLE_CHAT } from './rules/constants.js';
 import { buildMultiGroupDemoPack } from './rules/demo-pack.js';
-import { ensureDueDates, isValidDateKey } from './rules/dates.js';
+import { ensureDueDates, isValidDateKey, keyToDate } from './rules/dates.js';
 import { extractAll, normalize } from './rules/extractor.js';
-import { detectChatChanges, filterRedundantExtractedItems } from './rules/changes.js';
+import { detectChatChanges, filterRedundantExtractedItems, findDuplicateTodo } from './rules/changes.js';
 import { freshItemId } from './rules/normalizer.js';
 import {
   createAppState,
@@ -168,6 +168,8 @@ const dom = {
   groupCancelBtn: document.getElementById('group-cancel'),
   groupConfirmBtn: document.getElementById('group-confirm'),
   pipelineEl: document.getElementById('pipeline'),
+  pipelineStatusEl: document.getElementById('pipeline-status'),
+  pipelineCountEl: document.getElementById('pipeline-count'),
   pipelineModelEl: document.getElementById('pipeline-model'),
   pipelineQuotaEl: document.getElementById('pipeline-quota'),
   pipelineCloseBtn: document.getElementById('pipeline-close'),
@@ -178,6 +180,11 @@ const dom = {
   pipelineThoughtBodyEl: document.getElementById('pipeline-thought-body'),
   pipelineHallucinationEl: document.getElementById('pipeline-hallucination'),
   pipelineFallbackEl: document.getElementById('pipeline-fallback'),
+  pipelineStreamEl: document.getElementById('pipeline-stream'),
+  pipelineStreamSubEl: document.getElementById('pipeline-stream-sub'),
+  pipelineStreamCloseBtn: document.getElementById('pipeline-stream-close'),
+  pipelineStreamListEl: document.getElementById('pipeline-stream-list'),
+  pipelineStreamMoreEl: document.getElementById('pipeline-stream-more'),
   changesEl: document.getElementById('changes'),
   changesListEl: document.getElementById('changes-list'),
   changesCountEl: document.getElementById('changes-count'),
@@ -332,10 +339,41 @@ impl.focusItem = function focusItem(id) {
     state.filter = targetFilter;
     setActiveTab();
   }
-  if (state.view === 'calendar') ctx.setView('list', { instant: true });
+  if (state.view === 'calendar') {
+    if (item.done && !state.calShowDone) {
+      state.calShowDone = true;
+      if (dom.calShowDoneEl) dom.calShowDoneEl.checked = true;
+    }
+    const dueDate = item.dueDate && isValidDateKey(item.dueDate) ? item.dueDate : '';
+    if (dueDate) {
+      const d = keyToDate(dueDate);
+      if (d) {
+        state.calYear = d.getFullYear();
+        state.calMonth = d.getMonth();
+        state.calSelected = dueDate;
+      }
+    }
+    ctx.renderSummary();
+    ctx.selectItem(id);
+    // 仅桌面宽屏滚动定位到日历条目；移动端（≤900px）交由 selectItem -> revealSide() 滚向解析区
+    if (window.innerWidth > 900) {
+      const escapedId = CSS.escape(String(id));
+      const calRow = (dueDate
+        ? dom.calDayListEl?.querySelector(`.cal-item[data-id="${escapedId}"]`)
+        : dom.calUnschListEl?.querySelector(`.cal-item[data-id="${escapedId}"]`))
+        || (dueDate ? dom.calGridEl?.querySelector(`.cal__day[data-date="${CSS.escape(dueDate)}"]`) : null)
+        || dom.calendarEl;
+      const reduced = Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+      calRow?.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'center' });
+    }
+    return;
+  }
+  ctx.renderSummary();
   ctx.selectItem(id);
-  const row = dom.listEl?.querySelector(`.item[data-id="${CSS.escape(String(id))}"]`);
-  row?.scrollIntoView?.({ block: 'nearest' });
+  if (window.innerWidth > 900) {
+    const row = dom.listEl?.querySelector(`.item[data-id="${CSS.escape(String(id))}"]`);
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }
 };
 
 impl.renderAll = function renderAll() {
@@ -358,28 +396,22 @@ impl.applyExtractResult = function applyExtractResult(list, opts = {}) {
   const fresh = list || [];
   const now = Date.now();
   const targetGroupId = getTargetGroupId(state);
-
-  const known = new Map();
-  state.items.forEach((it) => {
-    const key = (it.groupId || 'default') + '::' + normalize(it.text || '');
-    if (!known.has(key)) known.set(key, it);
-  });
+  ensureDueDates(fresh, now);
 
   let added = 0;
   let upgraded = 0;
   fresh.forEach((it) => {
     it.groupId = it.groupId || targetGroupId;
-    const key = it.groupId + '::' + normalize(it.text || '');
-    const old = known.get(key);
+    const old = findDuplicateTodo(state.items, it, { groupId: it.groupId });
     if (old) {
       if (old.state === 'confirm' && !old.done && it.state === 'todo') {
         old.state = 'todo';
+        old.updatedAt = now;
         old.reasons = (old.reasons || []).concat('重新提取时判定为待办');
         upgraded++;
       }
       return;
     }
-    known.set(key, it);
     it.importedAt = now;
     state.items.push(it);
     added++;
@@ -434,29 +466,28 @@ impl.appendStreamItem = function appendStreamItem(item) {
   if (!item || !item.text) return { added: 0, upgraded: 0, skipped: 0 };
   const now = Date.now();
   const targetGroupId = item.groupId || getTargetGroupId(state);
-  const key = targetGroupId + '::' + normalize(item.text);
+  item.groupId = targetGroupId;
+  ensureDueDates([item], now);
 
-  const old = state.items.find(
-    (it) => ((it.groupId || 'default') + '::' + normalize(it.text || '')) === key
-  );
+  const old = findDuplicateTodo(state.items, item, { groupId: targetGroupId });
   if (old) {
     if (old.state === 'confirm' && !old.done && item.state === 'todo') {
       old.state = 'todo';
+      old.updatedAt = now;
       old.reasons = (old.reasons || []).concat('重新提取时判定为待办');
+      ctx.renderGroups();
       ctx.renderAll();
-      return { added: 0, upgraded: 1, skipped: 0 };
+      return { added: 0, upgraded: 1, skipped: 0, id: old.id };
     }
-    return { added: 0, upgraded: 0, skipped: 1 };
+    return { added: 0, upgraded: 0, skipped: 1, id: old.id };
   }
 
-  item.groupId = targetGroupId;
   item.importedAt = now;
   state.items.push(item);
   state.importedAt = now;
   const openScoped = scopedItems(state).filter((i) => !i.done);
   const hasOpenTodo = openScoped.some((i) => i.state === 'todo');
   state.filter = (item.state === 'confirm' && !hasOpenTodo) ? 'confirm' : 'todo';
-  ensureDueDates([item], now);
   ctx.renderGroups();
   ctx.renderAll();
   setActiveTab();
@@ -466,7 +497,7 @@ impl.appendStreamItem = function appendStreamItem(item) {
     row.classList.add('item--stream-in');
     window.setTimeout(() => row.classList.remove('item--stream-in'), 260);
   }
-  return { added: 1, upgraded: 0, skipped: 0 };
+  return { added: 1, upgraded: 0, skipped: 0, id: item.id };
 };
 
 const aiCtrl = initAI(ctx);
@@ -695,6 +726,7 @@ initIntro();
 function loadMultiGroupDemoPack() {
   if (state.selectMode) ctx.exitSelectMode();
   aiCtrl.cancelPending();
+  pipelineCtrl.hide();
   changesCtrl.hide();
   ctx.hideUndo();
   const pack = buildMultiGroupDemoPack(Date.now());

@@ -332,13 +332,14 @@ export function initAI(ctx) {
       }));
     const streamAddedIds = [];
     const rollbackStreamItems = () => {
-      if (!streamAddedIds.length) return;
-      const dropSet = new Set(streamAddedIds.splice(0, streamAddedIds.length));
-      state.items = state.items.filter((it) => !dropSet.has(it.id));
+      pipeline?.resetStream?.();
       received = 0;
       added = 0;
       upgraded = 0;
       skipped = 0;
+      if (!streamAddedIds.length) return;
+      const dropSet = new Set(streamAddedIds.splice(0, streamAddedIds.length));
+      state.items = state.items.filter((it) => !dropSet.has(it.id));
       ctx.renderGroups?.();
       ctx.renderAll?.();
     };
@@ -395,6 +396,11 @@ export function initAI(ctx) {
           added += r.added;
           upgraded += r.upgraded;
           skipped += r.skipped;
+          const itemStatus = r.added > 0 ? 'added' : (r.upgraded > 0 ? 'upgraded' : 'duplicate');
+          pipeline?.onItem?.(
+            r.id && r.id !== itemWithGroup.id ? { ...itemWithGroup, id: r.id } : itemWithGroup,
+            { status: itemStatus }
+          );
         } else if (event === 'done') {
           if (data?.usedModel) usedModel = data.usedModel;
           if (typeof data?.dropped === 'number') dropped = data.dropped;
@@ -612,13 +618,14 @@ export function initAI(ctx) {
     let lineOffset = 0;
     const streamAddedIds = [];
     const rollbackStreamItems = () => {
-      if (!streamAddedIds.length) return;
-      const dropSet = new Set(streamAddedIds.splice(0, streamAddedIds.length));
-      state.items = state.items.filter((it) => !dropSet.has(it.id));
+      pipeline?.resetStream?.();
       received = 0;
       added = 0;
       upgraded = 0;
       skipped = 0;
+      if (!streamAddedIds.length) return;
+      const dropSet = new Set(streamAddedIds.splice(0, streamAddedIds.length));
+      state.items = state.items.filter((it) => !dropSet.has(it.id));
       ctx.renderGroups?.();
       ctx.renderAll?.();
     };
@@ -711,6 +718,11 @@ export function initAI(ctx) {
           added += r.added;
           upgraded += r.upgraded;
           skipped += r.skipped;
+          const itemStatus = r.added > 0 ? 'added' : (r.upgraded > 0 ? 'upgraded' : 'duplicate');
+          pipeline?.onItem?.(
+            r.id && r.id !== item.id ? { ...item, id: r.id } : item,
+            { status: itemStatus }
+          );
         } else if (event === 'done') {
           if (data?.usedModel) usedModel = data.usedModel;
           if (typeof data?.dropped === 'number') dropped = data.dropped;
