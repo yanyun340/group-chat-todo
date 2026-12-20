@@ -52,6 +52,16 @@ INCLUDE_DIRS = [
     "docs",
 ]
 
+README_IMAGES = [
+    "submission/images/v2-01-pipeline.png",
+    "submission/images/v2-02-vision.png",
+    "submission/images/v2-03-calendar.png",
+    "submission/images/v2-04-digest.png",
+    "submission/images/v2-06-eval.png",
+    "submission/images/v2-07-kraft.png",
+    "submission/images/v2-10-action-agent.png",
+]
+
 PDF = ROOT / "submission" / "话里有事-作品介绍文档.pdf"
 SKIP_NAMES = {".env", ".DS_Store", "Thumbs.db"}
 SKIP_DIR_NAMES = {"__pycache__", ".git", "node_modules", "_preview", "data", ".vscode"}
@@ -93,6 +103,9 @@ def collect_files():
             if any(part in SKIP_DIR_NAMES for part in p.relative_to(ROOT).parts):
                 continue
             add(p, str(p.relative_to(ROOT)))
+
+    for rel in README_IMAGES:
+        add(ROOT / rel, rel)
 
     add(PDF, PDF.name)
     return entries

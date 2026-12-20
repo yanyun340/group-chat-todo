@@ -25,6 +25,43 @@
 
 ---
 
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="submission/images/v2-01-pipeline.png" alt="三步 SSE 流式提取与原文证据解析" />
+      <br /><sub><b>三步 SSE 流式提取与解析面板</b>：规则预筛 → 思考流 → 逐字原文校验</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="submission/images/v2-02-vision.png" alt="多模态群聊截图 Vision 识图" />
+      <br /><sub><b>多模态截图 Vision 识图</b>：<code>Ctrl+V</code> 粘贴识图并自动回填原文</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="submission/images/v2-03-calendar.png" alt="墨夜主题月历扎堆冲突预警" />
+      <br /><sub><b>墨夜主题 · 月历冲突预警</b>：单日 ≥3 条红框高亮与 <code>✦ 助手错峰</code></sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="submission/images/v2-10-action-agent.png" alt="可控语音日程 Action Agent 错峰改期卡片" />
+      <br /><sub><b>可控日程 Action Agent</b>：生成可微调日期的错峰确认卡，确认后解除冲突</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="submission/images/v2-07-kraft.png" alt="牛皮纸主题、Canvas 试例图与快捷筛选" />
+      <br /><sub><b>牛皮纸主题 · 试例图与多群筛选</b>：现场合成微信示例图、搜索与统计筛选</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="submission/images/v2-04-digest.png" alt="Markdown 行动简报与 .ics 导出" />
+      <br /><sub><b>Markdown 行动简报与 <code>.ics</code> 导出</b>：按紧急度/冲突分组，一键复制转发</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 十分钟极速复现指南
 
 **零构建、零 `npm install`、零外部数据库**。只需本机装有 Node.js `>=18`（推荐 Node 20/22），不配 API Key 也能完整跑完离线功能、46 样本基准评测与 124 项自动化测试。
@@ -74,6 +111,10 @@ npm start
 5. **46 样本 11 场景量化评测（可复现口径）**：在页面底部点「**46 样本基准评测**」或运行 `npm run eval:benchmark`。
    - **评测条件**：样本集 `eval/benchmark.json`（46 条纯合成标注样本，11 类场景含防提示词注入对抗与口语隐含语义）、模型 `deepseek-flash`、提示词版本 `AI_PROMPT_VERSION = '5'`、全量模式（自有 Key 全量 46 条；服务端免费体验按方案 A 抽样控额）。
    - **真实实测结果**：**本地规则引擎**在 10 类显式通知上 `40/40 (100%)`、防注入 `100%`、平均耗时 `0.2 ms`，整体 **F1 = 93.0%（41/46，口语隐含类 1/6）**；**三步 AI 管线**攻克口语隐含语义与跨行指代盲区，实测 **Precision 100.0% / Recall 100.0% / F1 100.0% / 严格全对 45/46 / 截止命中 97.1% / 状态准确 100.0% / 防注入 100.0%**（唯一未全对的 1 条为口语时间边界歧义样本，评测明细展开可见，不隐藏失败案例）。
+
+<p align="center">
+  <img src="submission/images/v2-06-eval.png" alt="46 样本 11 场景规则 vs AI 管线实测对比" width="820" />
+</p>
 
 ### 7:00 – 9:00｜Cursor / Claude Desktop 3 行接入 MCP Server
 
