@@ -1,5 +1,6 @@
 // 群聊通知「延期 / 改期 / 取消」状态演化关联检测（前后端共用，纯 ESM，零外部依赖）
-import { resolveDeadline } from './dates.js';
+import { PAST_COMPLETED_RE } from './constants.js';
+import { cnNum, resolveDeadline } from './dates.js';
 import {
   findTime,
   looksLikePromptInjection,
@@ -9,12 +10,45 @@ import {
   splitSegments
 } from './extractor.js';
 
-const CANCEL_CHANGE_RE = /(?:取消了?|作废|暂停|不用交了?|不必交|免交|无需再交|不用填了?|不用参加了?|改线上不用交纸质版)/;
+const CANCEL_CHANGE_RE = /(?:取消了?|作废|暂停|停办|撤回|撤销|不用交了?|不必交|免交|无需再交|不用填了?|不用参加了?|不用去(?:了|操场)?|不测了|不开了|不交了|不填了|不考了|不去了|不办了|改线上不用交纸质版)/;
 const CANCEL_NEGATE_RE = /(?:未取消|没有取消|没取消|不取消|照常|正常进行)/;
-const RESCHEDULE_CHANGE_RE = /(?:延期|推迟|延后|顺延|改期|改为|改到|改在|调整到|调整为|提前到|提前至|延至|推至)/;
+const RESCHEDULE_CHANGE_RE = /(?:延期|推迟|延后|顺延|改期|改为|改到|改在|调整到|调整为|提前到|提前至|延至|延到|推至|推到|挪到|挪至|放到|换到|换至|调到|调至|宽限到|宽限至|放宽到|放宽至)/;
 
-// 清洗停用词与套话，仅保留代表具体事项的核心实词以计算主题相似度
-const STOP_PHRASES_RE = /(?:大家|各位同学|各位|同学们|全体成员|@全体成员|@所有人|@我|通知|紧急通知|温馨提示|补充通知|最新通知|原定|原来|原本|现在|目前|由于|因为|因下雨|因雨|因天气|因故|临时|不好意思|麻烦|请大家|记得|别忘|别忘了|一定|务必|一下|一下哈|谢谢|收到|好的|已经|已|延期|推迟|延后|顺延|改期|改为|改到|改在|调整到|调整为|提前到|提前至|延至|推至|取消了?|作废|暂停|不用交了?|不必交|免交|无需再交|不用填了?|不用参加了?|之前|以前|前|截止|提交|上交|交一下|交|参加|完成|填写|填报|报名|安排|举行|召开|进行|到|在|于|的|了|吧|哈|呀|哦|啊|请|把|将|被|都|也|就|再|另行通知|具体时间)/g;
+// 校园高频全称 -> 简称规范映射（仅用于核心主题比对，不改动展示原文）
+const CAMPUS_ALIASES = [
+  ['综合测评', '综测'],
+  ['大学物理', '大物'],
+  ['高等数学', '高数'],
+  ['数据结构', '数构'],
+  ['体质测试', '体测'],
+  ['心理普查', '心普'],
+  ['计算机网络', '计网'],
+  ['操作系统', '操统'],
+  ['线性代数', '线代'],
+  ['概率论', '概率']
+];
+
+// 清洗停用词、套话与纯提交渠道/方式修饰词，仅保留代表具体事项的核心实词
+const STOP_PHRASES_RE = /(?:大家|各位同学|各位|同学们|全体成员|@全体成员|@所有人|@我|通知|紧急通知|温馨提示|补充通知|最新通知|原定|原来|原本|现在|目前|由于|因为|因下雨|因雨|因天气|因故|临时|不好意思|麻烦|请大家|记得|别忘|别忘了|一定|务必|一下|一下哈|谢谢|收到|好的|已经|已|延期|推迟|延后|顺延|改期|改为|改到|改在|调整到|调整为|提前到|提前至|延至|延到|推至|推到|挪到|挪至|放到|换到|换至|调到|调至|宽限到|宽限至|放宽到|放宽至|取消了?|作废|暂停|停办|撤回|撤销|不用交了?|不必交|免交|无需再交|不用填了?|不用参加了?|不用去|不测了|不开了|不交了|不填了|不考了|不去了|不办了|拍照上传|上传|发到群里|发在群里|发群里|发给我|发我|发一下|发送|交到|交一下|提交|上交|交|带进|带到|带去|纸质版|电子版|学习通|雨课堂|超星|智慧树|微信群|班群|群里|评测平台|学工系统|教务系统|汇总|核对|签字|确认|补填|参加|完成|填写|填报|报名|安排|举行|召开|进行|之前|以前|前|截止|到|在|于|的|了|吧|哈|呀|哦|啊|请|把|将|被|都|也|就|再|并|及|以及|另行通知|具体时间)/g;
+
+const CN_ORDINAL_FULL_RE = /第([一二三四五六七八九十百两]+)([章节次组轮批周课讲期])/g;
+const PERSONAL_REQUEST_RE = /(?:帮我|帮一下|借我|找我|发我|发给我|给我带|代拿|代取)/;
+const PAST_DATE_WORD_RE = /(?:昨天|昨日|昨晚|前天|大前天|上周|上星期|上礼拜|上个月|上月)/;
+
+function normalizeCnOrdinals(text) {
+  return String(text || '').replace(CN_ORDINAL_FULL_RE, (full, numStr, unit) => {
+    const n = cnNum(numStr);
+    return n == null ? full : `第${n}${unit}`;
+  });
+}
+
+function normalizeCampusAliases(text) {
+  let s = String(text || '');
+  for (const [full, abbr] of CAMPUS_ALIASES) {
+    if (s.includes(full)) s = s.split(full).join(abbr);
+  }
+  return s;
+}
 
 function extractTopicCore(text) {
   let s = String(text || '');
@@ -25,6 +59,8 @@ function extractTopicCore(text) {
     if (!tm) break;
     s = s.slice(0, tm.index) + ' ' + s.slice(tm.index + tm[0].length);
   }
+  s = normalizeCnOrdinals(s);
+  s = normalizeCampusAliases(s);
   s = s.replace(STOP_PHRASES_RE, ' ');
   s = normalize(s).replace(/^\d+[.、]?/, '').toLowerCase();
   return s;
@@ -47,7 +83,7 @@ const BRACKET_IGNORE_RE = /^(?:已改期|已延期|自动同步新日期|待确�
 const GENERIC_CHANNEL_SOURCE_RE = /(?:webhook|mcp|推送|机器人|外部|系统|导入|同步)/i;
 
 function extractNonTimeNumbers(text) {
-  const stripped = stripTimeExpressions(text);
+  const stripped = normalizeCnOrdinals(stripTimeExpressions(text));
   const matches = stripped.match(/\d+/g);
   return matches ? Array.from(new Set(matches)) : [];
 }
@@ -85,21 +121,23 @@ function extractMeaningfulBrackets(text) {
 }
 
 function identifiersConflict(textA, textB) {
-  // 1. 双向独有数字冲突（拦截「计科2401班第6章」vs「计科2401班第7章」、「A101第1组」vs「A101第2组」）
-  if (setsHaveMutuallyExclusiveItems(extractNonTimeNumbers(textA), extractNonTimeNumbers(textB))) {
+  const normA = normalizeCnOrdinals(textA);
+  const normB = normalizeCnOrdinals(textB);
+  // 1. 双向独有数字冲突（含已归一的中文序号，拦截「计科2401班第6章」vs「计科2401班第7章」、「第三章」vs「第4章」）
+  if (setsHaveMutuallyExclusiveItems(extractNonTimeNumbers(normA), extractNonTimeNumbers(normB))) {
     return true;
   }
-  // 2. 中文序号冲突（拦截「第六章」vs「第七章」、「第一次」vs「第二次」）
-  if (setsHaveMutuallyExclusiveItems(extractMatches(textA, CN_ORDINAL_RE), extractMatches(textB, CN_ORDINAL_RE))) {
+  // 2. 未被归一的残余中文序号冲突（兜底百位/特殊中文序号）
+  if (setsHaveMutuallyExclusiveItems(extractMatches(normA, CN_ORDINAL_RE), extractMatches(normB, CN_ORDINAL_RE))) {
     return true;
   }
   // 3. 字母分组冲突（拦截「A组」vs「B组」）
-  if (setsHaveMutuallyExclusiveItems(extractMatches(textA, LETTER_GROUP_RE), extractMatches(textB, LETTER_GROUP_RE))) {
+  if (setsHaveMutuallyExclusiveItems(extractMatches(normA, LETTER_GROUP_RE), extractMatches(normB, LETTER_GROUP_RE))) {
     return true;
   }
   // 4. 双边括号备注互不包含（拦截「实验报告（高数）」vs「实验报告（大物）」）
-  const brA = extractMeaningfulBrackets(textA);
-  const brB = extractMeaningfulBrackets(textB);
+  const brA = extractMeaningfulBrackets(normA);
+  const brB = extractMeaningfulBrackets(normB);
   if (brA.length && brB.length) {
     const anyCompatible = brA.some((a) => brB.some((b) => a === b || a.includes(b) || b.includes(a)));
     if (!anyCompatible) return true;
@@ -132,8 +170,10 @@ function extractClockMinutes(str) {
   return hour * 60 + min;
 }
 
-function deadlinesConflict(a, b) {
-  if (a.dueDate && b.dueDate && a.dueDate !== b.dueDate) return true;
+function deadlinesConflict(a, b, now = Date.now()) {
+  const dueA = a.dueDate || (a.deadline ? (resolveDeadline(a.deadline, now)?.date || null) : null);
+  const dueB = b.dueDate || (b.deadline ? (resolveDeadline(b.deadline, now)?.date || null) : null);
+  if (dueA && dueB && dueA !== dueB) return true;
   const timeTextA = `${a.deadline || ''} | ${a.text || ''}`;
   const timeTextB = `${b.deadline || ''} | ${b.text || ''}`;
   // 同日不同时段/时刻冲突（拦截「明天上午9点值班」vs「明天下午3点值班」）
@@ -143,7 +183,7 @@ function deadlinesConflict(a, b) {
   const clockA = extractClockMinutes(timeTextA);
   const clockB = extractClockMinutes(timeTextB);
   if (clockA !== null && clockB !== null && clockA !== clockB) return true;
-  if (a.dueDate && b.dueDate && a.dueDate === b.dueDate) return false;
+  if (dueA && dueB && dueA === dueB) return false;
   if (a.deadline && b.deadline) {
     const da = normalize(a.deadline).toLowerCase();
     const db = normalize(b.deadline).toLowerCase();
@@ -154,6 +194,21 @@ function deadlinesConflict(a, b) {
   return false;
 }
 
+function computeCharBagOverlap(a, b) {
+  if (!a || !b) return 0;
+  const cnt = new Map();
+  for (const ch of a) cnt.set(ch, (cnt.get(ch) || 0) + 1);
+  let inter = 0;
+  for (const ch of b) {
+    const left = cnt.get(ch) || 0;
+    if (left > 0) {
+      inter += 1;
+      cnt.set(ch, left - 1);
+    }
+  }
+  return (2 * inter) / (a.length + b.length);
+}
+
 function computeDedupScore(coreA, coreB) {
   if (!coreA || !coreB) return 0;
   if (coreA === coreB) return 1;
@@ -161,11 +216,18 @@ function computeDedupScore(coreA, coreB) {
 
   const shortStr = coreA.length <= coreB.length ? coreA : coreB;
   const longStr = coreA.length <= coreB.length ? coreB : coreA;
-  // 子串包含要求按较短方字数分层把关长度比：
+  const ratio = shortStr.length / longStr.length;
+
+  // 1. 中文定语省略（后缀中心词完全一致，如「运动会接力名单」vs「接力名单」）：
+  // 仅针对 endsWith 放宽到 ratio >= 0.50，绝不放宽前缀扩展（防止「毕业论文」误吞「毕业论文查重报告」）。
+  if (shortStr.length >= 4 && longStr.endsWith(shortStr) && ratio >= 0.5) {
+    return 0.78 + 0.22 * ratio;
+  }
+
+  // 2. 其他子串包含按较短方字数分层把关长度比：
   // - 4~5 字短主题（如「毕业论文」）要求 ratio >= 0.72，防止误吞「毕业论文查重报告」；
   // - >=6 字较具体主题（如「科创路演ppt初稿」）允许 ratio >= 0.55，兼容 AI 补写「发群里汇总」等动作后缀。
   if (shortStr.length >= 4 && longStr.includes(shortStr)) {
-    const ratio = shortStr.length / longStr.length;
     const minRatio = shortStr.length >= 6 ? 0.55 : 0.72;
     if (ratio >= minRatio) {
       return 0.75 + 0.25 * ratio;
@@ -174,13 +236,45 @@ function computeDedupScore(coreA, coreB) {
 
   const bgA = bigrams(coreA);
   const bgB = bigrams(coreB);
-  if (!bgA.size || !bgB.size) return 0;
-  let inter = 0;
-  for (const g of bgA) {
-    if (bgB.has(g)) inter += 1;
+  let dice = 0;
+  if (bgA.size && bgB.size) {
+    let inter = 0;
+    for (const g of bgA) {
+      if (bgB.has(g)) inter += 1;
+    }
+    if (inter > 0) dice = (2 * inter) / (bgA.size + bgB.size);
   }
-  if (inter === 0) return 0;
-  return (2 * inter) / (bgA.size + bgB.size);
+
+  // 3. 中文语序倒装/主谓重排（如「高数作业第3章」vs「高数第3章作业」）：
+  // 要求字数均 >= 5、长度相近、单字频次交集 >= 0.85 且含至少 2 字连续公共子串。
+  if (shortStr.length >= 5 && ratio >= 0.75) {
+    const bagOverlap = computeCharBagOverlap(coreA, coreB);
+    if (bagOverlap >= 0.85 && longestCommonSubstringLen(coreA, coreB) >= 2) {
+      return Math.max(dice, 0.82);
+    }
+  }
+
+  return dice;
+}
+
+function isPersonalRequestItem(item) {
+  if (!item) return false;
+  if (item.type === 'request') return true;
+  return PERSONAL_REQUEST_RE.test(String(item.text || '') + ' ' + String(item.evidence || ''));
+}
+
+function speakersCompatibleForDedup(it, candidate, dedupScore, shortCoreLen) {
+  const itSource = String(it.source || '').trim();
+  const candSource = String(candidate.source || '').trim();
+  const itGeneric = !itSource || GENERIC_CHANNEL_SOURCE_RE.test(itSource);
+  const candGeneric = !candSource || GENERIC_CHANNEL_SOURCE_RE.test(candSource);
+  if (itGeneric || candGeneric || itSource === candSource) return true;
+  // 同一人昵称变体（如「班长」vs「班长-张三」）
+  if (itSource.includes(candSource) || candSource.includes(itSource)) return true;
+  // 个人化请求（如张三 vs 李四各自请求代拿快递）不可跨人合并
+  if (isPersonalRequestItem(it) || isPersonalRequestItem(candidate)) return false;
+  // 公共任务不同班委/干事二次提醒（同群、无时间与编号冲突、核心事项高重合）允许去重
+  return shortCoreLen >= 4 && dedupScore >= 0.78;
 }
 
 /**
@@ -193,21 +287,23 @@ export function findDuplicateTodo(existingItems, candidate, opts = {}) {
     return null;
   }
   const targetGroupId = opts.groupId || candidate.groupId || 'default';
+  const now = opts.now == null ? Date.now() : opts.now;
   const candNorm = normalize(candidate.text).toLowerCase();
   if (!candNorm) return null;
 
   const candCore = extractTopicCore(candidate.text);
   const candEv = normalize(candidate.evidence || candidate.raw || '').toLowerCase();
-  const candSource = String(candidate.source || '').trim();
-  const candGenericSource = !candSource || GENERIC_CHANNEL_SOURCE_RE.test(candSource);
 
   for (const it of existingItems) {
     if (!it || !it.text) continue;
     if ((it.groupId || 'default') !== targetGroupId) continue;
 
-    // 1. 归一化文本完全一致
+    // 1. 归一化文本完全一致（仍需日期/时段不冲突，且个人化请求不可跨不同发言人误合并）
     const itNorm = normalize(it.text).toLowerCase();
-    if (itNorm === candNorm) return it;
+    if (itNorm === candNorm && !deadlinesConflict(it, candidate, now)) {
+      if (!isPersonalRequestItem(it) && !isPersonalRequestItem(candidate)) return it;
+      if (speakersCompatibleForDedup(it, candidate, 1, candCore.length)) return it;
+    }
 
     // 强区分标识冲突护栏（双向数字差集、中文序号、字母组别、双边括号备注）
     if (identifiersConflict(it.text, candidate.text)) continue;
@@ -221,17 +317,16 @@ export function findDuplicateTodo(existingItems, candidate, opts = {}) {
       const sameEvidence = candEv === itEv
         || (candEv.length >= 8 && itEv.includes(candEv))
         || (itEv.length >= 8 && candEv.includes(itEv));
-      if (sameEvidence && dedupScore >= 0.65 && !deadlinesConflict(it, candidate)) {
+      if (sameEvidence && dedupScore >= 0.65 && !deadlinesConflict(it, candidate, now)) {
         return it;
       }
     }
 
-    // 3. 同群核心主题高重合（≥4 字防短词误杀）+ 截止时间/时段不冲突 + 真实发言人不互斥
-    if (candCore.length >= 4 && itCore.length >= 4 && dedupScore >= 0.72) {
-      if (deadlinesConflict(it, candidate)) continue;
-      const itSource = String(it.source || '').trim();
-      const itGenericSource = !itSource || GENERIC_CHANNEL_SOURCE_RE.test(itSource);
-      if (!candGenericSource && !itGenericSource && candSource !== itSource) continue;
+    // 3. 同群核心主题高重合（≥4 字防短词误杀）+ 截止时间/时段不冲突 + 发言人兼容
+    const shortCoreLen = Math.min(candCore.length, itCore.length);
+    if (shortCoreLen >= 4 && dedupScore >= 0.72) {
+      if (deadlinesConflict(it, candidate, now)) continue;
+      if (!speakersCompatibleForDedup(it, candidate, dedupScore, shortCoreLen)) continue;
       return it;
     }
   }
@@ -300,7 +395,7 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
 
   const candidates = existingItems
     .filter((it) => {
-      if (!it || !it.id || it.done || !it.text) return false;
+      if (!it || !it.id || it.done || it.cancelled || !it.text) return false;
       if (groupId && groupId !== 'all' && (it.groupId || 'default') !== groupId) return false;
       return true;
     })
@@ -316,6 +411,7 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
   let pendingSpeaker = '';
   const proposals = [];
   const seenTargets = new Set();
+  const implicitQueue = [];
 
   for (let n = 0; n < lines.length; n++) {
     const rawLine = lines[n].trim();
@@ -342,7 +438,12 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
 
       const isCancel = CANCEL_CHANGE_RE.test(seg) && !CANCEL_NEGATE_RE.test(seg);
       const isReschedule = !isCancel && RESCHEDULE_CHANGE_RE.test(seg);
-      if (!isCancel && !isReschedule) continue;
+      if (!isCancel && !isReschedule) {
+        if (!CANCEL_NEGATE_RE.test(seg)) {
+          implicitQueue.push({ seg, rawLine, lineNo: n + 1, speaker });
+        }
+        continue;
+      }
 
       let newDeadline = null;
       let newDueDate = null;
@@ -415,6 +516,70 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
     }
   }
 
+  // Pass 2：隐式换日检测（无显式「延期/改到」词，但同群高重合具体事项直接发了新日期）
+  // 严格护栏：双方核心词均 >= 4 字（排除打球/开会/值班等泛周期活动）、无编号/章节/组别冲突、日期明确变化且高重合，
+  // 且跳过过去已完成汇报、昨天/上周等过去时间词，以及不同发言人的个人化请求。
+  for (const entry of implicitQueue) {
+    if (proposals.length >= 8) break;
+    const { seg, rawLine, lineNo, speaker } = entry;
+    if (/(?:另行通知|具体时间待定|时间待定|待定|再通知|再定|暂定)/.test(seg)) continue;
+    if (PAST_COMPLETED_RE.test(seg) || PAST_DATE_WORD_RE.test(seg)) continue;
+
+    const segWithoutOld = seg.replace(/(?:原定|原来|原本)(?:于|在)?[^，,。；;]{0,16}/g, ' ');
+    const tm = findTime(segWithoutOld);
+    if (!tm) continue;
+    const newDeadline = tm[1];
+    const resolved = resolveDeadline(newDeadline, now);
+    const newDueDate = resolved ? resolved.date : null;
+    if (!newDueDate) continue;
+
+    const segCore = extractTopicCore(seg);
+    if (segCore.length < 4) continue;
+    const segIsPersonal = PERSONAL_REQUEST_RE.test(seg);
+
+    let best = null;
+    let bestScore = 0;
+    for (const cand of candidates) {
+      const target = cand.item;
+      if (cand.core.length < 4) continue;
+      if (!target.dueDate || target.dueDate === newDueDate) continue;
+      if (identifiersConflict(seg, target.text)) continue;
+      if (segIsPersonal || isPersonalRequestItem(target)) {
+        const tSrc = String(target.source || '').trim();
+        const sSrc = String(speaker || '').trim();
+        if (tSrc && sSrc && tSrc !== sSrc && !tSrc.includes(sSrc) && !sSrc.includes(tSrc)) continue;
+      }
+      const score = computeDedupScore(segCore, cand.core);
+      if (score > bestScore) {
+        bestScore = score;
+        best = cand;
+      }
+    }
+
+    if (!best || bestScore < 0.75) continue;
+    const target = best.item;
+    if (seenTargets.has(`${target.id}::reschedule`) || seenTargets.has(`${target.id}::cancel`)) continue;
+    seenTargets.add(`${target.id}::reschedule`);
+
+    proposals.push({
+      id: `chg_${lineNo}_${target.id}`,
+      kind: 'reschedule',
+      targetItemId: target.id,
+      targetText: target.text,
+      targetGroupId: target.groupId || 'default',
+      oldDeadline: target.deadline || null,
+      oldDueDate: target.dueDate || null,
+      newDeadline,
+      newDueDate,
+      evidence: seg.slice(0, 120),
+      line: lineNo,
+      raw: rawLine.slice(0, 200),
+      source: speaker || '',
+      score: Math.round(bestScore * 100) / 100,
+      summary: `检测到「${target.text.slice(0, 26)}」排期变动（原 ${target.dueDate} → ${newDueDate}）`
+    });
+  }
+
   return proposals;
 }
 
@@ -435,9 +600,13 @@ export function filterRedundantExtractedItems(extractedItems = [], changes = [])
     const itemCore = extractTopicCore(item.text || '');
     for (const chg of activeChanges) {
       const chgEv = normalize(chg.evidence || '');
+      const targetCore = extractTopicCore(chg.targetText);
       const sameLine = typeof item.line === 'number' && typeof chg.line === 'number' && item.line === chg.line;
       const sameText = chgEv && itemEv && (itemEv.includes(chgEv) || chgEv.includes(itemEv));
-      const sameTopic = itemCore.length >= 2 && computeTopicScore(itemCore, extractTopicCore(chg.targetText)) >= 0.55;
+      const sameTopic = itemCore.length >= 2 && (
+        computeTopicScore(itemCore, targetCore) >= 0.55
+        || computeDedupScore(itemCore, targetCore) >= 0.65
+      );
       if ((sameLine && sameTopic) || (sameText && sameTopic)) {
         return false;
       }

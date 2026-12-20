@@ -368,3 +368,156 @@ test('findDuplicateTodo：精准拦截 AI 改写重复条目且不误杀不同�
     'ppt-1'
   );
 });
+
+test('findDuplicateTodo 增强回归：覆盖 6 类真实口语去重且严守防误合并红线', () => {
+  const anchor = new Date('2026-12-20T12:00:00+08:00').getTime();
+  const existing = [
+    { id: 'relay', text: '提交运动会接力名单', deadline: '12月26日', dueDate: '2026-12-26', source: '班长', groupId: 'g' },
+    { id: 'math3', text: '今天下午5点前交高数作业第三章', deadline: '今天下午5点', dueDate: '2026-12-20', source: '助教', groupId: 'g' },
+    { id: 'score', text: '核对综合测评加分表并签字确认', deadline: '明天', dueDate: '2026-12-21', source: '辅导员', groupId: 'g' },
+    { id: 'phy', text: '提交大物实验预习报告', deadline: '12月22日', dueDate: '2026-12-22', source: '实验老师', groupId: 'g' },
+    { id: 'hw', text: '明天下午5点前交高数作业', deadline: '明天下午5点', dueDate: '2026-12-21', source: '班长', groupId: 'g' },
+    { id: 'req-z', text: '明天帮我带一下快递', deadline: '明天', dueDate: '2026-12-21', source: '张三', type: 'request', groupId: 'g' }
+  ];
+
+  // 1. 省定语后缀简写 & 括号换位
+  assert.equal(
+    findDuplicateTodo(existing, { text: '26号提交接力名单', deadline: '26号', dueDate: '2026-12-26', source: '', groupId: 'g' }, { now: anchor })?.id,
+    'relay'
+  );
+  assert.equal(
+    findDuplicateTodo(existing, { text: '26号前提交接力名单（运动会）', deadline: '26号', dueDate: '2026-12-26', source: '班长', groupId: 'g' }, { now: anchor })?.id,
+    'relay'
+  );
+
+  // 2. 中文序号 vs 阿拉伯数字 + 语序倒装
+  assert.equal(
+    findDuplicateTodo(existing, { text: '交高数作业第3章', deadline: '今天下午5点', dueDate: '2026-12-20', source: '助教', groupId: 'g' }, { now: anchor })?.id,
+    'math3'
+  );
+  assert.equal(
+    findDuplicateTodo(existing, { text: '今天交高数第三章作业', deadline: '今天', dueDate: '2026-12-20', source: '助教', groupId: 'g' }, { now: anchor })?.id,
+    'math3'
+  );
+  assert.equal(
+    findDuplicateTodo(existing, { text: '明天前综合测评加分表签字核对', deadline: '明天', dueDate: '2026-12-21', source: '', groupId: 'g' }, { now: anchor })?.id,
+    'score'
+  );
+
+  // 3. 补渠道 / 提交方式尾巴
+  assert.equal(
+    findDuplicateTodo(existing, { text: '高数作业第三章拍照上传到学习通', deadline: '今天下午5点', dueDate: '2026-12-20', source: '助教', groupId: 'g' }, { now: anchor })?.id,
+    'math3'
+  );
+  assert.equal(
+    findDuplicateTodo(existing, { text: '大物实验预习报告纸质版带进实验室', deadline: '12月22日', dueDate: '2026-12-22', source: '实验老师', groupId: 'g' }, { now: anchor })?.id,
+    'phy'
+  );
+
+  // 4. 不同班委二次催交公共任务 & 同一人昵称变体
+  assert.equal(
+    findDuplicateTodo(existing, { text: '高数作业大家记得明天下午5点前交一下', deadline: '明天下午5点', dueDate: '2026-12-21', source: '学习委员', groupId: 'g' }, { now: anchor })?.id,
+    'hw'
+  );
+  assert.equal(
+    findDuplicateTodo(existing, { text: '记得26号前交运动会接力名单', deadline: '26号', dueDate: '2026-12-26', source: '班长-张三', groupId: 'g' }, { now: anchor })?.id,
+    'relay'
+  );
+
+  // 5. 校园高频全称 <-> 简称
+  assert.equal(
+    findDuplicateTodo(existing, { text: '提交大学物理实验预习报告', deadline: '12月22日', dueDate: '2026-12-22', source: '实验老师', groupId: 'g' }, { now: anchor })?.id,
+    'phy'
+  );
+  assert.equal(
+    findDuplicateTodo(existing, { text: '明天前核对综测加分表签字', deadline: '明天', dueDate: '2026-12-21', source: '辅导员', groupId: 'g' }, { now: anchor })?.id,
+    'score'
+  );
+
+  // 6. 无 dueDate 时按统一锚点解析 12月26日 vs 26号，不误判日期冲突
+  assert.equal(
+    findDuplicateTodo(
+      [{ id: 'nodue', text: '提交运动会接力名单', deadline: '12月26日', source: '班长', groupId: 'g' }],
+      { text: '26号提交运动会接力名单', deadline: '26号', source: '', groupId: 'g' },
+      { now: anchor }
+    )?.id,
+    'nodue'
+  );
+
+  // 反例红线 1：中文第三章 vs 阿拉伯第4章绝不误合并
+  assert.equal(
+    findDuplicateTodo(existing, { text: '交高数作业第4章', deadline: '今天下午5点', dueDate: '2026-12-20', source: '助教', groupId: 'g' }, { now: anchor }),
+    null
+  );
+  // 反例红线 2：不同同学个人化请求绝不跨人误合并
+  assert.equal(
+    findDuplicateTodo(existing, { text: '明天帮我带一下快递', deadline: '明天', dueDate: '2026-12-21', source: '李四', type: 'request', groupId: 'g' }, { now: anchor }),
+    null
+  );
+});
+
+test('detectChatChanges 增强回归：隐式换日 + 口语改期/取消动词 + 周期泛词/已取消防误伤', () => {
+  const anchor = new Date('2026-12-20T12:00:00+08:00').getTime();
+  const baseItems = [
+    { id: 'relay-1', text: '提交运动会接力名单', deadline: '12月25日', dueDate: '2026-12-25', groupId: 'default', done: false },
+    { id: 'pe-1', text: '今天下午参加800米体测', deadline: '今天下午4点', dueDate: '2026-12-20', groupId: 'default', done: false },
+    { id: 'ball-1', text: '周三晚上打球', deadline: '周三', dueDate: '2026-12-23', groupId: 'default', done: false },
+    { id: 'meet-1', text: '明天开会', deadline: '明天', dueDate: '2026-12-21', groupId: 'default', done: false },
+    { id: 'math-6', text: '提交高数作业第6章', deadline: '12月22日', dueDate: '2026-12-22', groupId: 'default', done: false },
+    { id: 'cancelled-1', text: '提交社团招新海报初稿', deadline: '12月24日', dueDate: '2026-12-24', groupId: 'default', done: true, cancelled: true }
+  ];
+
+  // 1. 隐式换日（不写「延期/改到」直接发新日期）命中改期提醒并拦截重复新增
+  for (const chat of [
+    '26号提交运动会接力名单',
+    '26号提交接力名单',
+    '班长 10:00 运动会接力名单26号前交'
+  ]) {
+    const chgs = detectChatChanges(chat, baseItems, { now: anchor, groupId: 'default' });
+    assert.equal(chgs.length, 1, `隐式换日应命中变更提醒：${chat}`);
+    assert.equal(chgs[0].kind, 'reschedule');
+    assert.equal(chgs[0].targetItemId, 'relay-1');
+    assert.equal(chgs[0].newDueDate, '2026-12-26');
+    const filtered = filterRedundantExtractedItems(extractAll(chat).items, chgs);
+    assert.equal(filtered.length, 0, `隐式换日同源句不应再生成重复待办：${chat}`);
+  }
+
+  // 2. 口语改期动词（挪到 / 宽限到 / 换到）
+  for (const [chat, expectedId, expectedDate] of [
+    ['班长: 运动会接力名单挪到26号交', 'relay-1', '2026-12-26'],
+    ['班长: 运动会接力名单宽限到26号', 'relay-1', '2026-12-26'],
+    ['体委: 800米体测换到周五下午', 'pe-1', '2026-12-25']
+  ]) {
+    const chgs = detectChatChanges(chat, baseItems, { now: anchor, groupId: 'default' });
+    assert.equal(chgs.length, 1, `口语改期应命中：${chat}`);
+    assert.equal(chgs[0].kind, 'reschedule');
+    assert.equal(chgs[0].targetItemId, expectedId);
+    assert.equal(chgs[0].newDueDate, expectedDate);
+  }
+
+  // 3. 口语取消动词（下雨不测了 / 先撤销）
+  for (const [chat, expectedId] of [
+    ['体委: 今天800米体测下雨不测了', 'pe-1'],
+    ['班长: 运动会接力名单先撤销，大家别交了', 'relay-1']
+  ]) {
+    const chgs = detectChatChanges(chat, baseItems, { now: anchor, groupId: 'default' });
+    assert.equal(chgs.length, 1, `口语取消应命中：${chat}`);
+    assert.equal(chgs[0].kind, 'cancel');
+    assert.equal(chgs[0].targetItemId, expectedId);
+  }
+
+  // 4. 防误伤反例：泛周期活动（打球/开会）、不同章节（第6章 vs 第7章）、已取消条目、过去已完成汇报及不同人个人请求均不误报隐式改期
+  assert.equal(detectChatChanges('周六晚上打球', baseItems, { now: anchor, groupId: 'default' }).length, 0);
+  assert.equal(detectChatChanges('周五开会', baseItems, { now: anchor, groupId: 'default' }).length, 0);
+  assert.equal(detectChatChanges('12月26日提交高数作业第7章', baseItems, { now: anchor, groupId: 'default' }).length, 0);
+  assert.equal(detectChatChanges('28号提交社团招新海报初稿', baseItems, { now: anchor, groupId: 'default' }).length, 0);
+  assert.equal(detectChatChanges('同学甲: 我昨天已经交了运动会接力名单', baseItems, { now: anchor, groupId: 'default' }).length, 0);
+  assert.equal(
+    detectChatChanges(
+      '李四: 26号帮我代拿一下高数实验教材',
+      [{ id: 'req-1', text: '明天帮我代拿一下高数实验教材', deadline: '明天', dueDate: '2026-12-21', source: '张三', type: 'request', groupId: 'default', done: false }],
+      { now: anchor, groupId: 'default' }
+    ).length,
+    0
+  );
+});
