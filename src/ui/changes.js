@@ -1,6 +1,7 @@
 // 群聊变更提醒卡片 UI（延期/改期/取消 Human-in-the-Loop 一键确认与忽略）
 import { escapeHTML } from '../rules/extractor.js';
 import { fmtDayCN, isValidDateKey } from '../rules/dates.js';
+import { applyCancel, applyReschedule } from '../rules/lifecycle.js';
 
 export function initChanges(ctx) {
   const { state, dom, save, renderGroups, renderAll, focusItem, announce } = ctx;
@@ -30,25 +31,20 @@ export function initChanges(ctx) {
 
     const now = Date.now();
     if (chg.kind === 'reschedule') {
-      if (chg.newDueDate && isValidDateKey(chg.newDueDate)) {
-        target.dueDate = chg.newDueDate;
-        target.dueDateSource = 'manual';
-        target.manualDue = true;
-        target.dueDateInferred = false;
-      }
-      if (chg.newDeadline) {
-        target.deadline = chg.newDeadline;
-      }
-      const note = `群聊变更：已改期至 ${chg.newDueDate ? fmtDayCN(chg.newDueDate) : chg.newDeadline}（原文「${chg.evidence.slice(0, 40)}」）`;
-      target.reasons = (Array.isArray(target.reasons) ? target.reasons : []).concat(note);
-      target.updatedAt = now;
+      applyReschedule(target, {
+        dueDate: chg.newDueDate && isValidDateKey(chg.newDueDate) ? chg.newDueDate : null,
+        deadline: chg.newDeadline || null,
+        source: 'chat',
+        evidence: chg.evidence || '',
+        now
+      });
       chg.status = 'applied';
     } else if (chg.kind === 'cancel') {
-      target.done = true;
-      target.doneAt = now;
-      const note = `群聊变更：已取消归档（原文「${chg.evidence.slice(0, 40)}」）`;
-      target.reasons = (Array.isArray(target.reasons) ? target.reasons : []).concat(note);
-      target.updatedAt = now;
+      applyCancel(target, {
+        source: 'chat',
+        evidence: chg.evidence || '',
+        now
+      });
       chg.status = 'applied';
     }
 

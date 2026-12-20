@@ -144,7 +144,7 @@ export function generateICS(items, { calendarName = '话里有事 · 群聊待�
     if (!item || typeof item !== 'object') continue;
     const text = typeof item.text === 'string' ? item.text.trim() : '';
     if (!text) continue;
-    if (item.done === true && !includeDone) continue;
+    if ((item.done === true || item.cancelled === true) && !includeDone) continue;
 
     const dueDate = resolveItemDueDate(item);
     if (!dueDate) continue;
@@ -154,8 +154,8 @@ export function generateICS(items, { calendarName = '话里有事 · 群聊待�
     const endDate = addDays(startDate, 1);
 
     const prefix = [
-      item.done === true ? '[已完成]' : '',
-      item.state === 'confirm' ? '[待确认]' : ''
+      item.cancelled === true ? '[已取消]' : (item.done === true ? '[已完成]' : ''),
+      item.state === 'confirm' && item.cancelled !== true ? '[待确认]' : ''
     ].filter(Boolean).join('');
     const summary = prefix ? `${prefix} ${text}` : text;
 
@@ -176,7 +176,7 @@ export function generateICS(items, { calendarName = '话里有事 · 群聊待�
       lines.push('DESCRIPTION:' + escapeICSText(desc));
     }
     lines.push('CATEGORIES:' + categories.map(escapeICSText).join(','));
-    lines.push('STATUS:' + (item.state === 'confirm' ? 'TENTATIVE' : 'CONFIRMED'));
+    lines.push('STATUS:' + (item.cancelled === true ? 'CANCELLED' : (item.state === 'confirm' ? 'TENTATIVE' : 'CONFIRMED')));
     lines.push('END:VEVENT');
   }
 

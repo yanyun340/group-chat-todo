@@ -8,6 +8,12 @@ import { generateDigest } from './digest.js';
 import { runExtractPipeline } from './agent.js';
 import { extractAll, normalize } from '../src/rules/extractor.js';
 import { findDuplicateTodo } from '../src/rules/changes.js';
+import {
+  applyDueDateChange,
+  applyReschedule,
+  applyToggleDone,
+  ensureCreatedHistory
+} from '../src/rules/lifecycle.js';
 import { ensureDueDates, isValidDateKey } from '../src/rules/dates.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -204,6 +210,7 @@ async function execTool(name, args = {}, deps = {}) {
           mergedDupes++;
           continue;
         }
+        ensureCreatedHistory(it, { now });
         pool.push(it);
         added.push(it);
       }
@@ -249,43 +256,65 @@ async function execTool(name, args = {}, deps = {}) {
     }
 
     let updatedTarget = null;
+    let blockedReason = '';
     const applyUpdate = (store) => {
       const target = store.items.find((it) => it.id === id);
       if (!target) return null;
       const now = Date.now();
+      let mutated = false;
       if (typeof args.done === 'boolean') {
-        target.done = args.done;
-        target.doneAt = args.done ? now : null;
+        const res = applyToggleDone(target, args.done, {
+          source: 'system',
+          detail: args.done ? '通过 MCP 标记完成' : (target.cancelled ? '通过 MCP 从取消态恢复为待办' : '通过 MCP 重新打开待办'),
+          now
+        });
+        if (res.blocked === 'cancelled') {
+          blockedReason = 'cancelled';
+          return null;
+        }
+        if (res.changed) mutated = true;
       }
       if (args.dueDate !== undefined) {
         if (args.dueDate === null || args.dueDate === '') {
-          target.dueDate = null;
-          target.manualDue = false;
-          target.dueDateSource = 'manual';
-          target.dueDateInferred = false;
+          const res = applyDueDateChange(target, null, {
+            source: 'system',
+            detail: '通过 MCP 清除日历排期',
+            now
+          });
+          if (res.changed) mutated = true;
         } else {
-          target.dueDate = String(args.dueDate).trim();
-          target.manualDue = true;
-          target.dueDateSource = 'manual';
-          target.dueDateInferred = false;
+          const cleanDue = String(args.dueDate).trim();
+          const res = target.cancelled
+            ? applyReschedule(target, { dueDate: cleanDue, source: 'system', detail: `通过 MCP 改期并恢复至 ${cleanDue}`, now })
+            : applyDueDateChange(target, cleanDue, { source: 'system', detail: `通过 MCP 调整排期至 ${cleanDue}`, now });
+          if (res.changed) mutated = true;
         }
       }
-      target.updatedAt = now;
-      updatedTarget = { ...target };
+      if (!mutated) {
+        target.updatedAt = now;
+      }
+      updatedTarget = target;
       return store;
     };
 
+    let savedStore = null;
     if (typeof storage.update === 'function') {
-      await storage.update(applyUpdate);
+      savedStore = await storage.update(applyUpdate);
     } else {
       const next = applyUpdate(await storage.read());
-      if (next) await storage.write(next);
+      if (next) {
+        savedStore = await storage.write(next);
+      }
     }
 
+    if (blockedReason === 'cancelled') {
+      return toolResult({ ok: false, error: '该条目已由群聊取消，请先传 done: false 恢复后再标记完成' }, true);
+    }
     if (!updatedTarget) {
       return toolResult({ ok: false, error: `未找到 ID 为 ${id} 的待办条目` }, true);
     }
-    return toolResult({ ok: true, item: updatedTarget });
+    const persistedItem = savedStore?.items?.find((it) => it.id === id) || updatedTarget;
+    return toolResult({ ok: true, item: { ...persistedItem } });
   }
 
   if (name === 'generate_digest') {

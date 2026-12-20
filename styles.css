@@ -5317,3 +5317,245 @@ html.intro-force .intro { display: grid; }
     width: 100%;
   }
 }
+
+/* ============================================================
+   P0：已取消语义标签、字段级确定性证据拆解与任务状态变更时间线
+   全部引用语义层 Token，三主题（纸白 / 牛皮纸 / 墨夜）零硬编码色值
+   ============================================================ */
+.chip--cancelled {
+  background: var(--status-overdue-surface);
+  color: var(--danger);
+  border-color: var(--danger);
+  border-style: dashed;
+}
+.cal-item__tag--cancelled {
+  background: var(--status-overdue-surface);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.item--cancelled .text,
+.cal-item--cancelled .cal-item__text {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.chip--sched-conflict {
+  background: var(--status-overdue-surface);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.chip--sched-staggered {
+  background: var(--accent-2-soft);
+  color: var(--text);
+  border-color: var(--border);
+}
+.chip--sched-unscheduled {
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  border-style: dashed;
+}
+
+.detail__restore .btn {
+  margin-top: 10px;
+}
+
+.evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.evidence-cell {
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 2px solid var(--border);
+  min-width: 0;
+}
+.evidence-cell--warn {
+  border-style: dashed;
+  border-color: var(--warn);
+  background: var(--surface-card);
+}
+.evidence-cell__k {
+  margin: 0 0 3px;
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.evidence-cell__v {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--text);
+  word-break: break-word;
+}
+.evidence-cell--warn .evidence-cell__v {
+  color: var(--warn);
+}
+.evidence-cell__n {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.evidence-gaps {
+  margin: 0 0 10px;
+  padding: 8px 10px 8px 24px;
+  background: var(--surface-sunken);
+  border-left: 3px solid var(--warn);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text);
+}
+.evidence-gaps[hidden] {
+  display: none;
+}
+.evidence-gaps li + li {
+  margin-top: 3px;
+}
+
+.detail__timeline-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.detail__timeline-head .detail__label {
+  margin-bottom: 10px;
+}
+.detail__timeline-note {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  border: 1px dashed var(--border-soft);
+  padding: 1px 6px;
+}
+.detail__timeline-note[hidden] {
+  display: none;
+}
+
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 14px;
+  border-left: 2px solid var(--border);
+}
+.timeline__item {
+  position: relative;
+  padding: 0 0 12px 10px;
+}
+.timeline__item:last-child {
+  padding-bottom: 0;
+}
+.timeline__dot {
+  position: absolute;
+  left: -20px;
+  top: 4px;
+  width: 10px;
+  height: 10px;
+  background: var(--surface-card);
+  border: 2px solid var(--border);
+}
+.timeline__item--created .timeline__dot {
+  background: var(--status-todo);
+}
+.timeline__item--rescheduled .timeline__dot,
+.timeline__item--staggered .timeline__dot {
+  background: var(--accent-2);
+}
+.timeline__item--cancelled .timeline__dot {
+  background: var(--danger);
+}
+.timeline__item--restored .timeline__dot,
+.timeline__item--promoted .timeline__dot {
+  background: var(--accent);
+}
+.timeline__item--completed .timeline__dot {
+  background: var(--surface-strong);
+}
+
+.timeline__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.timeline__badge {
+  display: inline-block;
+  padding: 1px 6px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  border: 1.5px solid var(--border);
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+.timeline__badge--created {
+  background: var(--status-todo);
+  color: var(--text);
+}
+.timeline__badge--rescheduled,
+.timeline__badge--staggered {
+  background: var(--accent-2);
+  color: var(--text);
+}
+.timeline__badge--cancelled {
+  background: var(--danger);
+  color: var(--text-on-strong);
+}
+.timeline__badge--promoted,
+.timeline__badge--restored {
+  background: var(--accent);
+  color: var(--text-on-strong);
+}
+.timeline__badge--completed {
+  background: var(--surface-strong);
+  color: var(--text-on-strong);
+}
+.timeline__source {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.timeline__time {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.timeline__detail {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+  word-break: break-word;
+}
+.timeline__diff {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  background: var(--surface-sunken);
+  border: 1px solid var(--border-soft);
+  color: var(--text);
+}
+.timeline__ev {
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  background: var(--surface);
+  border-left: 2px solid var(--border-soft);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+@media (max-width: 520px) {
+  .evidence-grid {
+    grid-template-columns: 1fr;
+  }
+}

@@ -11,6 +11,12 @@ import {
   startOfDay
 } from '../rules/dates.js';
 import { displayText, escapeHTML } from '../rules/extractor.js';
+import {
+  applyToggleDone,
+  ensureCreatedHistory,
+  getItemStatusLabel,
+  isItemActive
+} from '../rules/lifecycle.js';
 import { getTargetGroupId, getWorkspaceHeaders, scopedItems } from '../store/state.js';
 
 export function initCalendar(ctx) {
@@ -56,7 +62,7 @@ export function initCalendar(ctx) {
   function findConflictDays() {
     const map = new Map();
     scopedItems(state).forEach((i) => {
-      if (i.done || !i.dueDate) return;
+      if (!isItemActive(i) || !i.dueDate) return;
       const list = map.get(i.dueDate) || [];
       list.push(i);
       map.set(i.dueDate, list);
@@ -115,7 +121,7 @@ export function initCalendar(ctx) {
   }
 
   function dateHasOverdue(key) {
-    return scopedItems(state).some((i) => i.dueDate === key && !i.done && key < todayKey());
+    return scopedItems(state).some((i) => i.dueDate === key && isItemActive(i) && key < todayKey());
   }
 
   function pickDefaultDay(y, m) {
@@ -145,9 +151,9 @@ export function initCalendar(ctx) {
   }
 
   function calendarItemHTML(item, day) {
-    const st = item.done ? 'done' : item.state;
-    const stateLabel = item.done ? '已完成' : (item.state === 'todo' ? '待办' : '待确认');
-    const overdue = !item.done && day && day < todayKey();
+    const st = item.cancelled ? 'cancelled' : (item.done ? 'done' : item.state);
+    const stateLabel = getItemStatusLabel(item);
+    const overdue = isItemActive(item) && day && day < todayKey();
     const meta = [];
     meta.push('<span class="cal-item__tag cal-item__tag--' + st + '">' + stateLabel + '</span>');
     if (item.deadline) meta.push('<span>原文截止 ' + escapeHTML(item.deadline) + '</span>');
@@ -162,13 +168,14 @@ export function initCalendar(ctx) {
     if (item.source && !(item.manual && item.source === '手动添加')) {
       meta.push('<span>' + escapeHTML(item.source) + '</span>');
     }
-    const cls = 'cal-item cal-item--' + st
+    const cls = 'cal-item cal-item--' + (item.done ? 'done' : item.state)
+      + (item.cancelled ? ' cal-item--cancelled' : '')
       + (overdue ? ' cal-item--overdue' : '')
       + (item.id === state.selectedId ? ' cal-item--selected' : '');
     return '' +
       '<li class="' + cls + '" data-id="' + escapeHTML(item.id) + '">' +
         '<input type="checkbox" class="cal-check"' + (item.done ? ' checked' : '') +
-          ' aria-label="标记完成：' + escapeHTML(displayText(item)) + '">' +
+          ' aria-label="' + (item.cancelled ? '恢复已取消待办：' : '标记完成：') + escapeHTML(displayText(item)) + '">' +
         '<button type="button" class="cal-item__open" aria-label="查看解析：' + escapeHTML(displayText(item)) + '">' +
           '<span class="cal-item__text">' + escapeHTML(displayText(item)) + '</span>' +
           '<span class="cal-item__meta">' + meta.join('') + '</span>' +
@@ -372,10 +379,11 @@ export function initCalendar(ctx) {
     const item = state.items.find((i) => i.id === id);
     if (!item) return;
     if (e.target.closest('.cal-check')) {
-      const now = Date.now();
-      item.done = e.target.checked;
-      item.doneAt = item.done ? now : null;
-      item.updatedAt = now;
+      const res = applyToggleDone(item, e.target.checked, { source: 'user' });
+      if (!res.changed) {
+        e.target.checked = Boolean(item.done);
+        return;
+      }
       save();
       renderGroups();
       if (state.selectedId === id) renderDetail(item);
@@ -427,6 +435,7 @@ export function initCalendar(ctx) {
       setAddStatus('日期格式不对，请重新选一天。', 'warn');
       return;
     }
+    const now = Date.now();
     const item = {
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       text,
@@ -442,13 +451,14 @@ export function initCalendar(ctx) {
       manual: true,
       origin: 'manual',
       groupId: getTargetGroupId(state),
-      importedAt: Date.now(),
+      importedAt: now,
       raw: text,
       line: null,
       dueDate: key,
       dueDateSource: 'manual',
       dueDateInferred: false
     };
+    ensureCreatedHistory(item, { source: 'user', detail: '在日历视图手动添加', now });
     state.items.unshift(item);
     state.filter = 'todo';
     setActiveTab();

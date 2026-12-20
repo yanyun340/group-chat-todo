@@ -3,6 +3,105 @@ import { isValidDateKey } from './dates.js';
 
 export const ITEM_TYPES = new Set(['task', 'reminder', 'request', 'note']);
 
+export const HISTORY_ACTIONS = new Set([
+  'created',
+  'rescheduled',
+  'staggered',
+  'cancelled',
+  'completed',
+  'reopened',
+  'restored',
+  'promoted',
+  'edited'
+]);
+
+export const HISTORY_SOURCES = new Set(['chat', 'assistant', 'user', 'system']);
+
+export const HISTORY_DIFF_KEYS = ['state', 'done', 'cancelled', 'dueDate', 'deadline', 'text'];
+
+export const HISTORY_MAX_ITEMS = 20;
+
+export function sanitizeHistoryDiff(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  let hasAny = false;
+  for (const key of HISTORY_DIFF_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(raw, key)) continue;
+    const val = raw[key];
+    if (key === 'state') {
+      if (val === 'todo' || val === 'confirm') {
+        out.state = val;
+        hasAny = true;
+      }
+    } else if (key === 'done' || key === 'cancelled') {
+      if (typeof val === 'boolean') {
+        out[key] = val;
+        hasAny = true;
+      }
+    } else if (key === 'dueDate') {
+      if (val === null) {
+        out.dueDate = null;
+        hasAny = true;
+      } else if (typeof val === 'string' && isValidDateKey(val)) {
+        out.dueDate = val.trim();
+        hasAny = true;
+      }
+    } else if (key === 'deadline') {
+      if (val === null) {
+        out.deadline = null;
+        hasAny = true;
+      } else if (typeof val === 'string' && val.trim()) {
+        out.deadline = val.trim().slice(0, 40);
+        hasAny = true;
+      }
+    } else if (key === 'text') {
+      if (typeof val === 'string' && val.trim()) {
+        out.text = val.trim().slice(0, 200);
+        hasAny = true;
+      }
+    }
+  }
+  return hasAny ? out : null;
+}
+
+export function sanitizeHistoryEvent(raw, fallbackNow = Date.now()) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const action = typeof raw.action === 'string' ? raw.action.trim() : '';
+  if (!HISTORY_ACTIONS.has(action)) return null;
+  const source = typeof raw.source === 'string' && HISTORY_SOURCES.has(raw.source.trim())
+    ? raw.source.trim()
+    : 'system';
+  const at = typeof raw.at === 'number' && Number.isFinite(raw.at) ? raw.at : fallbackNow;
+  const detail = typeof raw.detail === 'string' ? raw.detail.trim().slice(0, 160) : '';
+  const ev = { at, action, source, detail };
+  const from = sanitizeHistoryDiff(raw.from);
+  const to = sanitizeHistoryDiff(raw.to);
+  if (from) ev.from = from;
+  if (to) ev.to = to;
+  if (typeof raw.evidence === 'string' && raw.evidence.trim()) {
+    ev.evidence = raw.evidence.trim().slice(0, 200);
+  }
+  return ev;
+}
+
+/**
+ * 裁剪历史事件上限：超限时固定保留最早的一条 created 事件 + 最近 max-1 条变更事件，
+ * 避免长生命周期任务丢掉原始起点。
+ */
+export function trimHistoryList(list, max = HISTORY_MAX_ITEMS) {
+  if (!Array.isArray(list) || !list.length) return [];
+  const cap = Number.isInteger(max) && max > 0 ? max : HISTORY_MAX_ITEMS;
+  if (list.length <= cap) return list.slice();
+  const createdIdx = list.findIndex((e) => e && e.action === 'created');
+  if (createdIdx === -1) return list.slice(-cap);
+  const tailCount = Math.max(0, cap - 1);
+  if (createdIdx >= list.length - tailCount) {
+    return list.slice(-cap);
+  }
+  const tail = tailCount > 0 ? list.slice(-tailCount) : [];
+  return [list[createdIdx], ...tail];
+}
+
 export function freshItemId() {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
@@ -130,6 +229,29 @@ export function sanitizeItem(raw, options = {}) {
   if (raw.manual === true) item.manual = true;
   if (typeof raw.origin === 'string' && raw.origin.trim()) item.origin = raw.origin.trim().slice(0, 24);
   if (typeof raw.reasoning === 'string') item.reasoning = raw.reasoning.slice(0, 200);
+
+  if (raw.cancelled === true) {
+    item.cancelled = true;
+    // 保持与全仓 !item.done 活跃契约一致：已取消任务必然处于关闭态
+    item.done = true;
+  }
+
+  if (Array.isArray(raw.history)) {
+    let sourceList = raw.history;
+    if (sourceList.length > 200) {
+      const firstCreated = sourceList.find((h) => h && typeof h === 'object' && h.action === 'created');
+      const tail = sourceList.slice(-200);
+      sourceList = firstCreated && !tail.includes(firstCreated) ? [firstCreated, ...tail] : tail;
+    }
+    const cleanedHistory = [];
+    for (const h of sourceList) {
+      const cleanEv = sanitizeHistoryEvent(h, now);
+      if (cleanEv) cleanedHistory.push(cleanEv);
+    }
+    if (cleanedHistory.length) {
+      item.history = trimHistoryList(cleanedHistory, HISTORY_MAX_ITEMS);
+    }
+  }
 
   const isManualDue = raw.dueDateSource === 'manual' || raw.manualDue === true;
   if (raw.dueDate === null) {

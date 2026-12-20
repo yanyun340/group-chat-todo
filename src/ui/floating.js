@@ -2,6 +2,7 @@
 // 纯 DOM 双向同步：勾选完成直接写回 state 并持久化，点击条目唤起主窗口定位详情。
 import { addDays, dayKey, fmtDayCN, keyToDate, todayKey, WEEKDAY_CN } from '../rules/dates.js';
 import { displayText, escapeHTML } from '../rules/extractor.js';
+import { applyToggleDone, isItemActive } from '../rules/lifecycle.js';
 import { getGroupById } from '../store/state.js';
 
 /**
@@ -27,15 +28,15 @@ export function selectUpcomingItems(items, opts = {}) {
 
     const due = String(item.dueDate);
     if (due < today) {
-      if (!item.done) overdue.push({ item, idx });
+      if (isItemActive(item)) overdue.push({ item, idx });
       return;
     }
     if (due === today) {
-      if (!item.done || showDone) todayItems.push({ item, idx });
+      if (isItemActive(item) || showDone) todayItems.push({ item, idx });
       return;
     }
     if (due === tomorrow) {
-      if (!item.done || showDone) tomorrowItems.push({ item, idx });
+      if (isItemActive(item) || showDone) tomorrowItems.push({ item, idx });
     }
   });
 
@@ -60,8 +61,8 @@ export function selectUpcomingItems(items, opts = {}) {
   const tomorrowList = tomorrowItems.map((x) => x.item);
 
   const totalOpen = overdueList.length
-    + todayList.filter((i) => !i.done).length
-    + tomorrowList.filter((i) => !i.done).length;
+    + todayList.filter((i) => isItemActive(i)).length
+    + tomorrowList.filter((i) => isItemActive(i)).length;
   const totalCount = overdueList.length + todayList.length + tomorrowList.length;
 
   return {
@@ -85,10 +86,8 @@ export function applyFloatingItemAction(kind, item, deps) {
   if (!item || !deps) return;
   const { state, save, renderAll, renderGroups, renderDetail, focusItem, selectItem, announce } = deps;
   if (kind === 'toggle') {
-    const now = Date.now();
-    item.done = !item.done;
-    item.doneAt = item.done ? now : null;
-    item.updatedAt = now;
+    const res = applyToggleDone(item, !item.done, { source: 'user' });
+    if (!res.changed) return;
     if (save) save();
     if (renderGroups) renderGroups();
     if (renderAll) renderAll();
@@ -212,16 +211,19 @@ export function initFloating(ctx) {
   function itemRowHTML(item, isOverdue) {
     const cls = 'pip-item'
       + (item.done ? ' pip-item--done' : '')
+      + (item.cancelled ? ' pip-item--cancelled' : '')
       + (isOverdue ? ' pip-item--overdue' : '')
-      + (!item.done && item.state === 'confirm' ? ' pip-item--confirm' : '');
+      + (isItemActive(item) && item.state === 'confirm' ? ' pip-item--confirm' : '');
 
     const metaParts = [];
-    if (isOverdue) {
+    if (item.cancelled) {
+      metaParts.push('<span class="pip-chip pip-chip--overdue">已取消</span>');
+    } else if (isOverdue) {
       metaParts.push('<span class="pip-chip pip-chip--overdue">逾期 ' + escapeHTML(fmtDayCN(item.dueDate)) + '</span>');
     } else if (item.deadline) {
       metaParts.push('<span class="pip-chip pip-chip--deadline">' + escapeHTML(item.deadline) + '</span>');
     }
-    if (item.state === 'confirm' && !item.done) {
+    if (item.state === 'confirm' && isItemActive(item)) {
       metaParts.push('<span class="pip-chip pip-chip--confirm">待确认</span>');
     }
     if (item.relevant) {
@@ -234,7 +236,7 @@ export function initFloating(ctx) {
 
     return ''
       + '<li class="' + cls + '" data-id="' + escapeHTML(item.id) + '">'
-      +   '<input type="checkbox" class="pip-check"' + (item.done ? ' checked' : '') + ' aria-label="标记完成">'
+      +   '<input type="checkbox" class="pip-check"' + (item.done ? ' checked' : '') + ' aria-label="' + (item.cancelled ? '恢复已取消待办' : '标记完成') + '">'
       +   '<button type="button" class="pip-item__body" title="在主窗口查看详情">'
       +     '<span class="pip-item__text">' + escapeHTML(displayText(item)) + '</span>'
       +     (metaParts.length ? '<span class="pip-item__meta">' + metaParts.join('') + '</span>' : '')

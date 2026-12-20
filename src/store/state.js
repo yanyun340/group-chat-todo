@@ -160,8 +160,15 @@ function mergeRemoteIntoState(state, norm) {
     if (!shouldAdopt) continue;
     if (typeof rem.done === 'boolean') local.done = rem.done;
     if (rem.doneAt !== undefined) local.doneAt = rem.doneAt;
+    if (rem.cancelled === true) local.cancelled = true;
+    else delete local.cancelled;
     if (rem.state === 'todo' || rem.state === 'confirm') local.state = rem.state;
     if (typeof rem.text === 'string' && rem.text.trim()) local.text = rem.text;
+    if (rem.deadline !== undefined) local.deadline = rem.deadline;
+    if (Array.isArray(rem.reasons)) local.reasons = rem.reasons.slice();
+    if (typeof rem.evidence === 'string') local.evidence = rem.evidence;
+    if (Array.isArray(rem.history)) local.history = rem.history.slice();
+    else delete local.history;
     if (rem.groupId && remoteGroupById.has(rem.groupId)) local.groupId = rem.groupId;
     if (rem.dueDate !== undefined) {
       local.dueDate = rem.dueDate;

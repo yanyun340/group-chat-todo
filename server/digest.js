@@ -1,5 +1,6 @@
 // 行动简报 Markdown 生成器（零外部依赖，供 /api/digest 与 M5 MCP generate_digest 共用）
 import { WEEKDAY_CN, addDays, dayKey, fmtDayCN, keyToDate, resolveDeadline, startOfDay } from '../src/rules/dates.js';
+import { isItemActive } from '../src/rules/lifecycle.js';
 
 const CONFLICT_THRESHOLD = 3;
 
@@ -124,7 +125,7 @@ export function generateDigest(items, { scope = 'week', groupId = 'all', groups 
   const activeEntries = [];
   for (const item of Array.isArray(items) ? items : []) {
     if (!item || typeof item !== 'object') continue;
-    if (item.done === true) continue;
+    if (!isItemActive(item)) continue;
     if (typeof item.text !== 'string' || !item.text.trim()) continue;
     const itemGroupId = item.groupId || 'default';
     if (targetGroup !== 'all' && itemGroupId !== targetGroup) continue;

@@ -451,6 +451,11 @@
             </div>
           </div>
           <div class="detail__meta" id="detail-meta"></div>
+          <div class="detail__block detail__restore" id="detail-restore-block" hidden>
+            <p class="detail__label">已由群聊通知取消</p>
+            <p class="detail__date-note">该任务已归档取消并排除出活跃日程与冲突检查；若后续照常进行，可一键恢复。</p>
+            <button type="button" class="btn btn--primary btn--sm" id="detail-restore">恢复为待办</button>
+          </div>
           <div class="detail__block detail__promote" id="detail-promote-block" hidden>
             <p class="detail__label">这条拿不准</p>
             <p class="detail__date-note">如果它确实是要做的事，就把它转成待办。</p>
@@ -465,6 +470,17 @@
             <p class="detail__date-note" id="detail-date-note"></p>
           </div>
           <div class="detail__block">
+            <p class="detail__label">字段级证据拆解</p>
+            <dl class="evidence-grid" id="detail-evidence-grid"></dl>
+            <ul class="evidence-gaps" id="detail-evidence-gaps" hidden></ul>
+            <p class="detail__source" id="detail-source"></p>
+            <button type="button" id="detail-raw-btn" class="btn btn--ghost btn--sm" aria-expanded="false" aria-controls="detail-raw" hidden>打开原文</button>
+            <div class="rawwrap" id="detail-raw" hidden>
+              <p class="detail__label" id="detail-raw-label"></p>
+              <p class="detail__source detail__source--line" id="detail-raw-text"></p>
+            </div>
+          </div>
+          <div class="detail__block">
             <p class="detail__label">提取依据</p>
             <ul class="detail__reasons" id="detail-reasons"></ul>
           </div>
@@ -476,14 +492,12 @@
             <p class="detail__label">条件</p>
             <ul class="detail__conds" id="detail-conds"></ul>
           </div>
-          <div class="detail__block">
-            <p class="detail__label">原文</p>
-            <p class="detail__source" id="detail-source"></p>
-            <button type="button" id="detail-raw-btn" class="btn btn--ghost btn--sm" aria-expanded="false" aria-controls="detail-raw" hidden>打开原文</button>
-            <div class="rawwrap" id="detail-raw" hidden>
-              <p class="detail__label" id="detail-raw-label"></p>
-              <p class="detail__source detail__source--line" id="detail-raw-text"></p>
+          <div class="detail__block" id="detail-timeline-block" hidden>
+            <div class="detail__timeline-head">
+              <p class="detail__label">状态变更时间线</p>
+              <span class="detail__timeline-note" id="detail-timeline-note" hidden></span>
             </div>
+            <ol class="timeline" id="detail-timeline"></ol>
           </div>
         </section>
       </aside>

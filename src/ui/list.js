@@ -1,5 +1,6 @@
 // 待办列表视图、统计条、多选模式、删除弹窗、拖拽排序/拖进垃圾桶、6 秒累加撤销、批量完成
 import { displayText, escapeHTML } from '../rules/extractor.js';
+import { applyComplete, applyToggleDone, isItemActive } from '../rules/lifecycle.js';
 import { getGroupById, scopedItems } from '../store/state.js';
 import { TYPE_LABEL } from './detail.js';
 
@@ -116,9 +117,9 @@ export function initList(ctx) {
     const q = String(state.searchQuery || '').trim().toLowerCase();
     return scopedItems(state).filter((i) => {
       if (state.filter === 'done') {
-        if (!i.done) return false;
+        if (isItemActive(i)) return false;
       } else {
-        if (i.done || i.state !== state.filter) return false;
+        if (!isItemActive(i) || i.state !== state.filter) return false;
       }
       if (state.onlyRelevant && !i.relevant) return false;
       if (q) {
@@ -148,14 +149,16 @@ export function initList(ctx) {
     const imported = stamp ? '<span class="imported">导入于 ' + fmtDate(stamp) + '</span>' : '';
     const toggle = state.selectMode
       ? '<input type="checkbox" class="pick"' + (isPicked ? ' checked' : '') + ' aria-label="选中这条待办">'
-      : '<input type="checkbox" class="done-toggle"' + (item.done ? ' checked' : '') + ' aria-label="标记完成">';
+      : '<input type="checkbox" class="done-toggle"' + (item.done ? ' checked' : '') + ' aria-label="' + (item.cancelled ? '恢复已取消待办' : '标记完成') + '">';
     const more = state.selectMode ? '' : '<span class="item__more">' + (isSelected ? '收起 ⌃' : '解析 ›') + '</span>';
+    const cancelledChip = item.cancelled ? '<span class="chip chip--cancelled">已取消</span>' : '';
     let originChip = '';
     if (item.origin === 'ai-vision') originChip = '<span class="chip chip--ai chip--vision">AI 识图</span>';
     else if (item.origin === 'ingest') originChip = '<span class="chip chip--ingest">Webhook</span>';
     else if (item.origin === 'mcp') originChip = '<span class="chip chip--ingest">MCP</span>';
     else if (item.aiExtracted) originChip = '<span class="chip chip--ai">AI 提取</span>';
     const rowCls = 'item item--' + cls
+      + (item.cancelled ? ' item--cancelled' : '')
       + (isSelected ? ' item--selected' : '')
       + (isPicked ? ' item--picked' : '')
       + (state.selectMode ? ' item--select' : '');
@@ -165,7 +168,7 @@ export function initList(ctx) {
         toggle +
         '<div class="body" role="button" tabindex="0" aria-expanded="' + (isSelected ? 'true' : 'false') + '" aria-label="查看或收起解析：' + escapeHTML(displayText(item)) + '">' +
           '<div class="text">' + escapeHTML(displayText(item)) + '</div>' +
-          '<div class="meta">' + type + deadline + me + originChip + groupChip + source + imported + more + '</div>' +
+          '<div class="meta">' + type + cancelledChip + deadline + me + originChip + groupChip + source + imported + more + '</div>' +
         '</div>' +
         '<button type="button" class="del" title="删除">删除</button>' +
       '</li>';
@@ -215,11 +218,11 @@ export function initList(ctx) {
 
   function renderSummary() {
     const scoped = scopedItems(state);
-    const open = scoped.filter((i) => !i.done);
+    const open = scoped.filter((i) => isItemActive(i));
     const todo = open.filter((i) => i.state === 'todo').length;
     const confirm = open.filter((i) => i.state === 'confirm').length;
     const relevant = open.filter((i) => i.relevant).length;
-    const done = scoped.filter((i) => i.done).length;
+    const done = scoped.filter((i) => i.done || i.cancelled).length;
     dom.statOpenEl.textContent = todo;
     dom.statRelevantEl.textContent = relevant;
     dom.statConfirmEl.textContent = confirm;
@@ -717,11 +720,7 @@ export function initList(ctx) {
     const targetIds = targets.map((el) => el.dataset.id);
     targetIds.forEach((id) => {
       const it = state.items.find((x) => x.id === id);
-      if (it) {
-        it.done = true;
-        it.doneAt = now;
-        it.updatedAt = now;
-      }
+      if (it) applyComplete(it, { source: 'user', now });
     });
     save();
     if (renderFloating) renderFloating();
@@ -784,11 +783,7 @@ export function initList(ctx) {
     // 立即提交数据状态，防止中断后数据丢失或重复点击双提交
     ids.forEach((id) => {
       const it = state.items.find((i) => i.id === id);
-      if (it) {
-        it.done = true;
-        it.doneAt = now;
-        it.updatedAt = now;
-      }
+      if (it) applyComplete(it, { source: 'user', now });
     });
     state.picked.clear();
     state.lastPickId = null;
@@ -852,9 +847,11 @@ export function initList(ctx) {
     }
 
     if (e.target.classList.contains('done-toggle')) {
-      item.done = e.target.checked;
-      item.doneAt = item.done ? Date.now() : null;
-      item.updatedAt = Date.now();
+      const res = applyToggleDone(item, e.target.checked, { source: 'user' });
+      if (!res.changed) {
+        e.target.checked = Boolean(item.done);
+        return;
+      }
       save();
       renderGroups();
       renderSummary();

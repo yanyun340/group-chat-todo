@@ -1,9 +1,26 @@
-// 右侧「解析」详情面板：提取依据、条件骨架、原文高亮、打开原文、手动排期与转正
+// 右侧「解析」详情面板：字段级证据拆解、状态变更时间线、原文高亮、手动排期、转正与恢复
 import { fmtDayCN, isValidDateKey, keyToDate } from '../rules/dates.js';
 import { displayText, escapeHTML, extractConditions } from '../rules/extractor.js';
+import {
+  analyzeItemEvidence,
+  applyDueDateChange,
+  applyPromote,
+  applyRestore,
+  applyTitleEdit,
+  buildTimelineEntries,
+  deriveScheduleStatus,
+  getItemStatusLabel
+} from '../rules/lifecycle.js';
 import { getGroupById } from '../store/state.js';
 
 export const TYPE_LABEL = { task: '任务', reminder: '提醒', request: '请求', note: '说明' };
+
+function fmtTimelineAt(ts) {
+  if (typeof ts !== 'number' || !Number.isFinite(ts)) return '时间未知';
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
 
 export function chipHTML(label, cls) {
   return '<span class="chip ' + cls + '">' + escapeHTML(label) + '</span>';
@@ -98,20 +115,13 @@ export function initDetail(ctx) {
       return;
     }
     if (nextText !== item.text) {
-      // 首次微调标题前先冻结原文本为逐字 evidence，保证详情「原文」证据区永不被标题修改覆盖
-      if (!item.evidence && typeof item.text === 'string' && item.text.trim()) {
-        item.evidence = item.text.trim();
+      const res = applyTitleEdit(item, nextText, { source: 'user' });
+      if (res.changed) {
+        save();
+        renderGroups?.();
+        renderAll();
+        announce('已更新待办标题');
       }
-      item.text = nextText;
-      item.updatedAt = Date.now();
-      const reasons = Array.isArray(item.reasons) ? item.reasons : [];
-      if (!reasons.includes('已手动微调标题')) {
-        item.reasons = reasons.concat('已手动微调标题');
-      }
-      save();
-      renderGroups?.();
-      renderAll();
-      announce('已更新待办标题');
     }
     exitTitleEdit();
     renderDetail(item);
@@ -131,14 +141,25 @@ export function initDetail(ctx) {
   function renderDetail(item) {
     exitTitleEdit();
     const typeKey = item.type || 'task';
-    const stateLabel = item.done ? '已完成' : (item.state === 'todo' ? '待办' : '待确认');
+    const stateLabel = getItemStatusLabel(item);
+    const stateChipCls = item.cancelled
+      ? 'chip--cancelled'
+      : ('chip--state' + (item.done ? ' chip--state-done' : ''));
+    const sched = deriveScheduleStatus(item, state.items);
 
     dom.detailTextEl.textContent = displayText(item);
 
     const meta = [
       chipHTML(TYPE_LABEL[typeKey], 'chip--type chip--type-' + typeKey),
-      chipHTML(stateLabel, 'chip--state' + (item.done ? ' chip--state-done' : ''))
+      chipHTML(stateLabel, stateChipCls)
     ];
+    if (sched.code === 'conflict') {
+      meta.push(chipHTML(sched.label, 'chip--sched chip--sched-conflict'));
+    } else if (sched.code === 'staggered') {
+      meta.push(chipHTML(sched.label, 'chip--sched chip--sched-staggered'));
+    } else if (sched.code === 'unscheduled') {
+      meta.push(chipHTML('未排期', 'chip--sched chip--sched-unscheduled'));
+    }
     if (item.deadline) meta.push(chipHTML('截止 ' + item.deadline, 'chip--deadline'));
     if (item.relevant) meta.push(chipHTML('与你相关', 'chip--me'));
     if (item.origin === 'ai-vision') meta.push(chipHTML('AI 识图', 'chip--ai chip--vision'));
@@ -152,11 +173,59 @@ export function initDetail(ctx) {
     if (item.source) meta.push('<span class="source">' + escapeHTML(item.source) + '</span>');
     dom.detailMetaEl.innerHTML = meta.join('');
 
+    if (dom.detailRestoreBlockEl) {
+      dom.detailRestoreBlockEl.hidden = !item.cancelled;
+    }
+
     dom.detailDateEl.value = item.dueDate || '';
     dom.detailDateClearBtn.disabled = !item.dueDate;
     dom.detailDateNoteEl.textContent = dateNote(item);
 
-    dom.detailPromoteBlockEl.hidden = !(item.state === 'confirm' && !item.done);
+    dom.detailPromoteBlockEl.hidden = !(item.state === 'confirm' && !item.done && !item.cancelled);
+
+    // 字段级确定性证据拆解（含证据不足降级标注）
+    if (dom.detailEvidenceGridEl) {
+      const ev = analyzeItemEvidence(item);
+      const cells = [
+        {
+          label: '发言人',
+          value: ev.speaker.value,
+          note: ev.speaker.note,
+          warn: ev.speaker.missing
+        },
+        {
+          label: '截止依据',
+          value: ev.deadline.value,
+          note: ev.deadline.note,
+          warn: ev.deadline.missing
+        },
+        {
+          label: '动作 / 判定',
+          value: ev.basis.value,
+          note: ev.basis.note,
+          warn: ev.basis.uncertain
+        },
+        {
+          label: '校验状态',
+          value: ev.verification.label,
+          note: item.line ? ('定位原文第 ' + item.line + ' 行') : (item.manual ? '非群聊提取来源' : '已关联上下文'),
+          warn: ev.verification.code === 'partial' || ev.verification.code === 'none'
+        }
+      ];
+      dom.detailEvidenceGridEl.innerHTML = cells.map((c) => (
+        '<div class="evidence-cell' + (c.warn ? ' evidence-cell--warn' : '') + '">' +
+          '<dt class="evidence-cell__k">' + escapeHTML(c.label) + '</dt>' +
+          '<dd class="evidence-cell__v">' + escapeHTML(c.value) + '</dd>' +
+          '<dd class="evidence-cell__n">' + escapeHTML(c.note) + '</dd>' +
+        '</div>'
+      )).join('');
+      if (dom.detailEvidenceGapsEl) {
+        dom.detailEvidenceGapsEl.hidden = !ev.gaps.length;
+        dom.detailEvidenceGapsEl.innerHTML = ev.gaps.map((g) => (
+          '<li>' + escapeHTML(g) + '</li>'
+        )).join('');
+      }
+    }
 
     const reasons = (item.reasons && item.reasons.length) ? item.reasons : ['未命中特定规则，按时间或相关性保留'];
     dom.detailReasonsEl.innerHTML = reasons.map((r) => '<li>' + escapeHTML(r) + '</li>').join('');
@@ -191,6 +260,38 @@ export function initDetail(ctx) {
     } else {
       dom.detailRawLabelEl.textContent = '';
       dom.detailRawTextEl.textContent = '';
+    }
+
+    // 状态变更时间线（含老数据只读兼容展示）
+    if (dom.detailTimelineBlockEl && dom.detailTimelineEl) {
+      const tl = buildTimelineEntries(item);
+      dom.detailTimelineBlockEl.hidden = !tl.entries.length;
+      if (dom.detailTimelineNoteEl) {
+        dom.detailTimelineNoteEl.hidden = !tl.legacy;
+        dom.detailTimelineNoteEl.textContent = tl.legacy ? '兼容视图' : '';
+      }
+      dom.detailTimelineEl.innerHTML = tl.entries.map((e) => {
+        const diffHtml = e.diff
+          ? '<span class="timeline__diff">' + escapeHTML(e.diff) + '</span>'
+          : '';
+        const evHtml = e.evidence
+          ? '<p class="timeline__ev">原文「' + escapeHTML(e.evidence) + '」</p>'
+          : '';
+        return (
+          '<li class="timeline__item timeline__item--' + escapeHTML(e.action) + '">' +
+            '<span class="timeline__dot" aria-hidden="true"></span>' +
+            '<div class="timeline__body">' +
+              '<div class="timeline__head">' +
+                '<span class="timeline__badge timeline__badge--' + escapeHTML(e.action) + '">' + escapeHTML(e.actionLabel) + '</span>' +
+                '<span class="timeline__source">' + escapeHTML(e.sourceLabel) + '</span>' +
+                '<time class="timeline__time">' + escapeHTML(fmtTimelineAt(e.at)) + '</time>' +
+              '</div>' +
+              '<p class="timeline__detail">' + escapeHTML(e.detail) + diffHtml + '</p>' +
+              evHtml +
+            '</div>' +
+          '</li>'
+        );
+      }).join('');
     }
   }
 
@@ -247,11 +348,8 @@ export function initDetail(ctx) {
   function setItemDueDate(item, key) {
     const cleanKey = key ? String(key).trim() : null;
     if (cleanKey && !isValidDateKey(cleanKey)) return;
-    item.dueDate = cleanKey;
-    item.dueDateSource = 'manual';
-    item.manualDue = Boolean(cleanKey);
-    item.dueDateInferred = false;
-    item.updatedAt = Date.now();
+    const res = applyDueDateChange(item, cleanKey, { source: 'user' });
+    if (!res.changed) return;
     if (cleanKey && state.view === 'calendar') {
       const d = keyToDate(cleanKey);
       if (d) {
@@ -267,14 +365,25 @@ export function initDetail(ctx) {
 
   function promoteToTodo() {
     const item = state.items.find((i) => i.id === state.selectedId);
-    if (!item || item.state !== 'confirm' || item.done) return;
-    item.state = 'todo';
-    item.updatedAt = Date.now();
-    item.reasons = (item.reasons || []).concat('由你手动确认为待办');
+    if (!item) return;
+    const res = applyPromote(item, { source: 'user', reasonNote: '由你手动确认为待办' });
+    if (!res.changed) return;
     save();
     renderAll();
     renderDetail(item);
     announce('已确认为待办');
+  }
+
+  function restoreFromCancel() {
+    const item = state.items.find((i) => i.id === state.selectedId);
+    if (!item || !item.cancelled) return;
+    const res = applyRestore(item, { source: 'user' });
+    if (!res.changed) return;
+    save();
+    renderGroups?.();
+    renderAll();
+    renderDetail(item);
+    announce('已从取消态恢复为待办');
   }
 
   dom.detailCloseBtn.addEventListener('click', closeDetail);
@@ -292,6 +401,7 @@ export function initDetail(ctx) {
     });
   }
   if (dom.detailPromoteBtn) dom.detailPromoteBtn.addEventListener('click', promoteToTodo);
+  if (dom.detailRestoreBtn) dom.detailRestoreBtn.addEventListener('click', restoreFromCancel);
   if (dom.detailEditBtn) dom.detailEditBtn.addEventListener('click', startTitleEdit);
   if (dom.detailEditSaveBtn) dom.detailEditSaveBtn.addEventListener('click', saveTitleEdit);
   if (dom.detailEditCancelBtn) {

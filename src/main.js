@@ -4,6 +4,13 @@ import { buildMultiGroupDemoPack } from './rules/demo-pack.js';
 import { ensureDueDates, isValidDateKey, keyToDate } from './rules/dates.js';
 import { extractAll, normalize } from './rules/extractor.js';
 import { detectChatChanges, filterRedundantExtractedItems, findDuplicateTodo } from './rules/changes.js';
+import {
+  applyDueDateChange,
+  applyPromote,
+  applyReschedule,
+  applyToggleDone,
+  ensureCreatedHistory
+} from './rules/lifecycle.js';
 import { freshItemId } from './rules/normalizer.js';
 import {
   createAppState,
@@ -69,6 +76,13 @@ const dom = {
   detailDateNoteEl: document.getElementById('detail-date-note'),
   detailPromoteBlockEl: document.getElementById('detail-promote-block'),
   detailPromoteBtn: document.getElementById('detail-promote'),
+  detailRestoreBlockEl: document.getElementById('detail-restore-block'),
+  detailRestoreBtn: document.getElementById('detail-restore'),
+  detailEvidenceGridEl: document.getElementById('detail-evidence-grid'),
+  detailEvidenceGapsEl: document.getElementById('detail-evidence-gaps'),
+  detailTimelineBlockEl: document.getElementById('detail-timeline-block'),
+  detailTimelineNoteEl: document.getElementById('detail-timeline-note'),
+  detailTimelineEl: document.getElementById('detail-timeline'),
   detailCondBlockEl: document.getElementById('detail-cond-block'),
   detailCondsEl: document.getElementById('detail-conds'),
   detailRawBtn: document.getElementById('detail-raw-btn'),
@@ -404,15 +418,19 @@ impl.applyExtractResult = function applyExtractResult(list, opts = {}) {
     it.groupId = it.groupId || targetGroupId;
     const old = findDuplicateTodo(state.items, it, { groupId: it.groupId });
     if (old) {
-      if (old.state === 'confirm' && !old.done && it.state === 'todo') {
-        old.state = 'todo';
-        old.updatedAt = now;
-        old.reasons = (old.reasons || []).concat('重新提取时判定为待办');
+      if (old.state === 'confirm' && !old.done && !old.cancelled && it.state === 'todo') {
+        applyPromote(old, {
+          source: 'system',
+          detail: '重新提取时判定为正式待办',
+          reasonNote: '重新提取时判定为待办',
+          now
+        });
         upgraded++;
       }
       return;
     }
     it.importedAt = now;
+    ensureCreatedHistory(it, { now });
     state.items.push(it);
     added++;
   });
@@ -471,10 +489,13 @@ impl.appendStreamItem = function appendStreamItem(item) {
 
   const old = findDuplicateTodo(state.items, item, { groupId: targetGroupId });
   if (old) {
-    if (old.state === 'confirm' && !old.done && item.state === 'todo') {
-      old.state = 'todo';
-      old.updatedAt = now;
-      old.reasons = (old.reasons || []).concat('重新提取时判定为待办');
+    if (old.state === 'confirm' && !old.done && !old.cancelled && item.state === 'todo') {
+      applyPromote(old, {
+        source: 'system',
+        detail: '重新提取时判定为正式待办',
+        reasonNote: '重新提取时判定为待办',
+        now
+      });
       ctx.renderGroups();
       ctx.renderAll();
       return { added: 0, upgraded: 1, skipped: 0, id: old.id };
@@ -483,6 +504,7 @@ impl.appendStreamItem = function appendStreamItem(item) {
   }
 
   item.importedAt = now;
+  ensureCreatedHistory(item, { now });
   state.items.push(item);
   state.importedAt = now;
   const openScoped = scopedItems(state).filter((i) => !i.done);
@@ -536,11 +558,10 @@ const assistantCtrl = initAssistant({
     );
     if (existing) {
       if (dueDate && !existing.dueDate) {
-        existing.dueDate = dueDate;
-        existing.dueDateSource = 'manual';
-        existing.manualDue = true;
-        existing.dueDateInferred = false;
-        existing.updatedAt = Date.now();
+        applyDueDateChange(existing, dueDate, {
+          source: 'assistant',
+          detail: `日程助手补全排期至 ${dueDate}`
+        });
         persistence.save();
         ctx.renderGroups();
         ctx.renderAll();
@@ -571,6 +592,7 @@ const assistantCtrl = initAssistant({
       dueDateSource: dueDate ? 'manual' : null,
       dueDateInferred: false
     };
+    ensureCreatedHistory(item, { source: 'assistant', detail: '通过日程助手对话创建', now });
     state.items.unshift(item);
     state.importedAt = now;
     state.filter = 'todo';
@@ -592,13 +614,16 @@ const assistantCtrl = initAssistant({
   completeItem: ({ id, done = true, reason = '' } = {}) => {
     const item = state.items.find((i) => i.id === id);
     if (!item) return null;
-    const now = Date.now();
-    item.done = Boolean(done);
-    item.doneAt = item.done ? now : null;
-    item.updatedAt = now;
-    if (reason) {
-      item.reasons = (Array.isArray(item.reasons) ? item.reasons : []).concat(`日程助手：${reason}`);
+    const res = applyToggleDone(item, Boolean(done), {
+      source: 'assistant',
+      detail: reason ? `日程助手：${reason}` : '',
+      reasonNote: reason ? `日程助手：${reason}` : ''
+    });
+    if (res.blocked === 'cancelled') {
+      announce(`「${item.text.slice(0, 20)}」已取消，需先恢复后再标记完成`);
+      return { id: item.id, blocked: 'cancelled' };
     }
+    if (!res.changed) return { id: item.id, done: item.done };
     persistence.save();
     ctx.renderGroups();
     ctx.renderAll();
@@ -608,14 +633,16 @@ const assistantCtrl = initAssistant({
   rescheduleItem: ({ id, dueDate, reason = '' } = {}) => {
     const item = state.items.find((i) => i.id === id);
     if (!item || !isValidDateKey(dueDate)) return null;
-    const now = Date.now();
-    item.dueDate = dueDate;
-    item.dueDateSource = 'manual';
-    item.manualDue = true;
-    item.dueDateInferred = false;
-    item.updatedAt = now;
+    const isStaggered = /(?:错峰|冲突|扎堆|避开|分流)/.test(String(reason || ''));
     const note = reason ? `日程助手：${reason}` : `日程助手：已改期至 ${dueDate}`;
-    item.reasons = (Array.isArray(item.reasons) ? item.reasons : []).concat(note);
+    const res = applyReschedule(item, {
+      dueDate,
+      source: 'assistant',
+      staggered: isStaggered,
+      detail: reason || `日程助手改期至 ${dueDate}`,
+      reasonNote: note
+    });
+    if (!res.changed) return { id: item.id, dueDate: item.dueDate };
     const parts = dueDate.split('-').map(Number);
     if (parts.length === 3 && !parts.some(Number.isNaN) && state.view === 'calendar') {
       state.calYear = parts[0];
@@ -631,11 +658,13 @@ const assistantCtrl = initAssistant({
   promoteItem: ({ id, reason = '' } = {}) => {
     const item = state.items.find((i) => i.id === id);
     if (!item) return null;
-    const now = Date.now();
-    item.state = 'todo';
-    item.updatedAt = now;
     const note = reason ? `日程助手：${reason}` : '日程助手：已确认为正式待办';
-    item.reasons = (Array.isArray(item.reasons) ? item.reasons : []).concat(note);
+    const res = applyPromote(item, {
+      source: 'assistant',
+      detail: reason || '日程助手确认为正式待办',
+      reasonNote: note
+    });
+    if (!res.changed) return { id: item.id, state: item.state };
     persistence.save();
     ctx.renderGroups();
     ctx.renderAll();
@@ -750,10 +779,15 @@ function loadMultiGroupDemoPack() {
     const prev = existingById.get(di.id);
     if (prev) {
       // 再次点击「多群演示包」时，将 9 条演示条目原地复位到最新动态排期，保留用户自建的其他条目
+      delete prev.cancelled;
+      delete prev.history;
       Object.assign(prev, di);
+      ensureCreatedHistory(prev, { now: prev.importedAt });
     } else {
-      state.items.push({ ...di });
-      existingById.set(di.id, di);
+      const freshDemo = { ...di };
+      ensureCreatedHistory(freshDemo, { now: freshDemo.importedAt });
+      state.items.push(freshDemo);
+      existingById.set(di.id, freshDemo);
     }
   }
   if (demoIds.length) persistence.unmarkDeleted(demoIds);
