@@ -153,15 +153,16 @@ group-chat-todo/
 ├── sample-chat.txt             # 合成群聊样本
 ├── PRD.md                      # 需求边界与验收标准（v2）
 ├── AGENTS.md                   # AI 协作者规则
-├── src/                        # 前端原生 ES Modules（22 个模块，零构建）
+├── src/                        # 前端原生 ES Modules（24 个模块，零构建）
 │   ├── main.js                 # 应用启动、事件装配与 3 群动态演示包装载
 │   ├── rules/
 │   │   ├── constants.js        # 词表、正则、标签规则与多服务商 AI 预设
 │   │   ├── dates.js            # 日期解析与锚定（支持闰年/时刻区间排除）
 │   │   ├── extractor.js        # 行解析、拆条、规则提取与整行级防注入
-│   │   ├── changes.js          # 群聊延期/改期/取消状态演化检测
+│   │   ├── lifecycle.js        # 共享任务生命周期状态机、只读日程派生与字段级确定性证据拆解
+│   │   ├── changes.js          # 群聊延期/改期/取消状态演化检测与语义去重
 │   │   ├── demo-pack.js        # 3 群 9 条纯合成动态演示包
-│   │   ├── normalizer.js       # 前后端唯一字段白名单与长度清洗源
+│   │   ├── normalizer.js       # 前后端唯一字段白名单（含 cancelled / history 保底截断）与长度清洗源
 │   │   ├── prompts.js          # 前后端共享提取 Prompt 唯一源
 │   │   └── evidence.js         # 逐字原文证据校验、幻觉与注入拦截（前后端共用）
 │   ├── store/
@@ -170,37 +171,41 @@ group-chat-todo/
 │   │   └── client.js           # SSE 流式消费、自定义模型配置与直连回退
 │   └── ui/
 │       ├── list.js             # 待办台、统计卡快捷筛选、关键词搜索、多选、拖拽与撤销
-│       ├── detail.js           # 解析面板、就地改标题保原文、高亮、排期与转正
+│       ├── detail.js           # 解析面板、字段级证据拆解、状态变更时间线、就地改标题保原文、排期/转正/取消恢复
 │       ├── calendar.js         # 月历、冲突提醒与「✦ 助手错峰」、.ics 导出与行动简报
 │       ├── changes.js          # 群聊变更提醒卡片（Human-in-the-Loop 一键确认）
 │       ├── groups.js           # 多群空间切换、新建/重命名/删除群聊
 │       ├── floating.js         # Document PiP 今明待办置顶悬浮窗（与主页面双向同步）
 │       ├── pipeline.js         # 三步流式 Agent 进度与思考可视化卡片
-│       ├── ingest.js           # 截图 Ctrl+V 压缩、Canvas 合成「试例图」与 .txt/.json 拖入
-│       ├── assistant.js        # 双轨语音可控 Action Agent 抽屉（新建/完成/改期/转正卡片）
-│       ├── eval.js             # 40 样本 10 场景规则 vs AI 评测与 3 路消融面板
+│       ├── ingest.js           # 截图 Ctrl+V 压缩/长图分片、纯 Web 窗口连拍、Canvas「试例图」与 .txt/.json 拖入
+│       ├── assistant.js        # 日程 Action Agent 抽屉（新建/完成/改期/转正/直发 .ics 卡片与跨群跳转）
+│       ├── voice.js            # 双轨语音输入控制器（Web Speech + 云端 MediaRecorder ASR）
+│       ├── eval.js             # 46 样本 11 场景规则 vs AI 评测与 3 路消融面板
 │       └── theme.js            # 纸白 / 牛皮纸 / 墨夜三主题切换与开屏控制
-├── server/                     # 零外部依赖 Node.js 后端（13 个模块）
-│   ├── index.js                # HTTP 静态托管 + API 路由 + 公网多访客隔离
+├── server/                     # 零外部依赖 Node.js 后端（18 个模块）
+│   ├── index.js                # 轻量装配入口（303 行）：工作区解析、安全头、路由分发与静态隔离
+│   ├── http-utils.js           # HTTP 响应、代理 IP、鉴权、请求体读取、静态安全白名单与双写合并
+│   ├── routes/                 # 按领域拆分的 3 组路由（workspace.js / extract.js / tools.js）
 │   ├── env.js                  # 零依赖 .env 解析与配置加载
 │   ├── llm.js                  # 统一上游模型网关、密钥隔离、IPv6 全段 SSRF 与 DNS 防护
 │   ├── storage.js              # 多群 JSON 持久化（串行事务锁 + 单次损坏备份）
 │   ├── ratelimit.js            # 单 IP / 全局每日额度熔断
 │   ├── agent.js                # 三步流式 Agent 编排 + 变更事件推送 + 防注入清洗
-│   ├── vision.js               # deepseek-flash 多模态识图
+│   ├── vision.js               # deepseek-flash 多模态识图与多片转写合并
 │   ├── asr.js                  # 云端 ASR 语音转写服务（SenseVoiceSmall / Whisper）
-│   ├── assistant.js            # 可控日程 Action Agent（[[TODO_ACTIONS]] + 离线错峰）
-│   ├── ics.js                  # RFC 5545 .ics 生成器
+│   ├── assistant.js            # 自然语言流式日程助手编排与本地兜底回复
+│   ├── assistant-actions.js    # 纯本地上下文摘要、草案拆条、错峰与 .ics 动作规划引擎
+│   ├── ics.js                  # RFC 5545 .ics 生成器（支持 STATUS:CANCELLED）
 │   ├── digest.js               # 行动简报 Markdown 生成器
-│   ├── eval.js                 # 40 样本 10 场景评测与 3 路消融运行器
-│   └── mcp.js                  # 轻量 JSON-RPC 2.0 MCP Server
+│   ├── eval.js                 # 46 样本 11 场景评测与 3 路消融运行器
+│   └── mcp.js                  # 轻量 JSON-RPC 2.0 MCP Server（接入 lifecycle 状态机）
 ├── scripts/run-eval.mjs        # 离线基准评测与 3 路消融 CLI（npm run eval:benchmark）
-├── manifest.json / sw.js       # 零依赖 PWA 桌面独立窗口清单与离线预缓存 Service Worker（v14）
+├── manifest.json / sw.js       # 零依赖 PWA 桌面独立窗口清单与离线预缓存 Service Worker（v26）
 ├── icons/                      # 品牌应用图标（SVG / 192px / 512px）
 ├── render.yaml                 # Render 一键部署配置
 ├── eval/
-│   └── benchmark.json          # 40 条纯合成标注评测集（10 大场景，含防提示词注入）
-├── tests/                      # 93 项 node --test 自动化测试套件（14 个测试文件）
+│   └── benchmark.json          # 46 条纯合成标注评测集（11 大场景，含防提示词注入与口语隐含语义）
+├── tests/                      # 121 项 node --test 自动化测试套件（16 个测试文件）
 └── docs/
     ├── V2-PLAN.md              # 本文件（多会话共享活文档）
     └── prompt-log/             # 省赛 4 条 + 国赛新增 5 条（共 9 条）完整 Prompt 链
@@ -237,4 +242,5 @@ group-chat-todo/
 | 2026-12-07 21:20 | 二次全栈集成与安全深度审核加固 | 针对首次审核后 14 个新提交完成 P0–P3 清零：① `POST /api/mcp` 接入 `X-Workspace-Id` 访客隔离与全局空间 `INGEST_TOKEN` 鉴权 + `maxTextChars` 校验；② `getClientIp` 按边缘头与 `TRUST_PROXY_HOPS` 防 XFF 首段伪造；③ `pruneWorkspaceFilesIfNeeded` 串行化并配合 `storage.flush()` 消除并发竞态；④ 导出并全量透传前端 `X-Workspace-Id` 至 `/api/export/ics`、`/api/digest`、`/api/assistant/chat`；⑤ 统一 `focusItem` 修复 Document PiP 悬浮窗跨群串写原文、双向勾选同步与跨零点刷新；⑥ `sw.js` 升级 `v3` 全量预缓存 18 个 `src/` 模块并支持 `/?source=pwa` 离线导航回退，`manifest.json` 拆分 `any`/`maskable`；同步 `README.md`、`docs/V2-PLAN.md` 与 `.gitignore`，`npm test` 增至 **52/52 全通** | **二次全栈审核与加固完成**，进入 **Phase 3（录剪 5–8 分钟 1080p 演示视频并终验提交）** | `4388ec9` / `2fbd0ce` / `e1a2045` |
 | 2026-12-13 17:15 | 国赛冲刺全面升级与冷启动三轮盲审收官 | ① 后端/规则/前端历史 P0–P2 Bug 清零（含 IPv6 8×16-bit 全段 SSRF & DNS 防护、反代伪造头、单次损坏备份、8 项日期边界与时刻区间排除、墨夜主题对比度与 390px 0px 溢出）；② 新增群聊延期/改期/取消状态演化检测（`src/rules/changes.js` + `src/ui/changes.js` + SSE `event: changes`）；③ 语音日程助手升级为可控 Action Agent（`create`/`complete`/`reschedule`/`promote` 确认卡片 + 局部 DOM 刷新）并联动日历 **`✦ 助手错峰`**；④ 新增 3 群 9 条动态「多群演示包」、Canvas 合成「试例图」、统计卡快捷筛选、列表关键词搜索与详情就地改标题保原文；⑤ 评测集扩展至 **40 条 10 类**（新增 4 条防注入对抗 + 严格全对口径 + 三道防注入闭环 + `scripts/run-eval.mjs` 3 路消融 CLI）；⑥ 经冷启动独立只读子智能体全栈盲审，修复 Split-Brain 覆写、RFC 8215 NAT64、MCP 防误删访客文件、Vision 严格模式变量与 4 处次级 UI 时间戳遗漏；⑦ 完成 14/14 真机无头 Chromium 三主题/390px 移动端 E2E（0 报错）、93/93 自动化测试、新增 Prompt 链 `08`/`09`（共 9 条）并同步文档与重建 PDF | **国赛软件与书面文档交付就绪**，剩余 **Phase 3（录剪 5–8 分钟 1080p 演示视频与打包提交）** | `1cf2443` → `9b40d4a` |
 | 2026-12-13 20:09 | 超长图无损分片 + 纯 Web 窗口连拍 + 大图 Lightbox + Windows 伴侣 | ① 前端 `src/ui/ingest.js` 新增超长截图 Canvas 垂直无损分片（12% 重叠防腰斩）、多图连续 `Ctrl+V`/批量拖入/多选、纯 Web `getDisplayMedia` 窗口连拍（64×48 复合变化检测 + 停稳自动抓拍 + 尾帧兜底 + 向上翻旧→新反转）、横向缩略图条与高清大图 Lightbox 弹窗（左右切图/键盘方向键/快捷移除），并将「● 窗口连拍」提升至输入台主操作栏；② 后端 `server/vision.js` 与 `server/index.js` 扩展 `/api/extract/vision` 与 `/api/ingest` 支持 `images[]` 两阶段管线（逐片转写 + 重叠行去重 + 复用三步提取与跨屏变更检测，免费上限 6 片整批扣 1 额、自有 Key 上限 12 片），并同步 `sw.js` 缓存至 `v18`；③ 新增纯原生零依赖 Windows 自动滚屏伴侣 `scripts/scroll-capture.ps1`（UTF-8 BOM + CRLF、DPI 感知）与双击入口 `群聊自动长截屏.bat`；④ 通过独立只读冷启动盲审修复 PS 5.1 BOM 编码、12MB 请求体预拒、`/api/ingest` 断连中止与防吞变更、`visionExtract` `resetStream` 回滚与 `.bat` 输入校验，新增 6 项回归测试，`npm test` **104/104 全通**并完成三主题与 390px 移动端实拍验收 | **多图/长截屏与纯 Web 窗口连拍闭环已完成**，可直接用于日常群聊抓取与 Phase 3 演示录屏 | 本次提交 |
-| 2026-12-14 19:05 | `#pipeline` 智能梳理进度升级 + 语义去重 + 日历直达定位 | ① 就地升级原站主栏顶部 `#pipeline`（`index.html` / `styles.css` / `src/ui/pipeline.js` / `src/main.js` / `src/ai/client.js`）：采用通俗主文案（`AI 智能梳理进度`、`01 过滤闲聊与废话` / `02 拆解事项与截止时间` / `03 对照原句落进待办`、`AI 思考过程`）并克制保留 `deepseek-flash` 模型标、额度、幻觉拦截与降级提示；② 提取中展示实时写入与虚线占位槽，完成后移除占位槽并保留全量可上下滚动清单（`max-height: 248px`），新增右上角 `×` 手动关闭按钮、去掉易误导的假勾选框，并对去重/转正条目显式标注 `清单已有 · 已跳过` / `已转待办`；③ 在 `src/rules/changes.js` 新增前后端共用 `findDuplicateTodo`（精确文本 + 同源原文证据 + 严格长度比/纯 Dice 主题去重 + 双向数字/中文序号/字母组别/括号备注/同日时段防误杀护栏），统一接入前端与 `/api/ingest`、`/api/mcp`；④ 升级 `focusItem` 在日历视图下直接跳转对应年月/日期格子（或未排期区）并高亮滚动到位、同步刷新统计筛选栏；⑤ 更新 `sw.js` 缓存至 `v24`，完成两轮冷启动独立审查修复全部必改项与建议项，`npm test` **110/110 全通**并完成三主题/390px 移动端/重复零新增/日历跳转实机验收 | 本轮交互升级与安全边界全面闭环，已提交并推送至 `origin/main` | 本次提交 |
+| 2026-12-14 19:05 | `#pipeline` 智能梳理进度升级 + 语义去重 + 日历直达定位 | ① 就地升级原站主栏顶部 `#pipeline`（`index.html` / `styles.css` / `src/ui/pipeline.js` / `src/main.js` / `src/ai/client.js`）：采用通俗主文案（`AI 智能梳理进度`、`01 过滤闲聊与废话` / `02 拆解事项与截止时间` / `03 对照原句落进待办`、`AI 思考过程`）并克制保留 `deepseek-flash` 模型标、额度、幻觉拦截与降级提示；② 提取中展示实时写入与虚线占位槽，完成后移除占位槽并保留全量可上下滚动清单（`max-height: 248px`），新增右上角 `×` 手动关闭按钮、去掉易误导的假勾选框，并对去重/转正条目显式标注 `清单已有 · 已跳过` / `已转待办`；③ 在 `src/rules/changes.js` 新增前后端共用 `findDuplicateTodo`（精确文本 + 同源原文证据 + 严格长度比/纯 Dice 主题去重 + 双向数字/中文序号/字母组别/括号备注/同日时段防误杀护栏），统一接入前端与 `/api/ingest`、`/api/mcp`；④ 升级 `focusItem` 在日历视图下直接跳转对应年月/日期格子（或未排期区）并高亮滚动到位、同步刷新统计筛选栏；⑤ 更新 `sw.js` 缓存至 `v24`，完成两轮冷启动独立审查修复全部必改项与建议项，`npm test` **110/110 全通**并完成三主题/390px 移动端/重复零新增/日历跳转实机验收 | 本轮交互升级与安全边界全面闭环，已提交并推送至 `origin/main` | `d081c1c` |
+| 2026-12-20 12:30 | P0 状态时间线与证据底座 + P1 千行文件拆分 + P2 叙事对齐 | ① **P0**：新增共享状态机与字段级确定性证据拆解模块 `src/rules/lifecycle.js`，在 `src/rules/normalizer.js` 定死 `cancelled` 与 `history`（上限 20 保底首条 `created`）白名单，全链路接入前端视图、在线 SSE `appendStreamItem`、多群演示包、双写并发合并、`server/mcp.js`、`server/ics.js`（`STATUS:CANCELLED`）、`server/digest.js` 与 `server/assistant.js`；详情面板新增 2×2 字段级证据拆解、证据缺口诚实提示、状态变更时间线与已取消一键恢复；② **P1**：精准拆分 3 个千行文件——`server/assistant.js`（1,380→507 行，拆出 `server/assistant-actions.js`）、`server/index.js`（1,493→303 行，拆出 `server/http-utils.js` + `server/routes/{workspace,extract,tools}.js`）、`src/ui/assistant.js`（1,380→984 行，拆出 `src/ui/voice.js`），同步 `sw.js` 缓存至 `v26`（覆盖 24/24 模块）；③ 两轮冷启动只读独立审查清零全部 Critical/Required 跨层隐患，`npm test` **121/121 全通**，无头 Chromium 三主题/390px/助手抽屉实机验收 0 报错；④ **P2**：对齐全仓文档、两条主线叙事、可复现评测口径与 11 页 PDF | 准备按 P0 / P1 / P2 细粒度提交推送并实测 Render 线上环境，随后进入录屏打包 | 待提交 |

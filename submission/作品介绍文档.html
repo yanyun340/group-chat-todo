@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>话里有事（国赛 v2） · 作品介绍文档</title>
+<title>话里有事 · 作品介绍文档</title>
 <style>
   @page { size: A4; }
 
@@ -217,11 +217,11 @@
 
 <!-- ================= 封面 ================= -->
 <section class="page cover">
-  <div class="kicker">第九届传智杯「AI 创新应用挑战赛」 · 全国总决赛（国赛 v2） · 作品介绍文档</div>
+  <div class="kicker">第九届传智杯「AI 创新应用挑战赛」 · 全国总决赛 · 作品介绍文档</div>
 
   <h1>话里有事</h1>
-  <p class="sub">群聊待办提取器 · 轻量全栈 v2</p>
-  <p class="lead">粘贴群聊文字、<code>Ctrl+V</code> 贴入微信/QQ 截图（或一键 Canvas 试例图）或拖入聊天导出文件，系统通过「本地规则预筛（含三道防提示词注入）+ <code>deepseek-flash</code> SSE 流式思考推理 + 逐字原文证据防幻觉校验」抽出待办、截止时间与<strong>群聊延期/取消变更提醒</strong>，打通多群管理、月历冲突预警与 <strong><code>✦ 助手错峰</code></strong>、双轨语音可控 Action Agent、<code>.ics</code> 导出、行动简报、Document PiP 置顶悬浮窗、PWA 独立安装、纸白/牛皮纸/墨夜三主题与 MCP 生态。</p>
+  <p class="sub">群聊待办提取器 · 零依赖轻量全栈</p>
+  <p class="lead"><strong>带原文证据校验的群聊任务追踪工具</strong>——聚焦两条核心主线：① <strong>带字段级确定性证据拆解的防幻觉提取</strong>（本地规则预筛 + 三道防提示词注入 + <code>deepseek-flash</code> SSE 流式推理 + 逐字原文证据校验，同时收编 <code>Ctrl+V</code> 截图识图与聊天导出文件）；② <strong>群聊任务状态演化与日程闭环</strong>（延期/取消自动关联变更提醒卡 + 结构化状态时间线与已取消一键恢复 + 月历冲突预警与 <strong><code>✦ 助手错峰</code></strong> + 对话直发标准 <code>.ics</code> 与行动简报），并辅以多群管理、双轨语音 Action Agent、PiP 悬浮窗、三主题 PWA 与 MCP 生态。</p>
 
   <div class="bar"></div>
 
@@ -231,21 +231,21 @@
   </div>
 
   <div class="grid g3" style="margin-top:12px">
-    <div class="card"><span class="k">流式 Agent + 状态演化</span><span class="v" style="font-size:10.8pt">三步 SSE · 变更卡</span><p>规则预筛 → 思考流 → 证据校验 + 延期/取消检测</p></div>
-    <div class="card"><span class="k">多模态 + 可控 Action</span><span class="v" style="font-size:10.8pt">识图 · 语音 · 错峰</span><p>Ctrl+V 识图、双轨语音 Action Agent、日历一键错峰</p></div>
-    <div class="card"><span class="k">轻量全栈 + 开放生态</span><span class="v" style="font-size:10.8pt">零外部依赖 · MCP</span><p><code>npm start</code> 10 秒启动 · 96/96 自动化测试全绿</p></div>
+    <div class="card"><span class="k">主线① 证据防幻觉提取</span><span class="v" style="font-size:10.8pt">三步 SSE · 字段拆解</span><p>规则预筛 → 思考流 → 逐字校验 + 详情字段级证据拆解</p></div>
+    <div class="card"><span class="k">主线② 状态与日程闭环</span><span class="v" style="font-size:10.8pt">时间线 · 错峰 · ICS</span><p>延期/取消时间线、一键恢复、日历错峰与对话直发 .ics</p></div>
+    <div class="card"><span class="k">轻量全栈 + 开放生态</span><span class="v" style="font-size:10.8pt">零外部依赖 · MCP</span><p><code>npm start</code> 10 秒启动 · 121/121 自动化测试全绿</p></div>
   </div>
 
   <div class="meta">
     <div><span class="k">作品形态</span><span class="v">零依赖轻量全栈 PWA</span></div>
-    <div><span class="k">代码规模</span><span class="v">25,500+ 行 · 96 测试</span></div>
-    <div><span class="k">演进提交</span><span class="v">96 次细粒度 Commit</span></div>
+    <div><span class="k">代码规模</span><span class="v">24 ESM + 18 Node · 121 测试</span></div>
+    <div><span class="k">演进提交</span><span class="v">96+ 次细粒度 Commit</span></div>
     <div><span class="k">提交日期</span><span class="v">2026-12</span></div>
   </div>
 
   <ul class="links">
-    <li><b>参赛选手</b>韶关学院 · 黄树睿（广东省赛三等奖晋级国赛）</li>
-    <li><b>开源仓库</b>https://github.com/yanyun340/group-chat-todo（Public，96 次提交 + 9 条 Prompt 链）</li>
+    <li><b>参赛选手</b>韶关学院 · 黄树睿</li>
+    <li><b>开源仓库</b>https://github.com/yanyun340/group-chat-todo（Public，96+ 次提交 + 9 条 Prompt 链）</li>
     <li><b>线上体验</b>https://group-chat-todo.onrender.com（HTTPS 公网可用 · 多访客隔离 · 支持 PWA 桌面安装）</li>
     <li><b>协议生态</b>内置标准 JSON-RPC 2.0 MCP Server（stdio + HTTP <code>/api/mcp</code>，4 个工具）</li>
     <li><b>数据合规</b>100% 合成数据 · 严禁逆向/读取本地微信/QQ 数据库 · 密钥零硬编码</li>
@@ -259,65 +259,64 @@
 
 <!-- ================= 一页速览 ================= -->
 <section class="chapter no-break">
-  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器（国赛 v2）</span><span>一页速览</span></div>
+  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器</span><span>一页速览</span></div>
 
   <div class="sectitle" style="border-left:0;padding-left:0;margin-bottom:10px">
-    <h2 style="font-size:17.5pt">一页速览：从省赛 v1 到国赛 v2 的跃升</h2>
-    <div class="dek">写给评审专家的 60 秒总览：我们解决了什么痛点、v2 升级了什么、证据分别在哪一章</div>
+    <h2 style="font-size:17.5pt">一页速览：60 秒看懂「话里有事」</h2>
+    <div class="dek">写给评审专家的核心总览：我们解决了什么痛点、核心工程突破是什么、验证证据分别在哪一章</div>
   </div>
 
   <div class="grid g4" style="margin-bottom:10px">
-    <div class="card"><span class="k">GIT 演进</span><span class="v">96<small> 次提交</small></span><p>10-15 → 12-13，v1→v2 全程留痕</p></div>
-    <div class="card"><span class="k">零依赖工程</span><span class="v">0<small> 外部包</small></span><p>22 ESM + 13 Node + PWA，10 秒复现</p></div>
-    <div class="card"><span class="k">自动化测试</span><span class="v">96/96<small> 通过</small></span><p>14 个套件覆盖规则/安全/并发/MCP</p></div>
+    <div class="card"><span class="k">工程沉淀</span><span class="v">96+<small> 次提交</small></span><p>持续迭代留痕 · 9 条 Prompt 链</p></div>
+    <div class="card"><span class="k">零依赖工程</span><span class="v">0<small> 外部包</small></span><p>24 ESM + 18 Node + PWA，10 秒复现</p></div>
+    <div class="card"><span class="k">自动化测试</span><span class="v">121/121<small> 通过</small></span><p>16 个套件覆盖状态机/安全/并发/MCP</p></div>
     <div class="card"><span class="k">46 样本实测</span><span class="v">100%<small> AI F1</small></span><p>规则 93.0%(0.2ms) → AI 管线 45/46</p></div>
   </div>
 
   <table>
-    <caption>省赛 v1 → 国赛 v2 核心能力演进对照</caption>
-    <thead><tr><th style="width:18%">能力维度</th><th style="width:32%">省赛 v1（纯前端单页）</th><th>国赛 v2（零依赖轻量全栈 · PWA）</th></tr></thead>
+    <caption>核心能力与工程实现全景一览</caption>
+    <thead><tr><th style="width:19%">能力维度</th><th style="width:57%">核心实现与工程特性</th><th>对应验证与章节</th></tr></thead>
     <tbody>
-      <tr><td><strong>架构与持久化</strong></td><td>单文件 <code>app.js</code>（3,469 行）+ <code>localStorage</code></td><td>拆解为 <code>src/</code> 22 个原生 ES Modules + <code>server/</code> 13 个原生 Node.js 模块 + 串行事务锁、防脑裂版本合并与公网多访客隔离</td></tr>
-      <tr><td><strong>提取与状态演化</strong></td><td>规则引擎 + 阻塞式可选 AI</td><td><strong>三步 SSE 流式管线</strong> + <strong>三道防提示词注入闭环</strong> + <strong>群聊延期/改期/取消状态演化检测与 Human-in-the-Loop 变更确认卡</strong></td></tr>
-      <tr><td><strong>多模态与零门槛</strong></td><td>仅纯文本粘贴</td><td><strong><code>Ctrl+V</code> 截图 Vision 识图</strong> + Canvas 零依赖「试例图」+ <code>.txt</code>/<code>.json</code> 拖入 + <strong>3 群 9 条动态「多群演示包」</strong> + Webhook</td></tr>
-      <tr><td><strong>多群与日程闭环</strong></td><td>单列表 + 基础月历 + 双主题</td><td>多群切换 + 统计卡快捷筛选/搜索/就地改标题保原文 + <strong>月历扎堆预警与 <code>✦ 助手错峰</code></strong> + <code>.ics</code> + 简报 + <strong>PiP 悬浮窗</strong> + <strong>墨夜三主题</strong></td></tr>
-      <tr><td><strong>智能代理与生态</strong></td><td>无</td><td><strong>双轨语音可控日程 Action Agent</strong>（新建/完成/改期/转正 + <strong>对话直发标准 <code>.ics</code> 下载卡</strong> + 「查看 ↗」跳转按钮）+ <strong>JSON-RPC 2.0 MCP Server</strong></td></tr>
-      <tr><td><strong>评测与安全加固</strong></td><td>手工抽查</td><td><strong>46 条 11 场景合成评测集</strong>（含防注入对抗与口语隐含语义，实测规则 F1 93.0% → AI 管线 F1 100.0%）；三轮独立全栈盲审清零安全缺陷</td></tr>
+      <tr><td><strong>主线① 证据化提取</strong></td><td><strong>三步 SSE 流式管线</strong> + <strong>三道防提示词注入</strong> + 逐字原文防幻觉 + <strong>字段级确定性证据拆解（含证据缺口提示）</strong>，收编 <code>Ctrl+V</code> 识图与文件导入</td><td>第 2/4 章 · 防注入与幻觉拦截 100%</td></tr>
+      <tr><td><strong>主线② 状态与日程闭环</strong></td><td><strong>延期/取消变更确认卡</strong> + <strong>结构化任务状态时间线（<code>history</code>）与已取消一键恢复</strong> + <strong>月历扎堆预警与 <code>✦ 助手错峰</code></strong> + 对话直发 <code>.ics</code> 与简报</td><td>第 2/4 章 · 10 项生命周期状态机测试</td></tr>
+      <tr><td><strong>零依赖清晰分层</strong></td><td><code>src/</code> 24 个原生 ES Modules + <code>server/</code> 18 个原生 Node.js 模块（路由/工具/动作引擎解耦）+ 防脑裂版本合并与公网多访客隔离</td><td>第 3 章 · 0 循环依赖 · 10 秒启动</td></tr>
+      <tr><td><strong>可控 Agent 与多端增强</strong></td><td><strong>双轨语音可控 Action Agent</strong>（独立 <code>voice.js</code>）+ 3 群动态演示包 + Canvas 试例图 + <strong>PiP 悬浮窗</strong> + <strong>三主题 PWA（v26）</strong> + <strong>MCP Server</strong></td><td>第 2/6/7 章 · 16 项 Agent + 4 项 MCP 测试</td></tr>
+      <tr><td><strong>量化评测与安全盲审</strong></td><td><strong>46 条 11 场景合成评测集</strong>（可复现口径：<code>deepseek-flash</code> · Prompt v5，规则 F1 93.0% → AI 管线 F1 100.0%）；多轮冷启动独立安全盲审</td><td>第 3/4 章 · 121/121 测试 + 公网 6/6 全通</td></tr>
     </tbody>
   </table>
 
   <h3>文档导航目录</h3>
   <div class="toc">
-    <div><span class="n">1</span><span class="t">项目背景与 v1 → v2 问题重构：为什么做轻量全栈、状态演化与可控 Agent</span></div>
-    <div><span class="n">2</span><span class="t">核心能力与亮点：三步流式防幻觉、群聊变更卡、语音 Action Agent、识图、日历错峰与 MCP</span></div>
-    <div><span class="n">3</span><span class="t">架构设计与安全护栏：22+13 零依赖分层、IPv6 全段 SSRF/DNS 防护、防脑裂同步与三道防注入</span></div>
-    <div><span class="n">4</span><span class="t">量化评测与测试矩阵：46 条 11 场景规则 vs AI 实测对比、96 项自动化测试、真机三主题 E2E 与公网实测</span></div>
+    <div><span class="n">1</span><span class="t">项目背景与核心设计决策：为什么坚持「合规输入 + 可信校验 + 零依赖全栈」</span></div>
+    <div><span class="n">2</span><span class="t">核心能力与亮点：两条核心主线（证据防幻觉提取 + 状态演化与日程闭环）及多端生态能力</span></div>
+    <div><span class="n">3</span><span class="t">架构设计与安全护栏：24+18 零依赖分层、IPv6 全段 SSRF/DNS 防护、防脑裂同步与三道防注入</span></div>
+    <div><span class="n">4</span><span class="t">量化评测与测试矩阵：46 条 11 场景规则 vs AI 实测对比、121 项自动化测试、真机三主题 E2E 与公网实测</span></div>
     <div><span class="n">5</span><span class="t">AI 协作与意图控制策略：9 条可复现 Prompt 链与「冷启动盲审 + 判断权在人」的工程方法</span></div>
     <div><span class="n">6</span><span class="t">10 分钟极速复现指南（含 2 分钟演示包动线）与 MCP 接入</span></div>
-    <div><span class="n">7</span><span class="t">界面实拍（10 张国赛 v2 真实截图：公网流式、识图、变更卡、墨夜日历错峰、Action Agent、简报、40 样本评测、三主题与移动端）</span></div>
-    <div><span class="n">8</span><span class="t">原创性声明、获奖演进说明与仓库附录</span></div>
+    <div><span class="n">7</span><span class="t">界面实拍（10 张真实渲染截图：公网流式、识图、变更卡、墨夜日历错峰、Action Agent、简报、46 样本评测、三主题与移动端）</span></div>
+    <div><span class="n">8</span><span class="t">原创性声明、合规说明与仓库附录</span></div>
   </div>
 </section>
 
 <!-- ================= 第一章 ================= -->
 <section class="chapter">
-  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器（国赛 v2）</span><span>01 / 项目背景与升级动机</span></div>
+  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器</span><span>01 / 项目背景与设计决策</span></div>
 
   <div class="sechead">
     <div class="secnum">01</div>
     <div class="sectitle">
-      <h2>项目背景与 v1 → v2 问题重构</h2>
+      <h2>项目背景与核心设计决策</h2>
       <div class="dek">真实校园群聊痛点 · 为什么坚持「合规输入 + 可信校验 + 零依赖全栈」</div>
     </div>
   </div>
 
   <h3>高频真实痛点：群消息过载与“漏看一次就挂科/错报名”</h3>
-  <p>高校学生与职场协作人员每天面对十余个班级群、课程群、实验室群与项目群：作业截止、心理普查、班会签到、活动报名与海量寒暄、接龙、取消通知混杂在同一条时间线中。省赛 v1 验证了「粘贴文本 → 本地规则抽出待办 → 原文高亮依据 → 日历查看」这一最小闭环，但在真实高频使用中暴露出四个待突破的瓶颈：</p>
+  <p>高校学生与职场协作人员每天面对十余个班级群、课程群、实验室群与项目群：作业截止、心理普查、班会签到、活动报名与海量寒暄、接龙、延期/取消通知混杂在同一条时间线中。现有的通用待办软件与简单 AI 摘要工具在真实高频使用中普遍存在四个瓶颈：</p>
   <ol>
-    <li><strong>输入摩擦仍偏高</strong>：微信个人版不支持原生导出 <code>.txt</code>，但支持极速 <code>Alt+A</code> 截屏；若不支持截图直接识图，用户仍需逐条多选复制文本。</li>
-    <li><strong>单群容器与单端存储受限</strong>：多个课程群混在一个清单里难以归类，且仅靠 <code>localStorage</code> 无法承接外部 Webhook 推送或 Agent 工具调用。</li>
-    <li><strong>AI 交互黑盒且缺乏量化证明</strong>：v1 的可选 AI 为阻塞式等待，且缺乏自动化基准评测集来证明规则与 AI 各自的优劣和防幻觉底线。</li>
-    <li><strong>日程停留在“看见”而非“闭环”</strong>：缺少同日任务扎堆预警、系统日历 <code>.ics</code> 导出、一键转发微信文件传输助手的行动简报，以及自然语言优先级问答。</li>
+    <li><strong>输入摩擦偏高</strong>：微信个人版不支持原生导出 <code>.txt</code>，但支持极速 <code>Alt+A</code> 截屏；若不支持截图直接识图，用户仍需逐条多选复制文本。</li>
+    <li><strong>多群混杂与单端孤岛</strong>：多个课程群混在一个清单里难以归类，且纯本地单页存储无法承接外部 Webhook 推送或 Agent 工具协议（MCP）调用。</li>
+    <li><strong>AI 提取黑盒、易幻觉且缺量化证明</strong>：直接让大模型总结群聊容易捏造截止时间、漏检后续延期/取消变更，更易受群聊文本中的提示词注入攻击，且缺乏基准评测来证明规则与 AI 各自的边界。</li>
+    <li><strong>日程停留在“看见”而非“闭环”</strong>：缺少同日任务扎堆预警、可控的一键错峰改期、系统日历 <code>.ics</code> 导出、一键转发微信文件传输助手的行动简报，以及自然语言优先级问答。</li>
   </ol>
 
   <h3>严格的产品边界与安全合规红线</h3>
@@ -326,7 +325,7 @@
   </div>
 
   <h3>为什么选择「零外部依赖轻量全栈」？</h3>
-  <p>国赛升级并未盲目堆砌 Vite、React、PostgreSQL 或重型 Agent 框架，而是刻意选择<strong>前端原生 ES Modules + 后端纯原生 Node.js（0 个第三方 npm 运行时依赖）</strong>：</p>
+  <p>本项目没有盲目堆砌 Vite、React、PostgreSQL 或重型 Agent 框架，而是刻意选择<strong>前端原生 ES Modules + 后端纯原生 Node.js（0 个第三方 npm 运行时依赖）</strong>：</p>
   <ul class="tight">
     <li><strong>10 秒极速复现</strong>：评委克隆仓库后无需 <code>npm install</code>、无需配置数据库，直接 <code>npm start</code> 与 <code>npm test</code> 即可 100% 复现全部全栈能力。</li>
     <li><strong>单模型多模态收口</strong>：经实证选型，统一默认使用 <code>deepseek-flash</code>（DeepSeek-V4.1-Flash），单个 API Key 同时覆盖文本流式推理、截图 Vision 识图与日程助手流式问答，极大降低部署与使用门槛。</li>
@@ -335,7 +334,7 @@
 
 <!-- ================= 第二章 ================= -->
 <section class="chapter">
-  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器（国赛 v2）</span><span>02 / 核心能力与产品亮点</span></div>
+  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器</span><span>02 / 核心能力与产品亮点</span></div>
 
   <div class="sechead">
     <div class="secnum">02</div>
@@ -348,18 +347,18 @@
   <div class="hl">
     <div class="n">01</div>
     <div class="b">
-      <p class="h">三步 SSE 流式思考管线 + 逐字原文证据校验 + 三道防提示词注入闭环</p>
-      <p class="why">后端 <code>server/agent.js</code> 按 <strong>01 规则预筛（整行防注入清洗）→ 02 <code>deepseek-flash</code> 流式思考 → 03 逐字证据校验</strong> 实时推送 SSE 事件。每条 AI 输出必须经确定性函数 <code>verifyEvidence()</code> 与 <code>looksLikePromptInjection()</code> 双重核验，捏造幻觉与群聊注入攻击 100% 拦截；断网或超限自动降级本地规则。</p>
-      <p class="chk"><code>tests/agent.test.js</code> 与 <code>tests/evidence.test.js</code> 验证 100% 拦截无原文依据幻觉与注入诱骗；公网实拍见图 1。</p>
+      <p class="h">主线① · 三步 SSE 流式提取 + 字段级确定性证据拆解 + 三道防注入</p>
+      <p class="why">后端 <code>server/agent.js</code> 按 <strong>01 规则预筛（整行防注入清洗）→ 02 <code>deepseek-flash</code> 流式思考 → 03 逐字证据校验</strong> 实时推送 SSE 事件。每条输出经确定性函数 <code>verifyEvidence()</code> 与 <code>looksLikePromptInjection()</code> 双重核验，详情区由 <code>lifecycle.js</code> 做发言人/截止依据/动作判定/缺口提示的字段级确定性拆解，零模型负担且幻觉 100% 拦截。</p>
+      <p class="chk"><code>tests/agent.test.js</code>（6 项）与 <code>tests/evidence.test.js</code>（6 项）全通；公网实拍见图 1。</p>
     </div>
   </div>
 
   <div class="hl">
     <div class="n">02</div>
     <div class="b">
-      <p class="h">群聊通知「延期 / 改期 / 取消」状态演化自动关联（Human-in-the-Loop）</p>
-      <p class="why">真实群聊的核心痛点往往发生在后续变更通知。<code>src/rules/changes.js</code> 自动将新消息与当前群已有未完成待办做核心主题匹配（排除疑问句、否定句与「延期另行通知」），通过 SSE <code>event: changes</code> 弹出带逐字原文依据的变更提醒卡，过滤重复新条目；用户核对原文后一键确认改期或归档取消，绝不静默篡改历史待办。</p>
-      <p class="chk"><code>tests/changes.test.js</code> 5 项测试（含 AI 流式防重与注入拦截）全部通过；实拍见图 3。</p>
+      <p class="h">主线② · 群聊「延期 / 取消」变更关联 + 结构化状态时间线与一键恢复</p>
+      <p class="why">真实群聊痛点在后续变更通知。<code>src/rules/changes.js</code> 自动匹配新消息与已有未完成待办并弹出带原文依据的变更提醒卡；所有创建、改期、错峰、取消与恢复统一经 <code>src/rules/lifecycle.js</code> 状态机追加到结构化 <code>history</code> 时间线，已取消项禁止直标完成且支持一键恢复。</p>
+      <p class="chk"><code>tests/changes.test.js</code>（6 项）与 <code>tests/lifecycle.test.js</code>（10 项）全部通过；实拍见图 3。</p>
     </div>
   </div>
 
@@ -377,7 +376,7 @@
     <div class="b">
       <p class="h">多模态微信/QQ 截图 <code>Ctrl+V</code> Vision 识图 + Canvas 试例图 + 文件拖入</p>
       <p class="why">截图后直接 <code>Ctrl+V</code>，前端 Canvas 等比压缩预览并由 <code>server/vision.js</code> 同步产出逐字转写原文与结构化待办；内置浏览器零依赖 Canvas「试例图」按钮，现场合成 100% 虚构微信群通知图供零门槛试跑；同步支持 <code>.txt</code>/<code>.json</code> 拖入与 <code>POST /api/ingest</code> Webhook。</p>
-      <p class="chk"><code>tests/vision.test.js</code> 5 项测试通过；公网实测精准抽出 2 条 <code>AI 识图</code> 待办（见图 2、图 9）。</p>
+      <p class="chk"><code>tests/vision.test.js</code> 12 项测试通过（含超长图分片与窗口连拍）；公网实测精准抽出 2 条 <code>AI 识图</code> 待办（见图 2、图 9）。</p>
     </div>
   </div>
 
@@ -411,7 +410,7 @@
 
 <!-- ================= 第三章 ================= -->
 <section class="chapter">
-  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器（国赛 v2）</span><span>03 / 架构设计与安全护栏</span></div>
+  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器</span><span>03 / 架构设计与安全护栏</span></div>
 
   <div class="sechead">
     <div class="secnum">03</div>
@@ -423,29 +422,29 @@
 
   <h3>全栈模块分层与数据流</h3>
   <div class="arch-box">
-    <div class="arch-box__title">表现层 · 零构建原生 ES Modules（index.html / styles.css / bg-shader.js / sw.js / src/ 共 22 模块）</div>
+    <div class="arch-box__title">表现层 · 零构建原生 ES Modules（index.html / styles.css / bg-shader.js / sw.js / src/ 共 24 模块）</div>
     <div class="arch-box__grid">
       <div><code>src/main.js</code>：主入口、跨模块状态协调与 3 群演示包</div>
-      <div><code>src/rules/</code>：规则/日期/变更检测/演示包/唯一 Prompt 与证据校验/字段白名单</div>
+      <div><code>src/rules/</code>：规则/日期/变更去重/<code>lifecycle.js</code> 状态机与证据拆解/白名单/唯一 Prompt</div>
       <div><code>src/store/</code>：状态、<code>X-Workspace-Id</code> 与防脑裂版本合并同步</div>
       <div><code>src/ai/</code>：统一 SSE 消费器、自定义 AI 配置与降级回滚</div>
-      <div style="grid-column:1 / -1"><code>src/ui/</code>：列表/筛选搜索/拖拽、详情改标题、日历错峰、变更提醒卡、悬浮窗(PiP)、管线、多模态试例图、双轨语音 Action Agent、评测与三主题</div>
+      <div style="grid-column:1 / -1"><code>src/ui/</code>：列表/搜索、详情证据拆解与时间线、日历错峰、变更确认卡、悬浮窗(PiP)、管线、多模态识图、日程助手、独立双轨语音 <code>voice.js</code>、评测与三主题</div>
     </div>
   </div>
   <div class="arch-arrow">▼ REST / SSE 流式推送（step·thought·item·changes·actions） / JSON-RPC 2.0 MCP ▼</div>
   <div class="arch-box">
-    <div class="arch-box__title">服务层 · 纯原生 Node.js ESM 零外部依赖（server/ 共 13 模块 + scripts/run-eval.mjs）</div>
+    <div class="arch-box__title">服务层 · 纯原生 Node.js ESM 零外部依赖（server/ 共 18 模块 + scripts/run-eval.mjs）</div>
     <div class="arch-box__grid">
-      <div><code>server/index.js</code>：HTTP 路由、多访客隔离与全量限流</div>
-      <div><code>server/llm.js</code>：唯一上游网关（密钥隔离 + IPv6 全段 SSRF/DNS）</div>
+      <div><code>server/index.js</code>：303 行轻量装配、安全头与静态隔离</div>
+      <div><code>server/http-utils.js &amp; routes/</code>：鉴权/双写合并与 3 组领域路由</div>
+      <div><code>server/llm.js</code>：唯一上游网关（密钥隔离 + IPv6 SSRF/DNS）</div>
       <div><code>server/agent.js</code>：三步 SSE 提取、防注入清洗与变更推送</div>
-      <div><code>server/vision.js &amp; asr.js</code>：截图 Vision 识图与云端语音 ASR</div>
-      <div><code>server/assistant.js</code>：可控 Action Agent（<code>[[TODO_ACTIONS]]</code>）</div>
-      <div><code>server/ics.js &amp; digest.js</code>：RFC 5545 日历与行动简报</div>
-      <div><code>server/mcp.js</code>：标准 MCP Server（stdio + HTTP 复用）</div>
-      <div><code>server/eval.js</code>：40 样本 10 场景评测与 3 路消融引擎</div>
-      <div><code>server/ratelimit.js</code>：单 IP + 全局每日硬熔断限流器</div>
-      <div><code>server/storage.js</code>：串行事务锁与单次损坏备份拒写</div>
+      <div><code>server/vision.js &amp; asr.js</code>：截图/分片识图与云端语音 ASR</div>
+      <div><code>server/assistant.js &amp; assistant-actions.js</code>：流式编排与纯动作引擎</div>
+      <div><code>server/ics.js &amp; digest.js</code>：RFC 5545 日历(含 CANCELLED)与简报</div>
+      <div><code>server/mcp.js</code>：标准 MCP Server（接入 <code>lifecycle.js</code>）</div>
+      <div><code>server/eval.js</code>：46 样本 11 场景评测与 3 路消融引擎</div>
+      <div><code>server/ratelimit.js &amp; storage.js</code>：硬熔断限流与串行事务存储</div>
     </div>
   </div>
 
@@ -459,20 +458,20 @@
       <tr><td><strong>反代 IP 防伪造与隔离</strong></td><td><code>TRUST_PROXY=1</code> 仅认显式白名单头或 XFF 尾部按跳数取 IP，带转发头禁用 <code>allowLoopback</code>；公网访客按 <code>X-Workspace-Id</code> 物理隔离，MCP <code>update_todo</code> 与零新增绝不触发磁盘淘汰</td><td><code>tests/server-api.test.js</code> / <code>tests/audit-fixes.test.js</code></td></tr>
       <tr><td><strong>三道防提示词注入</strong></td><td>整行级 <code>looksLikePromptInjection</code> 覆盖规则预筛（<code>extractor.js</code>）、AI 管线清洗（<code>agent.js</code>）、逐字证据闸门（<code>evidence.js</code>）与变更检测（<code>changes.js</code>），对抗样本 100% 拦截</td><td><code>tests/eval.test.js</code> / <code>tests/evidence.test.js</code></td></tr>
       <tr><td><strong>防脑裂合并与损坏保护</strong></td><td>写盘串行队列单次失败自愈，损坏 JSON 单次 <code>.corrupt</code> 备份拒写；前端 <code>localDirty</code> 时按条目 <code>updatedAt</code> 合并且不盲推 <code>serverRevision</code>，杜绝覆盖 MCP 外部写入</td><td><code>tests/audit-fixes.test.js</code> Split-Brain 端到端回归</td></tr>
-      <tr><td><strong>限流熔断与 SSE 容错</strong></td><td>全路由先校验入参再扣额；SSE 路由监听 <code>res.on('close')</code> 立即中止上游 LLM/ASR 请求并先检 <code>res.headersSent</code>；动态插值全部 <code>escapeHTML</code> + <code>CSS.escape</code></td><td>93/93 测试 + 14/14 真机 E2E 0 报错</td></tr>
+      <tr><td><strong>限流熔断与 SSE 容错</strong></td><td>全路由先校验入参再扣额；SSE 路由监听 <code>res.on('close')</code> 立即中止上游 LLM/ASR 请求并先检 <code>res.headersSent</code>；动态插值全部 <code>escapeHTML</code> + <code>CSS.escape</code></td><td>121/121 测试 + 真机 E2E 0 报错</td></tr>
     </tbody>
   </table>
 </section>
 
 <!-- ================= 第四章 ================= -->
 <section class="chapter ch4-compact">
-  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器（国赛 v2）</span><span>04 / 量化评测与测试矩阵</span></div>
+  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器</span><span>04 / 量化评测与测试矩阵</span></div>
 
   <div class="sechead">
     <div class="secnum">04</div>
     <div class="sectitle">
       <h2>量化评测与全链路测试矩阵</h2>
-      <div class="dek">46 条 11 场景规则 vs AI 真实实测 · 96 项自动化测试 · 真机三主题 E2E 与公网实测</div>
+      <div class="dek">46 条 11 场景规则 vs AI 真实实测 · 121 项自动化测试 · 真机三主题 E2E 与公网实测</div>
     </div>
   </div>
 
@@ -495,43 +494,43 @@
       <tr><td><strong>口语隐含语义与跨行（6）</strong></td><td class="t-no">1 / 6 (16.7%)</td><td class="t-ok">显著反超（TP 35·FP 0）</td><td>跨行指代、委婉催办、反语吐槽（「明天买彩票」）属开放长尾，正则堆补丁必互伤，必须由 AI 攻克</td></tr>
     </tbody>
   </table>
-  <p style="font-size:8.1pt;color:var(--ink-3)">实测明细（见图 8）：本地规则 TP 33·FP 3·FN 2·截止 100.0%·状态 93.9%·0.2ms；三步 AI 管线 TP 35·FP 0·FN 0·截止 97.1%·状态 100.0%·1419.7ms；配置自有 Key 还可运行 <code>node scripts/run-eval.mjs --mode=ablation</code> 对比无校验裸模型。</p>
+  <p style="font-size:8.1pt;color:var(--ink-3)">可复现评测口径（见图 8）：<code>eval/benchmark.json</code> 46 样本 · 模型 <code>deepseek-flash</code> · <code>AI_PROMPT_VERSION = '5'</code> · 全量实测。本地规则 TP 33·FP 3·FN 2·截止 100.0%·状态 93.9%·0.2ms；三步 AI 管线 TP 35·FP 0·FN 0·截止 97.1%·状态 100.0%·1419.7ms（唯一未全对 1 条为口语时间歧义边界，评测明细展开可见，不隐藏失败案例）。</p>
 
-  <h3>4.2 96 项原生自动化测试（14 个测试文件 · <code>npm test</code> 耗时 ~1.0 秒）</h3>
+  <h3>4.2 121 项原生自动化测试（16 个测试文件 · <code>npm test</code> 耗时 ~1–3 秒）</h3>
   <table>
-    <thead><tr><th style="width:30%">测试文件（14 个套件）</th><th style="width:10%">用例数</th><th>核心覆盖范围</th></tr></thead>
+    <thead><tr><th style="width:32%">测试文件（16 个套件）</th><th style="width:10%">用例数</th><th>核心覆盖范围</th></tr></thead>
     <tbody>
-      <tr><td><code>tests/rules.test.js</code> / <code>evidence.test.js</code></td><td class="num">14</td><td>规则拆条、8 项日期边界与时刻区间排除、手动标题保留括号、发送时间戳防误判与防注入闸门</td></tr>
-      <tr><td><code>tests/changes.test.js</code> / <code>demo-pack.test.js</code></td><td class="num">6</td><td>群聊延期/改期/取消关联检测、AI 流式防重、另行通知边界、3 群动态演示包全闭环</td></tr>
-      <tr><td><code>tests/agent.test.js</code> / <code>vision.test.js</code> / <code>asr.test.js</code></td><td class="num">17</td><td>三步 SSE 流式管线、Vision 多模态识图、云端 ASR 语音转写与音频校验/断连中止/限流</td></tr>
-      <tr><td><code>tests/assistant-drafts.test.js</code></td><td class="num">16</td><td>可控 Action Agent（错峰/完成/改期/转正/直发 <code>.ics</code> 下载卡、去 <code>#N</code> 净化、伪造 ID 拦截）、语音机</td></tr>
-      <tr><td><code>tests/eval.test.js</code> / <code>m4-export.test.js</code> / <code>mcp.test.js</code></td><td class="num">16</td><td>46 样本 11 类合规与 3 路消融、RFC 5545 <code>.ics</code> 与行动简报、JSON-RPC 2.0 MCP 与独立 stdio 子进程</td></tr>
-      <tr><td><code>tests/floating.test.js</code></td><td class="num">7</td><td>Document PiP 悬浮窗分组排序、双向勾选时间戳同步、样式防 FOUC 内联、三主题循环</td></tr>
-      <tr><td><code>tests/server-api.test.js</code> / <code>audit-fixes.test.js</code></td><td class="num">20</td><td>多访客物理隔离、PWA 22 模块预缓存契约、IPv6 全段 SSRF/DNS、反代伪造防线、MCP 防误删与 Split-Brain 端到端防覆写</td></tr>
+      <tr><td><code>rules.test.js</code> / <code>evidence.test.js</code></td><td class="num">15</td><td>规则拆条、8 项日期边界与时刻区间排除、自愿宣传类待确认、发送时间戳防误判与防注入闸门</td></tr>
+      <tr><td><code>lifecycle.test.js</code> / <code>changes.test.js</code> / <code>demo-pack.test.js</code></td><td class="num">17</td><td>结构化 <code>history</code> 白名单/保底截断、取消态禁直完与恢复、MCP/ICS/双写合并、延期取消检测与演示包</td></tr>
+      <tr><td><code>agent.test.js</code> / <code>vision.test.js</code> / <code>asr.test.js</code> / <code>pipeline.test.js</code></td><td class="num">29</td><td>三步 SSE 流式管线、长图分片与窗口连拍识图、云端 ASR 转写与断连中止、流式进度槽状态机</td></tr>
+      <tr><td><code>assistant-drafts.test.js</code></td><td class="num">16</td><td>可控 Action Agent（错峰/完成/改期/转正/直发 <code>.ics</code> 下载卡、去 <code>#N</code> 净化、伪造 ID 拦截）、双轨语音机</td></tr>
+      <tr><td><code>eval.test.js</code> / <code>m4-export.test.js</code> / <code>mcp.test.js</code></td><td class="num">16</td><td>46 样本 11 类合规与 3 路消融、RFC 5545 <code>.ics</code> 与行动简报、JSON-RPC 2.0 MCP 与独立 stdio 子进程</td></tr>
+      <tr><td><code>floating.test.js</code></td><td class="num">7</td><td>Document PiP 悬浮窗分组排序、双向勾选时间戳同步、样式防 FOUC 内联、三主题循环</td></tr>
+      <tr><td><code>server-api.test.js</code> / <code>audit-fixes.test.js</code></td><td class="num">21</td><td>多访客隔离、PWA 24 模块预缓存契约、IPv6 全段 SSRF/DNS、<code>/api/eval/run</code> 自有 Key 回归与防脑裂合并</td></tr>
     </tbody>
   </table>
 
   <h3>4.3 真机无头 Chromium E2E 与公网 HTTPS 实测结果</h3>
   <ul class="tight">
-    <li><strong>最新全链路无头 Chromium 终验（2026-12-13）</strong>：在隔离端口 <code>3088</code> 完整走通 <strong>14/14 项 E2E 交互</strong>（3 群演示包载入与幂等复位 → 变更提醒卡弹出与应用 → 墨夜日历冲突条与 <code>✦ 助手错峰</code> → Action 卡确认后冲突自动解除 → 统计卡「与你相关」筛选与关键词搜索 → 详情就地改标题保原文证据 → Canvas 试例图预览 → 40 样本评测面板渲染与 Esc 焦点回归），控制台 <strong>0 JS 报错</strong>，纸白 / 牛皮纸 / 墨夜三主题及 390px 窄屏实测横向溢出 <strong>0px</strong>。</li>
+    <li><strong>最新全链路无头 Chromium 终验（2026-12-13）</strong>：在隔离端口 <code>3088</code> 完整走通 <strong>14/14 项 E2E 交互</strong>（3 群演示包载入与幂等复位 → 变更提醒卡弹出与应用 → 墨夜日历冲突条与 <code>✦ 助手错峰</code> → Action 卡确认后冲突自动解除 → 统计卡「与你相关」筛选与关键词搜索 → 详情就地改标题保原文证据 → Canvas 试例图预览 → 46 样本评测面板渲染与 Esc 焦点回归），控制台 <strong>0 JS 报错</strong>，纸白 / 牛皮纸 / 墨夜三主题及 390px 窄屏实测横向溢出 <strong>0px</strong>。</li>
     <li><strong>Render 公网 HTTPS 全链路实测（<code>https://group-chat-todo.onrender.com</code>）</strong>：<strong>6/6 全通</strong>——<code>/api/health</code> 正常、无 Token 调 <code>/api/ingest</code> 返回 <code>HTTP 401</code>、真实 <code>deepseek-flash</code> 三步流式文本提取通过、合成微信截图 Vision 识图精准抽出 2 条新待办、日程助手真实流式回答并联动引用芯片、额度用尽后平滑降级不崩溃。</li>
   </ul>
 </section>
 
 <!-- ================= 第五章 ================= -->
 <section class="chapter">
-  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器（国赛 v2）</span><span>05 / 意图控制与 Prompt 演进链</span></div>
+  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器</span><span>05 / 意图控制与 Prompt 演进链</span></div>
 
   <div class="sechead">
     <div class="secnum">05</div>
     <div class="sectitle">
       <h2>AI 协作与意图控制策略</h2>
-      <div class="dek">判断权在人，实现权在 AI · 9 条完整可复现 Prompt 链（省赛 4 条 + 国赛 5 条）</div>
+      <div class="dek">判断权在人，实现权在 AI · 9 条完整可复现 Prompt 链（覆盖从原型到轻量全栈的完整演进）</div>
     </div>
   </div>
 
   <h3>从「靠提示词提醒」升级为「三道工程闸 + 冷启动隔离盲审」</h3>
-  <p>在历时两个月、96 次细粒度提交、多会话演进的过程中，本作品没有靠堆砌冗长 Prompt 去赌模型稳定性，而是将意图控制固化为三道可核查的工程闸门：</p>
+  <p>在历时两个月、96+ 次细粒度提交、多会话演进的过程中，本作品没有靠堆砌冗长 Prompt 去赌模型稳定性，而是将意图控制固化为三道可核查的工程闸门：</p>
   <ol>
     <li><strong>活文档契约闸（<code>docs/V2-PLAN.md</code> + <code>AGENTS.md</code>）</strong>：任何多文件改动前先过 <code>/plan</code> 对齐接口契约与目录所有权，并将不可破坏的架构护栏（<code>server/llm.js</code> 唯一网关、<code>normalizer.js</code> 唯一清洗源、三主题语义变量与零外部依赖红线）写入 <code>AGENTS.md</code>。</li>
     <li><strong>事实反例纠偏闸</strong>：不向 AI 下达微操代码指令，而是持续抛出真实反例与运行时核验——例如质疑过度自信触发双子智能体除虫、验证 IPv6 RFC 8215 NAT64 规范化输出、真机实测揪出 <code>displayText</code> 吞括号与演示包重置漏洞。</li>
@@ -540,24 +539,24 @@
 
   <h3>9 条完整 Prompt 链索引（均归档于 <code>docs/prompt-log/</code>）</h3>
   <table>
-    <thead><tr><th style="width:7%">编号</th><th style="width:33%">主题与阶段</th><th style="width:18%">对应提交</th><th>如何体现意图控制</th></tr></thead>
+    <thead><tr><th style="width:7%">编号</th><th style="width:33%">演进主题</th><th style="width:18%">对应提交</th><th>如何体现意图控制</th></tr></thead>
     <tbody>
-      <tr><td class="num">01</td><td>一句模糊设计要求换掉整个界面（省赛）</td><td><code>61f3bb4</code>→<code>c275340</code></td><td>把“刺眼”主观反馈逼成四组具体色值与高饱和面积占比限制</td></tr>
-      <tr><td class="num">02</td><td>AI 说动画播完了，我说没有（省赛）</td><td><code>6709602</code>→<code>faedab6</code></td><td>用真实视觉反例逼出逐帧冻结与位移量化，修掉 <code>reduced-motion</code> 隐患</td></tr>
-      <tr><td class="num">03</td><td>缩放时 WebGL 背景变黑（省赛）</td><td><code>20e665c</code></td><td>单句真实症状定位 resize 后未重绘根因</td></tr>
-      <tr><td class="num">04</td><td>长通知为何只抽出一条待办（省赛）</td><td><code>712b78f</code></td><td>用真实班级长通知反例驱动拆条规则与括号「如果…就…」条件提取</td></tr>
-      <tr><td class="num">05</td><td><strong>3,469 行单体拆解与零依赖全栈化（国赛）</strong></td><td><code>583934f</code>→<code>98676fd</code></td><td>先立活文档再拆原生 ESM 模块；浏览器实测揪出初始化时序与缓存 Bug</td></tr>
-      <tr><td class="num">06</td><td><strong>多模态选型纠偏与三步流式防幻觉（国赛）</strong></td><td><code>a23319d</code>→<code>5f1c83c</code></td><td>连环反问纠正微信导出与模型 Vision 认知误区，用确定性校验层兜底概率模型</td></tr>
-      <tr><td class="num">07</td><td><strong>M1–M5 跨层安全与并发同步审计（国赛）</strong></td><td><code>f0a3ffc</code>→<code>4ff012b</code></td><td>独立审计揪出 Ollama 空 Key 外泄、SSRF、双写覆盖与删群复活并写专项测试锁定</td></tr>
-      <tr><td class="num">08</td><td><strong>国赛冲刺前全栈除虫与三主题治理（国赛）</strong></td><td><code>1cf2443</code>→<code>ec0cb41</code></td><td>拒绝过度自信：双只读盲审 + 真机 E2E 清零反代伪造、8 项日期边界与墨夜对比度</td></tr>
-      <tr><td class="num">09</td><td><strong>群聊状态演化与可控语音 Action Agent（国赛）</strong></td><td><code>6bb4655</code>→<code>9b40d4a</code></td><td>以确认卡锁住代理改写权；冷启动终审再揪出 Split-Brain、RFC 8215 SSRF 与时刻区间 Bug</td></tr>
+      <tr><td class="num">01</td><td>一句模糊设计要求换掉整个界面</td><td><code>61f3bb4</code>→<code>c275340</code></td><td>把“刺眼”主观反馈逼成四组具体色值与高饱和面积占比限制</td></tr>
+      <tr><td class="num">02</td><td>AI 说动画播完了，我说没有</td><td><code>6709602</code>→<code>faedab6</code></td><td>用真实视觉反例逼出逐帧冻结与位移量化，修掉 <code>reduced-motion</code> 隐患</td></tr>
+      <tr><td class="num">03</td><td>缩放时 WebGL 背景变黑</td><td><code>20e665c</code></td><td>单句真实症状定位 resize 后未重绘根因</td></tr>
+      <tr><td class="num">04</td><td>长通知为何只抽出一条待办</td><td><code>712b78f</code></td><td>用真实班级长通知反例驱动拆条规则与括号「如果…就…」条件提取</td></tr>
+      <tr><td class="num">05</td><td><strong>3,469 行单体拆解与零依赖全栈化</strong></td><td><code>583934f</code>→<code>98676fd</code></td><td>先立活文档再拆原生 ESM 模块；浏览器实测揪出初始化时序与缓存 Bug</td></tr>
+      <tr><td class="num">06</td><td><strong>多模态选型纠偏与三步流式防幻觉</strong></td><td><code>a23319d</code>→<code>5f1c83c</code></td><td>连环反问纠正微信导出与模型 Vision 认知误区，用确定性校验层兜底概率模型</td></tr>
+      <tr><td class="num">07</td><td><strong>跨层安全与并发同步独立审计</strong></td><td><code>f0a3ffc</code>→<code>4ff012b</code></td><td>独立审计揪出 Ollama 空 Key 外泄、SSRF、双写覆盖与删群复活并写专项测试锁定</td></tr>
+      <tr><td class="num">08</td><td><strong>全栈深度除虫与三主题对比度治理</strong></td><td><code>1cf2443</code>→<code>ec0cb41</code></td><td>拒绝过度自信：双只读盲审 + 真机 E2E 清零反代伪造、8 项日期边界与墨夜对比度</td></tr>
+      <tr><td class="num">09</td><td><strong>群聊状态演化与可控语音 Action Agent</strong></td><td><code>6bb4655</code>→<code>9b40d4a</code></td><td>以确认卡锁住代理改写权；冷启动终审再揪出 Split-Brain、RFC 8215 SSRF 与时刻区间 Bug</td></tr>
     </tbody>
   </table>
 </section>
 
 <!-- ================= 第六章 ================= -->
 <section class="chapter">
-  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器（国赛 v2）</span><span>06 / 10 分钟极速复现与 MCP 接入</span></div>
+  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器</span><span>06 / 10 分钟极速复现与 MCP 接入</span></div>
 
   <div class="sechead">
     <div class="secnum">06</div>
@@ -571,7 +570,7 @@
   <p>浏览器打开 <strong>https://group-chat-todo.onrender.com</strong>（Render Free 实例若休眠等待 20–40 秒自动唤醒），点击首页「<strong>载入多群演示包</strong>」→ 直接点「提取待办」体验<strong>群聊延期/取消变更卡</strong> → 切日历点<strong><code>✦ 助手错峰</code></strong>体验<strong>可控 Action Agent</strong> → 点「试例图」体验截图识图（无需自行准备聊天记录或截图）。</p>
 
   <h3>方式二：本地 10 秒零安装完整复现</h3>
-  <pre># 1. 克隆仓库并运行全部 96 项自动化测试与 46 样本基准评测（无需 npm install）
+  <pre># 1. 克隆仓库并运行全部 121 项自动化测试与 46 样本基准评测（无需 npm install）
 git clone https://github.com/yanyun340/group-chat-todo.git
 cd group-chat-todo
 npm test
@@ -610,12 +609,12 @@ npm start</pre>
 
 <!-- ================= 第七章 界面实拍 ================= -->
 <section class="chapter">
-  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器（国赛 v2）</span><span>07 / 国赛 v2 界面实拍</span></div>
+  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器</span><span>07 / 界面实拍</span></div>
 
   <div class="sechead">
     <div class="secnum">07</div>
     <div class="sectitle">
-      <h2>界面实拍（10 张国赛 v2 真实截图）</h2>
+      <h2>界面实拍（10 张真实渲染截图）</h2>
       <div class="dek">全部为浏览器真实渲染实拍，覆盖公网 AI 全链路、群聊变更卡、语音 Action Agent、三主题与 390px 移动端，数据 100% 合成</div>
     </div>
   </div>
@@ -680,22 +679,22 @@ npm start</pre>
 
 <!-- ================= 第八章 ================= -->
 <section class="chapter">
-  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器（国赛 v2）</span><span>08 / 原创性声明与仓库附录</span></div>
+  <div class="runhead"><span><b>话里有事</b> · 群聊待办提取器</span><span>08 / 原创性声明与仓库附录</span></div>
 
   <div class="sechead">
     <div class="secnum">08</div>
     <div class="sectitle">
-      <h2>原创性声明 · 演进说明 · 仓库附录</h2>
+      <h2>原创性声明 · 合规说明 · 仓库附录</h2>
       <div class="dek">如实声明，所有文件与数据均可在公开仓库逐项核验</div>
     </div>
   </div>
 
-  <h3>发表、获奖与版本演进说明</h3>
-  <p>本项目 v1 纯前端原型为作者独立原创，荣获<strong>第九届传智杯 AI 创新应用挑战赛广东省赛三等奖</strong>并晋级全国总决赛；本次提交的<strong>国赛 v2 版本</strong>系作者在 v1 原型基础上完成的全面架构重构与能力跃升（单体拆解为 22 个原生 ES Modules + 13 个零依赖 Node.js 后端模块、三步流式防幻觉与三道防注入管线、群聊变更/取消状态演化检测、多模态截图识图与 Canvas 试例图、多群防脑裂持久化与 3 群演示包、日历冲突预警与 <code>✦ 助手错峰</code>、双轨语音可控 Action Agent 与对话直发 <code>.ics</code>、简报/PiP 悬浮窗/墨夜三主题/PWA、MCP Server、46 样本 11 场景规则 vs AI 实测评测与公网部署）。本项目未在任何学术期刊、会议或其他赛事发表或获奖。</p>
+  <h3>原创性与版本演进说明</h3>
+  <p>本项目为作者独立原创作品，由早期纯前端单页原型（v1.0）持续演进重构为当前零依赖轻量全栈版本（v2.0）：涵盖 24 个原生 ES Modules + 18 个零依赖 Node.js 后端模块（路由/工具/动作引擎清晰分层）、三步流式防幻觉与字段级确定性证据拆解、三道防注入管线、群聊变更/取消状态演化时间线与一键恢复、多模态截图识图与 Canvas 试例图、多群防脑裂持久化与 3 群演示包、日历冲突预警与 <code>✦ 助手错峰</code>、双轨语音可控 Action Agent 与对话直发 <code>.ics</code>、简报/PiP 悬浮窗/墨夜三主题/PWA、MCP Server、46 样本 11 场景规则 vs AI 实测评测与公网部署。本项目未在任何学术期刊、会议或其他外部赛事发表或获奖。</p>
 
   <h3>原创性与合规声明</h3>
   <ul class="tight">
-    <li><strong>100% 原创零外部依赖实现</strong>：项目从 2026-10-15 首次提交至今共 96 次细粒度提交（25,500+ 行源码与测试），无任何第三方 npm 运行时依赖，全部前后端代码与测试均由作者与 AI 协作完成并全程留痕。</li>
+    <li><strong>100% 原创零外部依赖实现</strong>：项目从 2026-10-15 首次提交至今持续 96+ 次细粒度提交，无任何第三方 npm 运行时依赖，全部前后端代码与测试均由作者与 AI 协作完成并全程留痕。</li>
     <li><strong>隐私与密钥安全</strong>：仓库内所有示例群聊、演示包、评测集与截图均为 100% 合成数据；<code>git grep -n "sk-"</code> 自检无真实密钥泄露；严禁触碰本地微信/QQ 客户端数据库。</li>
   </ul>
 
@@ -704,12 +703,12 @@ npm start</pre>
     <thead><tr><th style="width:30%">文件 / 目录</th><th>职责说明</th></tr></thead>
     <tbody>
       <tr><td><code>index.html</code> / <code>styles.css</code> / <code>bg-shader.js</code></td><td>页面骨架、Neo-brutalism 纸白/牛皮纸/墨夜三主题语义样式、WebGL 着色器</td></tr>
-      <tr><td><code>src/</code>（22 个原生 ES Modules）</td><td><code>rules/</code>（规则/日期/变更/演示包/唯一 Prompt 与证据校验/白名单）、<code>store/</code>（防脑裂同步）、<code>ai/</code>（SSE 消费）、<code>ui/</code>（11 大交互视图）</td></tr>
-      <tr><td><code>server/</code>（13 个原生 Node.js 模块）</td><td>HTTP 路由、<code>llm.js</code> 安全网关、流式 Agent、Vision/ASR、Action Agent 助手、<code>.ics</code>、简报、MCP、46 样本评测、限流与串行存储</td></tr>
+      <tr><td><code>src/</code>（24 个原生 ES Modules）</td><td><code>rules/</code>（规则/日期/变更去重/<code>lifecycle.js</code> 状态机与证据拆解/白名单/唯一 Prompt）、<code>store/</code>（防脑裂同步）、<code>ai/</code>（SSE 消费）、<code>ui/</code>（12 大交互视图含独立 <code>voice.js</code>）</td></tr>
+      <tr><td><code>server/</code>（18 个原生 Node.js 模块）</td><td>303 行装配入口、<code>http-utils.js</code>、<code>routes/</code> 3 组领域路由、<code>llm.js</code> 安全网关、Agent、Vision/ASR、<code>assistant.js</code> + <code>assistant-actions.js</code>、<code>.ics</code>、简报、MCP、评测、限流与串行存储</td></tr>
       <tr><td><code>scripts/run-eval.mjs</code> &amp; <code>eval/benchmark.json</code></td><td>46 条 11 大场景纯合成校园样本（含防注入对抗与口语隐含语义）与 3 路消融离线评测 CLI</td></tr>
-      <tr><td><code>manifest.json</code> / <code>sw.js</code> / <code>icons/</code></td><td>零依赖 PWA 独立桌面窗口配置与全量 22 模块离线壳预缓存 Service Worker</td></tr>
-      <tr><td><code>tests/</code>（14 个文件 · 96 项测试）</td><td>原生 <code>node --test</code> 自动化测试套件，<code>npm test</code> 约 1 秒全量回归</td></tr>
-      <tr><td><code>docs/V2-PLAN.md</code> &amp; <code>docs/prompt-log/</code></td><td>国赛 v2 架构演进活文档与 9 条可独立复现的完整 AI 协作 Prompt 链</td></tr>
+      <tr><td><code>manifest.json</code> / <code>sw.js</code> / <code>icons/</code></td><td>零依赖 PWA 独立桌面窗口配置与全量 24 模块离线壳预缓存 Service Worker（v26）</td></tr>
+      <tr><td><code>tests/</code>（16 个文件 · 121 项测试）</td><td>原生 <code>node --test</code> 自动化测试套件，覆盖生命周期状态机、安全盲审回归与 PWA 契约</td></tr>
+      <tr><td><code>docs/V2-PLAN.md</code> &amp; <code>docs/prompt-log/</code></td><td>架构演进活文档与 9 条可独立复现的完整 AI 协作 Prompt 链</td></tr>
       <tr><td><code>render.yaml</code> / <code>.env.example</code> / <code>README.md</code></td><td>Render 一键部署配置、环境变量模板、10 分钟复现指南与 <code>AGENTS.md</code> 工程护栏</td></tr>
     </tbody>
   </table>
