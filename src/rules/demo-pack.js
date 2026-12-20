@@ -2,7 +2,7 @@
 import { addDays, dayKey, fmtDayCN, startOfDay } from './dates.js';
 
 export const DEMO_GROUP_IDS = {
-  classGroup: 'default',
+  classGroup: 'demo-class',
   courseGroup: 'demo-course',
   clubGroup: 'demo-club'
 };

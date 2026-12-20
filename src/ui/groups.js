@@ -10,6 +10,7 @@ import {
 export function initGroups(ctx) {
   const { state, dom, save, renderAll, resetSelection, exitSelectMode, announce } = ctx;
   let returnFocus = null;
+  let editingGroupId = null;
   let armedDelId = null;
   let armedDelTimer = null;
 
@@ -35,16 +36,22 @@ export function initGroups(ctx) {
       `</button>`
     );
 
+    const onlyOneGroup = state.groups.length === 1;
     for (const g of state.groups) {
       const active = state.activeGroupId === g.id;
       const n = countOpen(g.id);
-      const canDel = state.groups.length > 1 && g.id !== 'default';
+      // 只要群聊总数 > 1，任意群（包括原 default 群）均允许删除；删除时待办自动并入剩余首个群
+      const canDel = state.groups.length > 1;
+      const showEdit = active || onlyOneGroup;
       chips.push(
         `<span class="group-pill-wrap">` +
-          `<button type="button" class="group-pill${active ? ' is-active' : ''}" data-group="${escapeHTML(g.id)}" aria-pressed="${active}">` +
+          `<button type="button" class="group-pill${active ? ' is-active' : ''}" data-group="${escapeHTML(g.id)}" aria-pressed="${active}" title="点击切换，双击可重命名「${escapeHTML(g.name)}」">` +
             `<span class="group-pill__name">${escapeHTML(g.name)}</span>` +
             `<span class="group-pill__count">${n}</span>` +
           `</button>` +
+          (showEdit
+            ? `<button type="button" class="group-pill__edit" data-edit-group="${escapeHTML(g.id)}" title="重命名群聊「${escapeHTML(g.name)}」" aria-label="重命名群聊空间 ${escapeHTML(g.name)}">✎</button>`
+            : '') +
           (canDel
             ? `<button type="button" class="group-pill__del" data-del-group="${escapeHTML(g.id)}" data-del-armed="${armedDelId === g.id ? '1' : '0'}" title="${armedDelId === g.id ? '再次点击确认删除「' + escapeHTML(g.name) + '」' : '删除群聊空间「' + escapeHTML(g.name) + '」'}" aria-label="${armedDelId === g.id ? '确认删除群聊空间 ' + escapeHTML(g.name) : '删除群聊空间 ' + escapeHTML(g.name)}">${armedDelId === g.id ? '确认删?' : '×'}</button>`
             : '') +
@@ -84,15 +91,16 @@ export function initGroups(ctx) {
   }
 
   function deleteGroup(id) {
-    if (id === 'default' || state.groups.length <= 1) return;
+    if (state.groups.length <= 1) return;
     const g = state.groups.find((x) => x.id === id);
-    if (!g) return;
+    const fallbackGroup = state.groups.find((x) => x.id !== id);
+    if (!g || !fallbackGroup) return;
     // 防误触：首次点击进入 3.5 秒确认态，再次点击真正删除
     if (armedDelId !== id) {
       armedDelId = id;
       window.clearTimeout(armedDelTimer);
       renderGroups();
-      announce(`再次点击确认删除群聊「${g.name}」（其待办将并入默认群聊）`);
+      announce(`再次点击确认删除群聊「${g.name}」（其待办将并入「${fallbackGroup.name}」）`);
       armedDelTimer = window.setTimeout(() => {
         if (armedDelId === id) {
           armedDelId = null;
@@ -105,19 +113,20 @@ export function initGroups(ctx) {
     ctx.ai?.cancelPending?.();
     ctx.pipeline?.hide?.();
     ctx.changes?.hide?.();
-    // 该群里的条目与撤销缓存条目均同步归入默认群，防止 6 秒内撤销产生幽灵孤儿条目
+    const fallbackId = fallbackGroup.id;
+    // 该群里的条目与撤销缓存条目均同步归入剩余首个群，防止 6 秒内撤销产生幽灵孤儿条目
     const moveTs = Date.now();
     state.items.forEach((it) => {
-      if (it.groupId === id) {
-        it.groupId = 'default';
+      if ((it.groupId || 'default') === id) {
+        it.groupId = fallbackId;
         it.updatedAt = moveTs;
       }
     });
     if (Array.isArray(state.undoBatches)) {
       state.undoBatches.forEach((batch) => {
         batch.forEach((entry) => {
-          if (entry?.item && entry.item.groupId === id) {
-            entry.item.groupId = 'default';
+          if (entry?.item && (entry.item.groupId || 'default') === id) {
+            entry.item.groupId = fallbackId;
           }
         });
       });
@@ -127,14 +136,14 @@ export function initGroups(ctx) {
     delSet.add(String(id));
     state.deletedGroupIds = Array.from(delSet).slice(-50);
     if (state.activeGroupId === id) {
-      state.activeGroupId = 'default';
+      state.activeGroupId = fallbackId;
       if (state.selectMode) exitSelectMode();
       syncChatFromActiveGroup(state, dom.chatEl);
     }
     save();
     renderGroups();
     renderAll();
-    announce(`已删除「${g.name}」，原有待办已并入默认群聊`);
+    announce(`已删除「${g.name}」，原有待办已并入「${fallbackGroup.name}」`);
   }
 
   function setGroupStatus(msg, kind) {
@@ -143,18 +152,29 @@ export function initGroups(ctx) {
     dom.groupStatusEl.className = 'ai-why' + (kind === 'ok' ? ' ai-note--ok' : kind === 'warn' ? ' ai-note--warn' : '');
   }
 
-  function openGroupDialog() {
+  function openGroupDialog(editId = null) {
     if (!dom.groupDialogEl) return;
+    const target = editId ? state.groups.find((g) => g.id === editId) : null;
+    editingGroupId = target ? target.id : null;
     returnFocus = document.activeElement;
-    dom.groupNameEl.value = '';
-    dom.groupTagEl.value = '课程群';
+    const titleEl = dom.groupDialogEl.querySelector('#group-dialog__title');
+    if (titleEl) titleEl.textContent = target ? '重命名群聊空间' : '新建群聊空间';
+    if (dom.groupConfirmBtn) dom.groupConfirmBtn.textContent = target ? '保存' : '创建';
+    dom.groupNameEl.value = target ? target.name : '';
+    if (dom.groupTagEl) {
+      const targetTag = target ? (target.tag || '其他') : '课程群';
+      const hasOpt = Array.from(dom.groupTagEl.options).some((o) => o.value === targetTag);
+      dom.groupTagEl.value = hasOpt ? targetTag : '其他';
+    }
     setGroupStatus('');
     dom.groupDialogEl.hidden = false;
     dom.groupNameEl.focus();
+    if (target) dom.groupNameEl.select();
   }
 
   function closeGroupDialog() {
     if (!dom.groupDialogEl) return;
+    editingGroupId = null;
     dom.groupDialogEl.hidden = true;
     if (returnFocus && returnFocus.focus) returnFocus.focus();
     returnFocus = null;
@@ -167,9 +187,27 @@ export function initGroups(ctx) {
       dom.groupNameEl.focus();
       return;
     }
-    if (state.groups.some((g) => g.name === name)) {
+    if (state.groups.some((g) => g.id !== editingGroupId && g.name === name)) {
       setGroupStatus('已经有同名群聊了，换一个更好区分。', 'warn');
       dom.groupNameEl.focus();
+      return;
+    }
+    if (editingGroupId) {
+      const target = state.groups.find((g) => g.id === editingGroupId);
+      if (!target) {
+        closeGroupDialog();
+        return;
+      }
+      const nextName = name.slice(0, 30);
+      const nextTag = (dom.groupTagEl.value || target.tag || '群聊').slice(0, 16);
+      target.name = nextName;
+      target.tag = nextTag;
+      target.updatedAt = Date.now();
+      closeGroupDialog();
+      save();
+      renderGroups();
+      renderAll();
+      announce(`已将群聊重命名为「${nextName}」`);
       return;
     }
     disarmDelete();
@@ -200,6 +238,11 @@ export function initGroups(ctx) {
 
   if (dom.groupListEl) {
     dom.groupListEl.addEventListener('click', (e) => {
+      const editBtn = e.target.closest('[data-edit-group]');
+      if (editBtn) {
+        openGroupDialog(editBtn.dataset.editGroup);
+        return;
+      }
       const delBtn = e.target.closest('[data-del-group]');
       if (delBtn) {
         deleteGroup(delBtn.dataset.delGroup);
@@ -209,8 +252,15 @@ export function initGroups(ctx) {
       if (!pill) return;
       switchGroup(pill.dataset.group);
     });
+    dom.groupListEl.addEventListener('dblclick', (e) => {
+      const pill = e.target.closest('[data-group]');
+      if (!pill) return;
+      const gid = pill.dataset.group;
+      if (!gid || gid === 'all') return;
+      openGroupDialog(gid);
+    });
   }
-  if (dom.groupAddBtn) dom.groupAddBtn.addEventListener('click', openGroupDialog);
+  if (dom.groupAddBtn) dom.groupAddBtn.addEventListener('click', () => openGroupDialog(null));
   if (dom.groupCancelBtn) dom.groupCancelBtn.addEventListener('click', closeGroupDialog);
   if (dom.groupConfirmBtn) dom.groupConfirmBtn.addEventListener('click', confirmAddGroup);
   if (dom.groupDialogEl) {

@@ -2532,6 +2532,7 @@ html.intro-force .intro { display: grid; }
   border-color: var(--border-on-strong);
 }
 
+.group-pill__edit,
 .group-pill__del {
   display: inline-flex;
   align-items: center;
@@ -2547,7 +2548,15 @@ html.intro-force .intro { display: grid; }
   cursor: pointer;
 }
 
+.group-pill__edit {
+  font-size: 11.5px;
+}
+
 @media (hover: hover) and (pointer: fine) {
+  .group-pill__edit:hover {
+    background: var(--accent-2);
+    color: var(--ink);
+  }
   .group-pill__del:hover {
     background: var(--danger);
     color: var(--text-on-strong);

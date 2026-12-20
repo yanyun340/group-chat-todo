@@ -1,6 +1,6 @@
 // 话里有事 v2 前端入口：模块化装配与生命周期启动
 import { SAMPLE_CHAT } from './rules/constants.js';
-import { buildMultiGroupDemoPack } from './rules/demo-pack.js';
+import { buildMultiGroupDemoPack, DEMO_GROUP_IDS } from './rules/demo-pack.js';
 import { ensureDueDates, isValidDateKey, keyToDate } from './rules/dates.js';
 import { extractAll, normalize } from './rules/extractor.js';
 import { detectChatChanges, filterRedundantExtractedItems, findDuplicateTodo } from './rules/changes.js';
@@ -794,7 +794,7 @@ function loadMultiGroupDemoPack() {
   state.deletedGroupIds = (state.deletedGroupIds || []).filter(
     (gid) => !pack.groups.some((dg) => dg.id === gid)
   );
-  state.activeGroupId = 'all';
+  state.activeGroupId = DEMO_GROUP_IDS.classGroup;
   state.filter = 'todo';
   state.onlyRelevant = false;
   state.searchQuery = '';

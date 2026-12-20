@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildMultiGroupDemoPack } from '../src/rules/demo-pack.js';
+import { buildMultiGroupDemoPack, DEMO_GROUP_IDS } from '../src/rules/demo-pack.js';
 import { detectChatChanges } from '../src/rules/changes.js';
 import { extractLocalActions } from '../server/assistant.js';
 
@@ -10,6 +10,7 @@ test('buildMultiGroupDemoPack 生成 3 群 9 条纯合成动态日程，自带�
 
   assert.equal(pack.groups.length, 3);
   assert.equal(pack.items.length, 9);
+  assert.equal(pack.groups.some((g) => g.id === 'default'), false, '演示包不应覆盖用户的 default 默认群');
 
   // 文本内容无真实手机号/密钥等隐私格式泄露（排除 13 位毫秒时间戳字段）
   const textBlob = [
@@ -25,7 +26,7 @@ test('buildMultiGroupDemoPack 生成 3 群 9 条纯合成动态日程，自带�
   assert.ok(onConflict.length >= 3, `冲突日 ${pack.conflictDay} 应至少有 3 条未完成待办`);
 
   // 验证预置的 followUpChat 对班级群现有待办能立即触发 2 条变更建议（延期 + 取消）
-  const changes = detectChatChanges(pack.followUpChat, pack.items, { now: fixedNow, groupId: 'default' });
+  const changes = detectChatChanges(pack.followUpChat, pack.items, { now: fixedNow, groupId: DEMO_GROUP_IDS.classGroup });
   assert.equal(changes.length, 2, '预置后续群消息应稳定触发 1 条延期 + 1 条取消变更卡');
   assert.ok(changes.some((c) => c.kind === 'reschedule' && c.targetItemId === 'demo-conflict-sport'));
   assert.ok(changes.some((c) => c.kind === 'cancel' && c.targetItemId === 'demo-today-pe'));
