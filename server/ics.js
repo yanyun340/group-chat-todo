@@ -1,6 +1,6 @@
 // RFC 5545 标准 .ics 日历文件生成器（零外部依赖，CRLF 换行，UTF-8 安全折行）
 import { createHash } from 'node:crypto';
-import { addDays, dayKey, keyToDate, pad2, resolveDeadline } from '../src/rules/dates.js';
+import { addDays, dayKey, getItemAnchorTs, keyToDate, pad2, resolveDeadline } from '../src/rules/dates.js';
 
 const TYPE_LABELS = {
   task: '待办',
@@ -70,9 +70,7 @@ function resolveItemDueDate(item) {
     if (parsed && dayKey(parsed) === item.dueDate) return item.dueDate;
   }
   if (typeof item.deadline === 'string' && item.deadline.trim()) {
-    const anchor = typeof item.importedAt === 'number' && Number.isFinite(item.importedAt)
-      ? item.importedAt
-      : Date.now();
+    const anchor = getItemAnchorTs(item, Date.now());
     const res = resolveDeadline(item.deadline, anchor);
     if (res && res.date) return res.date;
   }

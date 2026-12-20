@@ -3097,6 +3097,12 @@ html.intro-force .intro { display: grid; }
   color: var(--text);
 }
 
+.pipeline__stream-chip--overdue {
+  background: var(--status-overdue-surface);
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
 .pipeline__stream-chip--dup {
   background: var(--surface-card);
   color: var(--text-muted);
@@ -5327,6 +5333,11 @@ html.intro-force .intro { display: grid; }
   color: var(--danger);
   border-color: var(--danger);
   border-style: dashed;
+}
+.chip--overdue {
+  background: var(--status-overdue-surface);
+  color: var(--danger);
+  border-color: var(--danger);
 }
 .cal-item__tag--cancelled {
   background: var(--status-overdue-surface);

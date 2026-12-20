@@ -2,8 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { extractAll, displayText, parseLine } from '../src/rules/extractor.js';
-import { resolveDeadline, ensureDueDates } from '../src/rules/dates.js';
+import { extractAll, displayText, parseLine, parseHeaderLine } from '../src/rules/extractor.js';
+import {
+  resolveDeadline,
+  ensureDueDates,
+  parseChatTimestampLine,
+  extractHeaderDateAnchor,
+  scanChatDateAnchors,
+  resolveClientAnchorNow
+} from '../src/rules/dates.js';
 
 const samplePath = path.resolve(process.cwd(), 'sample-chat.txt');
 const sampleText = fs.readFileSync(samplePath, 'utf8');
@@ -152,4 +159,153 @@ test('自愿/宣传类校园活动（游园会/打卡体验/领礼品）归入�
   const report = promo.items.find((i) => i.text.includes('实验报告'));
   assert.ok(report, '应提取出实验报告条目');
   assert.equal(report.state, 'todo', '强制提交作业仍应保持 todo');
+});
+
+test('群聊顶部历史时间分割条（星期二 08:39）向过去锚定，相对时间不再误算成今天中午', () => {
+  // 2026-12-20 16:56 星期日：微信顶部「星期二 08:39」必指刚过去的 2026-12-15
+  const sunNow = new Date(2026, 11, 20, 16, 56, 0).getTime();
+  const chat = [
+    '星期二 08:39',
+    '班长',
+    '请大家在中午11点半之前完成报名，并按时签到签退',
+    '今晚完成报名喔，方便审核',
+    '开始时间: 2026年12月15日 16:00'
+  ].join('\n');
+
+  const res = extractAll(chat, { now: sunNow });
+  ensureDueDates(res.items, sunNow);
+
+  assert.ok(res.items.length >= 1, '应提取出报名待办');
+  // 独立时间分割条绝不被抽成待办，也不被误认成发言人
+  assert.equal(res.items.some((i) => i.text.includes('星期二 08:39')), false);
+  assert.equal(parseHeaderLine('星期二 08:39'), null);
+
+  const signup = res.items.find((i) => i.text.includes('中午11点半'));
+  assert.ok(signup, '应提取中午11点半报名条目');
+  assert.equal(signup.messageDate, '2026-12-15');
+  assert.equal(signup.messageTimeLabel, '星期二 08:39');
+  assert.equal(signup.dueDate, '2026-12-15', '应锚定到过去周二 12-15，绝不能落成今天 12-20');
+  assert.equal(signup.state, 'confirm', '提取时已过期的历史消息应归入待确认');
+  assert.ok(signup.reasons.some((r) => r.includes('星期二 08:39') && r.includes('已过期')));
+  assert.notEqual(signup.source, '星期二');
+});
+
+test('聊天时间分割条全边界：同星期回溯7天、纯时刻延续不漂移、跨年无年份与正文未来周二互不干扰', () => {
+  // 1. 周二看「星期二 08:39」→ 上周二（-7天）
+  const tue = new Date(2026, 11, 15, 10, 0, 0).getTime();
+  assert.equal(parseChatTimestampLine('星期二 08:39', tue)?.date, '2026-12-08');
+  // 周三看「星期二 08:39」→ 昨天（-1天）
+  const wed = new Date(2026, 11, 16, 10, 0, 0).getTime();
+  assert.equal(parseChatTimestampLine('星期二 08:39', wed)?.date, '2026-12-15');
+  // 周一看「星期日 22:00」→ 昨天（-1天）
+  const mon = new Date(2026, 11, 14, 10, 0, 0).getTime();
+  assert.equal(parseChatTimestampLine('星期日 22:00', mon)?.date, '2026-12-13');
+
+  // 2. 跨年无年份日期：2027-01-03 看「12月28日 10:00」→ 2026-12-28
+  const jan = new Date(2027, 0, 3, 9, 0, 0).getTime();
+  assert.equal(parseChatTimestampLine('12月28日 10:00', jan)?.date, '2026-12-28');
+
+  // 3. 活动卡片字段与业务正文不被误判为聊天时间分割条或发言头行
+  assert.equal(parseChatTimestampLine('开始时间: 2026年12月15日 16:00', tue), null);
+  assert.equal(extractHeaderDateAnchor('开始时间: 2026年12月15日 16:00', tue), null);
+  assert.equal(parseChatTimestampLine('星期二 08:39前交作业', tue), null);
+  assert.equal(parseChatTimestampLine('25:99', tue), null);
+
+  // 4. 多时间条连续切换：星期二 -> 纯时刻 08:45(保持周二) -> 空行 -> 昨天 -> 今天
+  const sun = new Date(2026, 11, 20, 16, 56, 0).getTime();
+  const multiChat = [
+    '星期二 08:39',
+    '班长: 中午11点半前提交表一',
+    '08:45',
+    '',
+    '班长: 今晚提交表二',
+    '昨天 18:20',
+    '班长: 明天上午10点前提交表三',
+    '今天 09:00',
+    '班长: 下午5点前提交表四'
+  ].join('\n');
+  const scan = scanChatDateAnchors(multiChat, sun);
+  assert.equal(scan.lineAnchors[2]?.messageDate, '2026-12-15');
+  assert.equal(scan.lineAnchors[5]?.messageDate, '2026-12-15', '纯时刻行 08:45 与空行不应把周二锚点重置回今天');
+  assert.equal(scan.lineAnchors[7]?.messageDate, '2026-12-19');
+  assert.equal(scan.lineAnchors[9], null, '今天 09:00 应切回今天');
+
+  const multiRes = extractAll(multiChat, { now: sun });
+  ensureDueDates(multiRes.items, sun);
+  const byText = (kw) => multiRes.items.find((i) => i.text.includes(kw));
+  assert.equal(byText('表一')?.dueDate, '2026-12-15');
+  assert.equal(byText('表二')?.dueDate, '2026-12-15');
+  assert.equal(byText('表三')?.dueDate, '2026-12-20', '昨天(12-19)说的明天应精准锚定为今天 12-20');
+  assert.equal(byText('表三')?.state, 'todo', '锚定到今天的未过期任务仍保持 todo');
+  assert.equal(byText('表四')?.dueDate, '2026-12-20');
+  assert.equal(byText('表四')?.state, 'todo');
+
+  // 5. 无历史时间条时，正文「周二前交报告」依然向未来找最近周二
+  assert.equal(resolveDeadline('周二前', sun)?.date, '2026-12-22');
+});
+
+test('盲审回归：业务正文+时间不被误当头行、裸星期回复与未来日期不毒化锚点、闰年2/29回溯与跨天批内不去重', () => {
+  const sun = new Date(2026, 11, 20, 16, 56, 0).getTime(); // 2026-12-20 周日
+  const dec14 = new Date(2026, 11, 14, 10, 0, 0).getTime(); // 2026-12-14 周一
+
+  // P1-1: 正文「高数考试 周三 14:00 在教三201」「请大家 下午 15:00 交高数作业」「心理游园会 12月16日 15:00」均不得被头行正则吞掉或毒化锚点
+  const examRes = extractAll('高数考试 周三 14:00 在教三201', { now: sun });
+  assert.equal(examRes.items.length, 1);
+  assert.ok(examRes.items[0].text.includes('高数考试'));
+
+  const pleaseRes = extractAll('请大家 下午 15:00 交高数作业', { now: sun });
+  assert.equal(pleaseRes.items.length, 1);
+  assert.equal(pleaseRes.items[0].relevant, true);
+  assert.ok(pleaseRes.items[0].deadline && pleaseRes.items[0].deadline.includes('15:00'));
+
+  const promoChat = [
+    '心理游园会 12月16日 15:00 欢迎大家前来参加',
+    '班长 10:05 今晚提交作业'
+  ].join('\n');
+  const promoRes = extractAll(promoChat, { now: dec14 });
+  const hw = promoRes.items.find((i) => i.text.includes('提交作业'));
+  assert.ok(hw);
+  assert.equal(hw.messageDate, undefined, '未来的活动行不得把后续今日消息毒化为 2025-12-16');
+
+  // P1-2: 两行格式下群友裸词回复「周二」不得被当成时间分割条；未来 YYYY-MM-DD HH:MM 不得建立未来锚点
+  const replyChat = [
+    '同学甲 10:00 作业什么时候交啊？',
+    '班长 10:01',
+    '周二',
+    '同学乙 10:02 收到，今晚前提交实验报告'
+  ].join('\n');
+  const replyRes = extractAll(replyChat, { now: sun });
+  const lab = replyRes.items.find((i) => i.text.includes('实验报告'));
+  assert.ok(lab);
+  assert.equal(lab.messageDate, undefined, '群友裸词回复「周二」不应触发历史时间锚点');
+  assert.equal(lab.state, 'todo');
+
+  assert.equal(parseChatTimestampLine('2026年12月25日 14:00', sun), null, '未来日期不是聊天发送时间条');
+  const futureChat = '2026年12月25日 14:00 期末考试在教三201\n班长 10:00 今晚提交作业';
+  const futureRes = extractAll(futureChat, { now: sun });
+  assert.ok(futureRes.items.some((i) => i.text.includes('期末考试')));
+  const todayHw = futureRes.items.find((i) => i.text.includes('提交作业'));
+  assert.equal(todayHw?.messageDate, undefined, '未来考试行不得污染后续锚点');
+
+  // P2-2: 闰年 2 月 29 日前遇到「2月29日 08:30」应回退至上一个闰年 2024-02-29
+  const jan2028 = new Date(2028, 0, 10, 9, 0, 0).getTime();
+  assert.equal(parseChatTimestampLine('2月29日 08:30', jan2028)?.date, '2024-02-29');
+
+  // P2-4: 批内去重纳入 messageDate，不同日期同名相对待办不被误合并
+  const twoDays = [
+    '星期二 08:39',
+    '班长: 中午11点半前提交签到表',
+    '昨天 08:39',
+    '班长: 中午11点半前提交签到表'
+  ].join('\n');
+  const twoRes = extractAll(twoDays, { now: sun });
+  assert.equal(twoRes.items.length, 2, '跨天同名相对待办不应批内误去重');
+  assert.equal(twoRes.items[0].messageDate, '2026-12-15');
+  assert.equal(twoRes.items[1].messageDate, '2026-12-19');
+
+  // P2-6: resolveClientAnchorNow 接受 ±1 天合法本地日期，拦截跨度过大的篡改日期
+  const utcEarly = Date.UTC(2026, 11, 19, 18, 0, 0); // UTC 12-19 18:00 = 东八区 12-20 02:00
+  const adjusted = resolveClientAnchorNow('2026-12-20', utcEarly);
+  assert.equal(parseChatTimestampLine('昨天 18:20', adjusted)?.date, '2026-12-19');
+  assert.equal(resolveClientAnchorNow('2020-01-01', utcEarly), utcEarly, '超 ±1 天的日期应被安全忽略');
 });

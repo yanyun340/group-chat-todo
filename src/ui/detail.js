@@ -1,5 +1,5 @@
 // 右侧「解析」详情面板：字段级证据拆解、状态变更时间线、原文高亮、手动排期、转正与恢复
-import { fmtDayCN, isValidDateKey, keyToDate } from '../rules/dates.js';
+import { fmtDayCN, isValidDateKey, keyToDate, todayKey } from '../rules/dates.js';
 import { displayText, escapeHTML, extractConditions } from '../rules/extractor.js';
 import {
   analyzeItemEvidence,
@@ -64,18 +64,22 @@ export function markSegment(text, seg) {
 }
 
 export function dateNote(item) {
+  const overdueTag = item && !item.done && !item.cancelled && item.dueDate && item.dueDate < todayKey() ? '（已过期）' : '';
   if (item.dueDateSource === 'manual') {
     if (item.dueDate) {
-      return (item.manual ? '手动添加，排在 ' : '已手动排期到 ') + fmtDayCN(item.dueDate)
+      return (item.manual ? '手动添加，排在 ' : '已手动排期到 ') + fmtDayCN(item.dueDate) + overdueTag
         + (item.manual ? '，可随时改。' : '，原文截止说法不变。');
     }
     return item.manual ? '手动添加的条目，还没排期。' : '已清除日历排期，原文截止说法不变。';
   }
   if (item.dueDate) {
     const from = item.deadline ? '「' + item.deadline + '」' : '原文';
+    if (item.dueDateInferred && item.messageTimeLabel) {
+      return '按群聊时间「' + item.messageTimeLabel + '」从' + from + '推算为 ' + fmtDayCN(item.dueDate) + overdueTag + '，可手动改。';
+    }
     return item.dueDateInferred
-      ? '按导入时间从' + from + '推算为 ' + fmtDayCN(item.dueDate) + '，可手动改。'
-      : '按原文' + from + '识别为 ' + fmtDayCN(item.dueDate) + '，可手动改。';
+      ? '按导入时间从' + from + '推算为 ' + fmtDayCN(item.dueDate) + overdueTag + '，可手动改。'
+      : '按原文' + from + '识别为 ' + fmtDayCN(item.dueDate) + overdueTag + '，可手动改。';
   }
   if (item.deadline) {
     return '原文「' + item.deadline + '」没能识别成具体日期，可手动排期。';
@@ -166,6 +170,9 @@ export function initDetail(ctx) {
     if (effDeadline.text) {
       const prefix = effDeadline.isManual ? '排期 ' : '截止 ';
       meta.push(chipHTML(prefix + effDeadline.text, 'chip--deadline', effDeadline.title));
+    }
+    if (effDeadline.overdue) {
+      meta.push(chipHTML('已过期', 'chip--overdue', effDeadline.title));
     }
     if (item.relevant) meta.push(chipHTML('与你相关', 'chip--me'));
     if (item.origin === 'ai-vision') meta.push(chipHTML('AI 识图', 'chip--ai chip--vision'));

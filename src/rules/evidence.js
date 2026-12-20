@@ -1,5 +1,11 @@
 // 逐字原文证据校验与幻觉拦截（前后端共用，纯 ESM）
 import {
+  applyMessageDateContext,
+  isPlausibleChatSpeaker,
+  parseChatTimestampLine,
+  scanChatDateAnchors
+} from './dates.js';
+import {
   parseLine,
   parseHeaderLine,
   labelKind,
@@ -76,7 +82,7 @@ export function verifyAIItem(it, chat, opts = {}) {
   let source = info && info.speaker ? info.speaker : '';
   if (!source && it.source) {
     const guessed = String(it.source).trim().slice(0, 24);
-    if (guessed && labelKind(guessed) === null) {
+    if (guessed && labelKind(guessed) === null && isPlausibleChatSpeaker(guessed)) {
       if (nearby.indexOf(guessed) >= 0) source = guessed;
     }
   }
@@ -89,13 +95,40 @@ export function verifyAIItem(it, chat, opts = {}) {
     ? raw.slice(0, raw.length - lineBody.length)
     : '';
 
+  const dateScan = opts._dateScan || scanChatDateAnchors(chat, opts.now);
+  const anchorInfo = dateScan.lineAnchors[lineNo] || null;
+
+  // 若模型误把独立时间分割条（如「星期二 08:39」）直接当作待办 evidence，拦截之
+  if (dateScan.bannerLines.has(lineNo) && parseChatTimestampLine(evidence)) {
+    return null;
+  }
+
   let deadline = String(it.deadline || '').trim().slice(0, 40);
   if (deadline && evidence.indexOf(deadline) < 0 && raw.indexOf(deadline) < 0 && nearby.indexOf(deadline) < 0) {
     deadline = '';
   }
-  // 防止模型把聊天消息开头的发送时间戳（如「队长 10:30 …」里的 10:30）误判为截止时间
-  if (deadline && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(deadline) && lineHeader.includes(deadline) && !lineBody.includes(deadline)) {
-    deadline = '';
+  // 防止模型把聊天消息开头的发送时间戳（如「队长 10:30 …」「班长 2026-12-20 08:39 …」）或上方时间分割条（如「星期二 08:39」「今天 08:39」「08:45」）误判为截止时间
+  if (deadline && !lineBody.includes(deadline)) {
+    const looksLikeBannerOrClock = /^\d{1,2}[:：]\d{2}(?::\d{2})?$/.test(deadline)
+      || Boolean(parseChatTimestampLine(deadline, opts.now));
+    if (looksLikeBannerOrClock && lineHeader.includes(deadline)) {
+      deadline = '';
+    }
+    if (deadline && dateScan.bannerTexts && dateScan.bannerTexts.size > 0) {
+      for (const [bLine, bText] of dateScan.bannerTexts.entries()) {
+        if (bLine >= lineNo) continue;
+        if (deadline === bText || (looksLikeBannerOrClock && bText.includes(deadline))) {
+          deadline = '';
+          break;
+        }
+      }
+    }
+    if (deadline && anchorInfo && anchorInfo.messageTimeLabel) {
+      const label = anchorInfo.messageTimeLabel;
+      if (deadline === label || (looksLikeBannerOrClock && label.includes(deadline))) {
+        deadline = '';
+      }
+    }
   }
   // 模型留空 deadline 但原文证据里明确出现有效时间词（如「下课后」，经 findTime 自动排除 2.5 版本号/分数/课节）时确定性补齐
   if (!deadline) {
@@ -135,7 +168,7 @@ export function verifyAIItem(it, chat, opts = {}) {
     }
   }
 
-  return {
+  const verifiedItem = {
     id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
     text: title,
     deadline: deadline || null,
@@ -154,6 +187,7 @@ export function verifyAIItem(it, chat, opts = {}) {
     line: lineNo,
     raw: raw
   };
+  return applyMessageDateContext(verifiedItem, anchorInfo, dateScan.today);
 }
 
 /**
@@ -180,9 +214,11 @@ export function parseAndVerifyAIItems(text, chat, opts = {}) {
   const droppedSamples = [];
   let dropped = 0;
   let dupes = 0;
+  const dateScan = opts._dateScan || scanChatDateAnchors(chat, opts.now);
+  const itemOpts = { ...opts, _dateScan: dateScan };
 
   for (const it of obj.items) {
-    const verified = verifyAIItem(it, chat, opts);
+    const verified = verifyAIItem(it, chat, itemOpts);
     if (!verified) {
       dropped++;
       const sample = it && typeof it === 'object'
@@ -191,7 +227,7 @@ export function parseAndVerifyAIItems(text, chat, opts = {}) {
       if (sample && droppedSamples.length < 5) droppedSamples.push(sample);
       continue;
     }
-    const key = normalize(verified.text);
+    const key = `${verified.messageDate || ''}::${normalize(verified.text)}`;
     if (seen.has(key)) {
       dupes++;
       continue;

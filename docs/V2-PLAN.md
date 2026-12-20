@@ -80,6 +80,8 @@
   - `groupId`: `string`（默认 `"default"`）
   - `origin`: `"rule" | "ai-text" | "ai-vision" | "manual" | "ingest" | "mcp"`
   - `reasoning`: `string`（可选，AI 简短判定说明）
+  - `messageDate`: `string`（可选，`YYYY-MM-DD`，由群聊历史时间分割条/带日期头行确定性回溯解析的消息发送日锚点）
+  - `messageTimeLabel`: `string`（可选，≤32 字，原文时间分割条标签如 `"星期二 08:39"`，用于详情与证据拆解展示）
 
 ### 4.2 后端 REST & SSE 端点契约
 
@@ -200,12 +202,12 @@ group-chat-todo/
 │   ├── eval.js                 # 46 样本 11 场景评测与 3 路消融运行器
 │   └── mcp.js                  # 轻量 JSON-RPC 2.0 MCP Server（接入 lifecycle 状态机）
 ├── scripts/run-eval.mjs        # 离线基准评测与 3 路消融 CLI（npm run eval:benchmark）
-├── manifest.json / sw.js       # 零依赖 PWA 桌面独立窗口清单与离线预缓存 Service Worker（v26）
+├── manifest.json / sw.js       # 零依赖 PWA 桌面独立窗口清单与离线预缓存 Service Worker（v28）
 ├── icons/                      # 品牌应用图标（SVG / 192px / 512px）
 ├── render.yaml                 # Render 一键部署配置
 ├── eval/
 │   └── benchmark.json          # 46 条纯合成标注评测集（11 大场景，含防提示词注入与口语隐含语义）
-├── tests/                      # 124 项 node --test 自动化测试套件（16 个测试文件）
+├── tests/                      # 129 项 node --test 自动化测试套件（16 个测试文件）
 └── docs/
     ├── V2-PLAN.md              # 本文件（多会话共享活文档）
     └── prompt-log/             # 省赛 4 条 + 国赛新增 5 条（共 9 条）完整 Prompt 链
@@ -244,3 +246,4 @@ group-chat-todo/
 | 2026-12-13 20:09 | 超长图无损分片 + 纯 Web 窗口连拍 + 大图 Lightbox + Windows 伴侣 | ① 前端 `src/ui/ingest.js` 新增超长截图 Canvas 垂直无损分片（12% 重叠防腰斩）、多图连续 `Ctrl+V`/批量拖入/多选、纯 Web `getDisplayMedia` 窗口连拍（64×48 复合变化检测 + 停稳自动抓拍 + 尾帧兜底 + 向上翻旧→新反转）、横向缩略图条与高清大图 Lightbox 弹窗（左右切图/键盘方向键/快捷移除），并将「● 窗口连拍」提升至输入台主操作栏；② 后端 `server/vision.js` 与 `server/index.js` 扩展 `/api/extract/vision` 与 `/api/ingest` 支持 `images[]` 两阶段管线（逐片转写 + 重叠行去重 + 复用三步提取与跨屏变更检测，免费上限 6 片整批扣 1 额、自有 Key 上限 12 片），并同步 `sw.js` 缓存至 `v18`；③ 新增纯原生零依赖 Windows 自动滚屏伴侣 `scripts/scroll-capture.ps1`（UTF-8 BOM + CRLF、DPI 感知）与双击入口 `群聊自动长截屏.bat`；④ 通过独立只读冷启动盲审修复 PS 5.1 BOM 编码、12MB 请求体预拒、`/api/ingest` 断连中止与防吞变更、`visionExtract` `resetStream` 回滚与 `.bat` 输入校验，新增 6 项回归测试，`npm test` **104/104 全通**并完成三主题与 390px 移动端实拍验收 | **多图/长截屏与纯 Web 窗口连拍闭环已完成**，可直接用于日常群聊抓取与 Phase 3 演示录屏 | 本次提交 |
 | 2026-12-14 19:05 | `#pipeline` 智能梳理进度升级 + 语义去重 + 日历直达定位 | ① 就地升级原站主栏顶部 `#pipeline`（`index.html` / `styles.css` / `src/ui/pipeline.js` / `src/main.js` / `src/ai/client.js`）：采用通俗主文案（`AI 智能梳理进度`、`01 过滤闲聊与废话` / `02 拆解事项与截止时间` / `03 对照原句落进待办`、`AI 思考过程`）并克制保留 `deepseek-flash` 模型标、额度、幻觉拦截与降级提示；② 提取中展示实时写入与虚线占位槽，完成后移除占位槽并保留全量可上下滚动清单（`max-height: 248px`），新增右上角 `×` 手动关闭按钮、去掉易误导的假勾选框，并对去重/转正条目显式标注 `清单已有 · 已跳过` / `已转待办`；③ 在 `src/rules/changes.js` 新增前后端共用 `findDuplicateTodo`（精确文本 + 同源原文证据 + 严格长度比/纯 Dice 主题去重 + 双向数字/中文序号/字母组别/括号备注/同日时段防误杀护栏），统一接入前端与 `/api/ingest`、`/api/mcp`；④ 升级 `focusItem` 在日历视图下直接跳转对应年月/日期格子（或未排期区）并高亮滚动到位、同步刷新统计筛选栏；⑤ 更新 `sw.js` 缓存至 `v24`，完成两轮冷启动独立审查修复全部必改项与建议项，`npm test` **110/110 全通**并完成三主题/390px 移动端/重复零新增/日历跳转实机验收 | 本轮交互升级与安全边界全面闭环，已提交并推送至 `origin/main` | `d081c1c` |
 | 2026-12-20 12:30 | P0 状态时间线与证据底座 + P1 千行文件拆分 + P2 叙事对齐 | ① **P0**：新增共享状态机与字段级确定性证据拆解模块 `src/rules/lifecycle.js`，在 `src/rules/normalizer.js` 定死 `cancelled` 与 `history`（上限 20 保底首条 `created`）白名单，全链路接入前端视图、在线 SSE `appendStreamItem`、多群演示包、双写并发合并、`server/mcp.js`、`server/ics.js`（`STATUS:CANCELLED`）、`server/digest.js` 与 `server/assistant.js`；详情面板新增 2×2 字段级证据拆解、证据缺口诚实提示、状态变更时间线与已取消一键恢复；② **P1**：精准拆分 3 个千行文件——`server/assistant.js`（1,380→507 行，拆出 `server/assistant-actions.js`）、`server/index.js`（1,493→303 行，拆出 `server/http-utils.js` + `server/routes/{workspace,extract,tools}.js`）、`src/ui/assistant.js`（1,380→984 行，拆出 `src/ui/voice.js`），同步 `sw.js` 缓存至 `v26`（覆盖 24/24 模块）；③ 两轮冷启动只读独立审查清零全部 Critical/Required 跨层隐患，`npm test` 经后续语义去重与隐式改期回归增至 **124/124 全通**，无头 Chromium 三主题/390px/助手抽屉实机验收 0 报错；④ **P2**：对齐全仓文档、两条主线叙事、可复现评测口径、11 页 PDF 与 v2.0 提交打包脚本 | 已推送至 `origin/main`（103+ 次提交），待完成国赛视频成片上传、文档在线链接与网盘终交 | `6d8fa9b`–`64224d5` |
+| 2026-12-20 17:25 | 群聊历史时间分割条锚定与过期时间识别修复 | ① 在 `src/rules/dates.js` 新增微信/QQ 居中时间分割条向过去回溯解析（`pastWeekdayOccurrence`、`parseChatTimestampLine`、`extractHeaderDateAnchor`、`scanChatDateAnchors`、`getItemAnchorTs`、`applyMessageDateContext`、`hasExplicitMonthDay`、`resolveClientAnchorNow`），修复顶部 `星期二 08:39` 下正文 `中午11点半`/`今晚` 被误锚定为今天的问题；② 全链路打通规则提取（`extractor.js`）、证据校验（`evidence.js`）、变更检测（`changes.js`）、白名单（`normalizer.js`）、视觉与文本 Prompt（`vision.js`/`prompts.js`/`AI_PROMPT_VERSION='6'`）、服务端/客户端跨日时区对齐、简报/ICS/日程助手导出以及双端合并器；③ 升级 `lifecycle.js` 与列表/详情/流式预览 UI：历史锚定相对时间补全月日前缀（如 `12月15日 中午11点半`、`12月20日 明天上午10点`），提取时已过期项归入「待确认」并展示三主题自适应 `已过期` 标签与群聊时间溯源说明，升级 `sw.js` 至 `v28`；④ 经独立只读冷启动全栈盲审清零全部 P1–P3 边界隐患并锁定回归测试，`npm test` **129/129 全通**、`npm run eval:benchmark` 46 样本零回退，完成三主题、月历落点与 390px 移动端截图实测验收 | 待按需提交本轮改动 | 本地工作区 |

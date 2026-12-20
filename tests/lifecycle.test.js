@@ -35,6 +35,10 @@ import { createStorage } from '../server/storage.js';
 import { handleMcpRequest } from '../server/mcp.js';
 import { generateICS } from '../server/ics.js';
 import { generateDigest } from '../server/digest.js';
+import { buildContextSummary } from '../server/assistant-actions.js';
+import { mergeWorkspaceWithServer } from '../server/http-utils.js';
+import { detectChatChanges } from '../src/rules/changes.js';
+import { renderStreamItemHTML } from '../src/ui/pipeline.js';
 
 function makeBaseItem(overrides = {}) {
   return {
@@ -517,4 +521,130 @@ test('formatEffectiveDeadline：改期后优先显示最新排期，保留原文
   assert.equal(legacyManual.text, '12月28日');
   assert.equal(legacyManual.isManual, true);
   assert.equal(legacyManual.changed, true);
+
+  // 7. 历史群聊时间条锚定（星期二 08:39 -> 2026-12-15）：相对时间补全月日并标 overdue，且不重复拼月日
+  const histItem = makeBaseItem({
+    text: '中午11点半之前完成报名',
+    deadline: '中午11点半',
+    dueDate: '2026-12-15',
+    dueDateSource: 'auto',
+    dueDateInferred: true,
+    messageDate: '2026-12-15',
+    messageTimeLabel: '星期二 08:39',
+    state: 'confirm'
+  });
+  const histEff = formatEffectiveDeadline(histItem, { today: '2026-12-20' });
+  assert.equal(histEff.text, '12月15日 中午11点半');
+  assert.equal(histEff.overdue, true);
+  assert.equal(histEff.original, '中午11点半');
+  assert.ok(histEff.title.includes('星期二 08:39') && histEff.title.includes('已过期'));
+
+  const explicitDateItem = makeBaseItem({
+    deadline: '12月15日 16:00',
+    dueDate: '2026-12-15',
+    dueDateSource: 'auto',
+    messageDate: '2026-12-15',
+    messageTimeLabel: '星期二 08:39'
+  });
+  const explicitEff = formatEffectiveDeadline(explicitDateItem, { today: '2026-12-20' });
+  assert.equal(explicitEff.text, '12月15日 16:00', '已含月日的截止词不应重复拼接日期前缀');
+  assert.equal(explicitEff.overdue, true);
+
+  // 8. 证据拆解、持久化白名单、简报与 ICS 导出均一致遵循 messageDate 锚点
+  const histEv = analyzeItemEvidence({
+    ...histItem,
+    reasons: ['时间「中午11点半」', '按群聊时间「星期二 08:39」推算已过期（12月15日），请确认是否仍需处理']
+  }, { today: '2026-12-20' });
+  assert.ok(histEv.deadline.note.includes('星期二 08:39'));
+  assert.ok(histEv.basis.value.includes('推算已过期'), '待确认态动作判定应优先展示历史过期原因而非普通时间词');
+
+  const sanitized = sanitizeItem({
+    ...histItem,
+    messageDate: '2026-12-15',
+    messageTimeLabel: '星期二 08:39'
+  });
+  assert.equal(sanitized.messageDate, '2026-12-15');
+  assert.equal(sanitized.messageTimeLabel, '星期二 08:39');
+  const badDateSanitized = sanitizeItem({ ...histItem, messageDate: '2026-02-30' });
+  assert.equal(badDateSanitized.messageDate, undefined);
+
+  const noDueDateHist = {
+    id: 'hist_ics_1',
+    text: '完成讲座志愿报名',
+    deadline: '中午11点半',
+    messageDate: '2026-12-15',
+    messageTimeLabel: '星期二 08:39',
+    importedAt: new Date('2026-12-20T16:56:00+08:00').getTime(),
+    state: 'todo',
+    done: false
+  };
+  const ics = generateICS([noDueDateHist]);
+  assert.ok(ics.includes('DTSTART;VALUE=DATE:20261215'), 'ICS 导出回退解析应使用 messageDate 而非 importedAt');
+  const digest = generateDigest([noDueDateHist], { scope: 'all', now: new Date('2026-12-20T16:56:00+08:00') });
+  assert.ok(digest.markdown.includes('已逾期 5 天 · 12月15日'), '简报回退解析应使用 messageDate 而非 importedAt');
+
+  // 9. 盲审回归：昨天说的明天（今日截止）补全日期前缀、下午2-4点不误判月日、脱耦流式渲染、助手/合并/变更一致透传
+  const yestTomorrow = makeBaseItem({
+    deadline: '明天上午10点',
+    dueDate: '2026-12-20',
+    dueDateSource: 'auto',
+    messageDate: '2026-12-19',
+    messageTimeLabel: '昨天 18:20'
+  });
+  const yestEff = formatEffectiveDeadline(yestTomorrow, { today: '2026-12-20' });
+  assert.equal(yestEff.text, '12月20日 明天上午10点', '昨天说的明天在今日查看必须补全日期前缀防误读');
+  assert.equal(yestEff.overdue, false);
+  assert.ok(yestEff.title.includes('昨天 18:20'));
+
+  const rangeHist = makeBaseItem({
+    deadline: '下午2-4点',
+    dueDate: '2026-12-15',
+    dueDateSource: 'auto',
+    messageDate: '2026-12-15',
+    messageTimeLabel: '星期二 08:39'
+  });
+  assert.equal(formatEffectiveDeadline(rangeHist, { today: '2026-12-20' }).text, '12月15日 下午2-4点', '时刻区间不应误判为已含月日');
+
+  // 未执行 ensureDueDates 的原始流式条目也能稳定渲染日期前缀与过期标签
+  const rawStreamHtml = renderStreamItemHTML({
+    id: 'raw_stream_1',
+    text: '中午11点半前完成报名',
+    deadline: '中午11点半',
+    messageDate: '2026-12-15',
+    messageTimeLabel: '星期二 08:39',
+    state: 'confirm',
+    type: 'task',
+    done: false
+  });
+  assert.ok(rawStreamHtml.includes('12月15日 中午11点半'), '流式预览脱耦调用也应补全月日前缀');
+  assert.ok(rawStreamHtml.includes('已过期'));
+
+  // assistant-actions.js buildContextSummary 一致使用 messageDate 锚点
+  const ctxSummary = buildContextSummary([noDueDateHist], [{ id: 'default', name: '默认群聊' }], new Date('2026-12-20T16:56:00+08:00'));
+  assert.equal(ctxSummary.open[0].dueDate, '2026-12-15');
+
+  // mergeWorkspaceWithServer 合并远端更新时保留 messageDate / messageTimeLabel
+  const merged = mergeWorkspaceWithServer(
+    {
+      groups: [{ id: 'default', name: '默认群聊' }],
+      items: [{ id: 'm1', text: '旧标题', updatedAt: 1000 }]
+    },
+    {
+      groups: [{ id: 'default', name: '默认群聊' }],
+      items: [{ id: 'm1', text: '新标题', messageDate: '2026-12-15', messageTimeLabel: '星期二 08:39', updatedAt: 2000 }]
+    },
+    1500
+  );
+  assert.equal(merged.merged.items[0].messageDate, '2026-12-15');
+  assert.equal(merged.merged.items[0].messageTimeLabel, '星期二 08:39');
+
+  // detectChatChanges 在历史时间条下按消息日折算延期目标日
+  const sunNow = new Date(2026, 11, 20, 16, 56, 0).getTime();
+  const changes = detectChatChanges(
+    '昨天 18:20\n班长: 数据结构实验报告延期到明天提交',
+    [{ id: 'exp_1', text: '提交数据结构实验报告', deadline: '周五', dueDate: '2026-12-18', groupId: 'default', done: false }],
+    { groupId: 'default', now: sunNow }
+  );
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].newDueDate, '2026-12-20', '昨天(12-19)发出的延期到明天应折算为 2026-12-20');
 });

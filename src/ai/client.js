@@ -7,6 +7,7 @@ import {
   AI_PRESETS
 } from '../rules/constants.js';
 import { extractAll } from '../rules/extractor.js';
+import { todayKey } from '../rules/dates.js';
 import { detectChatChanges, filterRedundantExtractedItems } from '../rules/changes.js';
 import { parseAndVerifyAIItems } from '../rules/evidence.js';
 import { buildAIExtractPrompt } from '../rules/prompts.js';
@@ -353,6 +354,7 @@ export function initAI(ctx) {
           text: chat,
           groupId: targetGroupId,
           existingItems: existingForChanges,
+          clientDate: todayKey(),
           customAI
         }),
         signal: ctrl.signal
@@ -643,8 +645,8 @@ export function initAI(ctx) {
       }));
 
     const reqPayload = isMulti
-      ? { images, groupId: targetGroupId, existingItems: existingForChanges, customAI }
-      : { imageDataUrl: images[0], groupId: targetGroupId, existingItems: existingForChanges, customAI };
+      ? { images, groupId: targetGroupId, existingItems: existingForChanges, clientDate: todayKey(), customAI }
+      : { imageDataUrl: images[0], groupId: targetGroupId, existingItems: existingForChanges, clientDate: todayKey(), customAI };
 
     try {
       const res = await fetch('/api/extract/vision', {

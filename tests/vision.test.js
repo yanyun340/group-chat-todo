@@ -9,8 +9,10 @@ import {
   mergeOverlappingTranscripts,
   runVisionPipeline,
   runMultiVisionPipeline,
-  buildVisionPrompt
+  buildVisionPrompt,
+  buildVisionTranscribePrompt
 } from '../server/vision.js';
+import { ensureDueDates, pastWeekdayOccurrence, startOfDay, dayKey } from '../src/rules/dates.js';
 import { buildAIExtractPrompt } from '../src/rules/prompts.js';
 import { createAppServer } from '../server/index.js';
 import {
@@ -502,4 +504,54 @@ test('盲审回归：scroll-capture.ps1 具备 UTF-8 BOM + CRLF 且 /api/extract
     await new Promise((resolve) => server.close(resolve));
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Vision Prompt 与管线：保留居中时间分割条并将相对时间锚定到过去对应日期', async () => {
+  const visionPrompt = buildVisionPrompt();
+  const transcribePrompt = buildVisionTranscribePrompt();
+  const textPrompt = buildAIExtractPrompt('测试').system;
+
+  assert.ok(visionPrompt.includes('时间分割条') && visionPrompt.includes('星期二 08:39'));
+  assert.ok(transcribePrompt.includes('时间分割条') && transcribePrompt.includes('星期二 08:39'));
+  assert.ok(textPrompt.includes('时间分割条'));
+
+  const mockPayload = JSON.stringify({
+    transcript: [
+      '星期二 08:39',
+      '班长: 请大家在中午11点半之前完成报名，并按时签到签退',
+      '班长: 12.9学者论坛讲座志愿服务 开始时间: 2026年12月15日 16:00'
+    ].join('\n'),
+    items: [
+      {
+        text: '中午11点半之前完成12.9学者论坛讲座志愿服务报名并按时签到签退',
+        deadline: '中午11点半',
+        source: '班长',
+        type: 'task',
+        state: 'todo',
+        relevant: true,
+        evidence: '请大家在中午11点半之前完成报名，并按时签到签退',
+        reasons: ['时间「中午11点半」', '动作「报名」'],
+        reasoning: '明确要求按时完成报名与签到签退'
+      }
+    ]
+  });
+
+  const now = Date.now();
+  const expectedPastTue = dayKey(pastWeekdayOccurrence(startOfDay(new Date(now)), 1));
+  const res = await runVisionPipeline({
+    imageDataUrl: TINY_PNG_DATA_URL,
+    config: { deepseekApiKey: 'mock-key', aiBaseUrl: 'https://mock.local/v1', aiModel: 'deepseek-flash' },
+    fetchImpl: async () => createMockSSEResponse([
+      makeDeltaChunk({ content: mockPayload }),
+      'data: [DONE]\n\n'
+    ])
+  });
+
+  assert.equal(res.fallback, false);
+  assert.equal(res.items.length, 1);
+  ensureDueDates(res.items, now);
+  assert.equal(res.items[0].messageDate, expectedPastTue);
+  assert.equal(res.items[0].messageTimeLabel, '星期二 08:39');
+  assert.equal(res.items[0].dueDate, expectedPastTue, '应落到过去的星期二而非今天');
+  assert.equal(res.items[0].state, 'confirm');
 });

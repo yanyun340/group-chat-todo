@@ -229,6 +229,12 @@ export function sanitizeItem(raw, options = {}) {
   if (raw.manual === true) item.manual = true;
   if (typeof raw.origin === 'string' && raw.origin.trim()) item.origin = raw.origin.trim().slice(0, 24);
   if (typeof raw.reasoning === 'string') item.reasoning = raw.reasoning.slice(0, 200);
+  if (typeof raw.messageDate === 'string' && isValidDateKey(raw.messageDate)) {
+    item.messageDate = raw.messageDate.trim();
+  }
+  if (typeof raw.messageTimeLabel === 'string' && raw.messageTimeLabel.trim()) {
+    item.messageTimeLabel = raw.messageTimeLabel.trim().slice(0, 32);
+  }
 
   if (raw.cancelled === true) {
     item.cancelled = true;

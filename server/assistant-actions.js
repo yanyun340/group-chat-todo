@@ -1,6 +1,6 @@
 // 日程助手纯本地动作规划与草案拆条引擎（零 HTTP / 零 SSE / 零 LLM 依赖）
 import { TIME_RE } from '../src/rules/constants.js';
-import { addDays, dayKey, isValidDateKey, keyToDate, resolveDeadline, startOfDay } from '../src/rules/dates.js';
+import { addDays, dayKey, getItemAnchorTs, isValidDateKey, keyToDate, resolveDeadline, startOfDay } from '../src/rules/dates.js';
 import { normalize } from '../src/rules/extractor.js';
 import { isItemActive } from '../src/rules/lifecycle.js';
 
@@ -29,7 +29,7 @@ function resolveItemDueDate(it, fallbackTs) {
     return it.dueDate.trim();
   }
   if (typeof it?.deadline === 'string' && it.deadline.trim()) {
-    const anchor = typeof it.importedAt === 'number' && Number.isFinite(it.importedAt) ? it.importedAt : fallbackTs;
+    const anchor = getItemAnchorTs(it, fallbackTs);
     const r = resolveDeadline(it.deadline, anchor);
     if (r && r.date) return r.date;
   }

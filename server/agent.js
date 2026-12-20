@@ -1,5 +1,6 @@
 // 话里有事 v2 三步流式 Agent 管线（规则预筛 -> AI SSE 流式提取 -> 逐字原文证据校验）
 import { extractAll, parseHeaderLine, normalize, looksLikePromptInjection } from '../src/rules/extractor.js';
+import { parseChatTimestampLine } from '../src/rules/dates.js';
 import { detectChatChanges, filterRedundantExtractedItems } from '../src/rules/changes.js';
 import { verifyAIItem, parseAndVerifyAIItems } from '../src/rules/evidence.js';
 import { buildAIExtractPrompt } from '../src/rules/prompts.js';
@@ -29,6 +30,7 @@ function countMessageLines(text) {
   for (const raw of lines) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
+    if (parseChatTimestampLine(trimmed)) continue;
     if (parseHeaderLine(trimmed)) continue;
     count += 1;
   }
@@ -116,8 +118,10 @@ export async function runExtractPipeline({
   lookupImpl = null,
   signal = null,
   timeoutMs = 45000,
-  allowLoopback = true
+  allowLoopback = true,
+  now = Date.now()
 } = {}) {
+  const anchorNow = typeof now === 'number' && Number.isFinite(now) ? now : Date.now();
   const maxChars = Number(config.maxTextChars) > 0 ? Number(config.maxTextChars) : 6000;
   let chat = String(text || '');
   let truncated = false;
@@ -134,7 +138,7 @@ export async function runExtractPipeline({
   });
 
   const totalLines = countMessageLines(chat);
-  const local = extractAll(chat);
+  const local = extractAll(chat, { now: anchorNow });
   const candidateCount = local.items.length;
   const filteredCount = Math.max(0, totalLines - candidateCount);
   const prefilterStats = {
@@ -153,7 +157,7 @@ export async function runExtractPipeline({
     stats: prefilterStats
   });
 
-  const detectedChanges = detectChatChanges(chat, existingItems, { groupId });
+  const detectedChanges = detectChatChanges(chat, existingItems, { groupId, now: anchorNow });
 
   const emitLocalFallback = (reason, { resetStream = false } = {}) => {
     const rawItems = local.items.map((it) => ({ ...it, groupId, origin: it.origin || 'rule' }));
@@ -276,12 +280,12 @@ export async function runExtractPipeline({
         fullContent += delta;
         const objs = scanner(fullContent);
         for (const obj of objs) {
-          const verified = verifyAIItem(obj, chat, { origin: 'ai-text' });
+          const verified = verifyAIItem(obj, chat, { origin: 'ai-text', now: anchorNow });
           if (!verified) continue;
           if (detectedChanges.length && !filterRedundantExtractedItems([verified], detectedChanges).length) {
             continue;
           }
-          const key = normalize(verified.text);
+          const key = `${verified.messageDate || ''}::${normalize(verified.text)}`;
           if (emittedByKey.has(key)) continue;
           verified.groupId = groupId;
           emittedByKey.set(key, verified);
@@ -336,7 +340,7 @@ export async function runExtractPipeline({
 
   let parsed;
   try {
-    parsed = parseAndVerifyAIItems(fullContent, chat, { origin: 'ai-text' });
+    parsed = parseAndVerifyAIItems(fullContent, chat, { origin: 'ai-text', now: anchorNow });
   } catch (err) {
     return emitLocalFallback(`AI 输出格式异常（${err.message}），已自动切回本地规则引擎`, { resetStream: emittedByKey.size > 0 });
   }
@@ -344,7 +348,7 @@ export async function runExtractPipeline({
   // 复用增量阶段已推送条目的同一 id，避免 SSE 下发 id 与返回值 id 分裂
   const verifiedFiltered = filterRedundantExtractedItems(parsed.items, detectedChanges);
   const finalItems = verifiedFiltered.map((it) => {
-    const key = normalize(it.text);
+    const key = `${it.messageDate || ''}::${normalize(it.text)}`;
     const prev = emittedByKey.get(key);
     const item = prev ? { ...it, id: prev.id, groupId } : { ...it, groupId };
     if (!prev) {

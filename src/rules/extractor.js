@@ -1,5 +1,12 @@
 // 本地规则提取引擎（前后端共用，纯 ESM）
 import {
+  applyMessageDateContext,
+  isPlausibleChatSpeaker,
+  isValidClock,
+  parseChatTimestampLine,
+  scanChatDateAnchors
+} from './dates.js';
+import {
   ACTION_WORDS,
   ACTIVITY_WORDS,
   SINGLE_ACTION_SKIP_NEXT,
@@ -41,25 +48,39 @@ export function labelKind(head) {
   return NOTE_LABELS.indexOf(cleaned) >= 0 ? cleaned : '';
 }
 
-// 微信/QQ 电脑端多选复制时常见的「昵称 2026-12-06 09:15」或「昵称 09:15:00」独立头行
-const HEADER_ONLY_RE = /^(.+?)\s+(?:\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日]?\s+)?\d{1,2}:\d{2}(?::\d{2})?[:：]?$/;
+// 微信/QQ 电脑端多选复制时常见的「昵称 2026-12-06 09:15」「昵称 星期二 08:39」或「昵称 09:15:00」独立头行
+// 仅在存在明确日期前缀时才允许可选时段词，避免把「请大家 下午 15:00 交作业」「高数考试 周三 14:00」误判为发言人头行
+const HEADER_DATE_PART =
+  '(?:(?:\\d{4}[-/年.]\\d{1,2}[-/月.]\\d{1,2}[日号]?|(?:1[0-2]|0?[1-9])[-/月](?:3[01]|[12]\\d|0?[1-9])[日号]?|今天|今日|昨天|昨日|前天|(?:星期|周|礼拜)[一二三四五六日天])\\s+(?:(?:上午|下午|中午|晚上|凌晨|傍晚|早上|夜里|清晨)\\s*)?)?';
+const HEADER_ONLY_RE = new RegExp(`^(.+?)\\s+${HEADER_DATE_PART}(\\d{1,2})[:：](\\d{2})(?::(\\d{2}))?[:：]?$`);
+const INLINE_HEADER_RE = new RegExp(`^(.+?)\\s+${HEADER_DATE_PART}(\\d{1,2})[:：](\\d{2})(?::(\\d{2}))?\\s+(.+)$`);
 
 export function parseHeaderLine(line) {
   const s = String(line || '').trim();
   if (!s) return null;
+  if (parseChatTimestampLine(s)) return null;
   const m = s.match(HEADER_ONLY_RE);
   if (!m) return null;
+  if (!isValidClock(m[2], m[3], m[4])) return null;
   const speaker = m[1].trim();
-  if (!NAME_RE.test(speaker) || labelKind(speaker) !== null) return null;
+  if (!isPlausibleChatSpeaker(speaker) || labelKind(speaker) !== null || findTime(speaker) || actionHits(speaker).length > 0) {
+    return null;
+  }
   return speaker;
 }
 
 export function parseLine(line) {
   line = String(line || '').trim();
   if (!line) return null;
-  // 支持 YYYY-MM-DD / YYYY/MM/DD / YYYY年M月D日 混合头行
-  let m = line.match(/^(.+?)\s+(?:\d{4}[-/年]\d{1,2}[-/月]\d{1,2}[日号]?\s+)?(\d{1,2}:\d{2}(?::\d{2})?)\s+(.+)$/);
-  if (m && NAME_RE.test(m[1].trim())) return { speaker: m[1].trim(), content: m[3].trim(), note: null };
+  if (parseChatTimestampLine(line)) return { speaker: '', content: line, note: null };
+  // 支持 YYYY-MM-DD / YYYY年M月D日 / M月D日 / 昨天 / 星期X 混合头行
+  let m = line.match(INLINE_HEADER_RE);
+  if (m && isValidClock(m[2], m[3], m[4])) {
+    const speaker = m[1].trim();
+    if (isPlausibleChatSpeaker(speaker) && labelKind(speaker) === null && !findTime(speaker) && actionHits(speaker).length === 0) {
+      return { speaker, content: m[5].trim(), note: null };
+    }
+  }
   // 排除 15:00 时刻开头、http(s):// URL 开头，以及本身含时间/动作词的正文冒号（如「明天下午3点前提交：高数作业」）
   if (/^\d{1,2}:[0-5]\d(?::[0-5]\d)?(?:\s|$)/.test(line) || /^https?:\/\//i.test(line)) {
     return { speaker: '', content: line, note: null };
@@ -67,6 +88,11 @@ export function parseLine(line) {
   m = line.match(/^(.+?)[:：]\s*(.+)$/);
   if (m) {
     const head = m[1].trim();
+    const tail = m[2].trim();
+    // 禁止从行中时刻（如「请大家 下午 15:00 交高数作业」里的 15:00）的冒号中间劈开
+    if (/(?:^|[^\d])\d{1,2}$/.test(head) && /^[0-5]\d(?:(?::[0-5]\d)?(?:\s|$|[^\d]))/.test(tail)) {
+      return { speaker: '', content: line, note: null };
+    }
     const kind = labelKind(head);
     if (kind !== null) return { speaker: '', content: line, note: kind || null };
     const headLooksLikeBody = /^https?$/i.test(head)
@@ -74,8 +100,8 @@ export function parseLine(line) {
       || Boolean(findTime(head))
       || actionHits(head).length > 0
       || /@/.test(head);
-    if (!headLooksLikeBody && NAME_RE.test(head)) {
-      return { speaker: head, content: m[2].trim(), note: null };
+    if (!headLooksLikeBody && isPlausibleChatSpeaker(head)) {
+      return { speaker: head, content: tail, note: null };
     }
   }
   return { speaker: '', content: line, note: null };
@@ -448,21 +474,30 @@ export function extract(content, source, noteIn) {
   };
 }
 
-export function extractAll(text) {
+export function extractAll(text, opts = {}) {
   const out = [];
   const seen = new Set();
   let deduped = 0;
+  const now = opts.now != null ? opts.now : Date.now();
+  const dateScan = scanChatDateAnchors(text, now);
   const lines = String(text || '').split(/\r?\n/);
   let pendingSpeaker = '';
 
   for (let n = 0; n < lines.length; n++) {
     const rawLine = lines[n].trim();
+    const lineNo = n + 1;
     if (!rawLine) {
       pendingSpeaker = '';
       continue;
     }
 
-    // 兼容微信/QQ 多选复制的「昵称 09:15\n内容」两行格式
+    // 微信/QQ 居中时间分割条（如「星期二 08:39」「昨天 18:20」）：仅提供日期锚点，不当作正文提取
+    if (dateScan.bannerLines.has(lineNo)) {
+      pendingSpeaker = '';
+      continue;
+    }
+
+    // 兼容微信/QQ 多选复制的「昵称 09:15\n内容」「昵称 2026-12-06 09:15\n内容」两行格式
     const headerSpeaker = parseHeaderLine(rawLine);
     if (headerSpeaker) {
       pendingSpeaker = headerSpeaker;
@@ -476,14 +511,16 @@ export function extractAll(text) {
     const speaker = info.speaker || pendingSpeaker;
     if (info.speaker) pendingSpeaker = info.speaker;
 
+    const anchorInfo = dateScan.lineAnchors[lineNo] || null;
     const segs = splitSegments(info.content);
     for (let i = 0; i < segs.length; i++) {
       const item = extract(segs[i], speaker, i === 0 ? info.note : null);
       if (!item) continue;
-      const key = normalize(item.text);
+      applyMessageDateContext(item, anchorInfo, dateScan.today);
+      const key = `${item.messageDate || ''}::${normalize(item.text)}`;
       if (seen.has(key)) { deduped++; continue; }
       seen.add(key);
-      item.line = n + 1;
+      item.line = lineNo;
       item.raw = rawLine;
       out.push(item);
     }

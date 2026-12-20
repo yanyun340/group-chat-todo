@@ -144,6 +144,9 @@ export function initList(ctx) {
     const deadline = effDeadline.text
       ? '<span class="chip chip--deadline"' + deadlineTitle + '>' + escapeHTML(effDeadline.text) + '</span>'
       : '';
+    const overdueChip = effDeadline.overdue
+      ? '<span class="chip chip--overdue"' + deadlineTitle + '>已过期</span>'
+      : '';
     const source = item.source ? '<span class="source">' + escapeHTML(item.source) + '</span>' : '';
     const me = item.relevant ? '<span class="chip chip--me">与你相关</span>' : '';
     let groupChip = '';
@@ -174,7 +177,7 @@ export function initList(ctx) {
         toggle +
         '<div class="body" role="button" tabindex="0" aria-expanded="' + (isSelected ? 'true' : 'false') + '" aria-label="查看或收起解析：' + escapeHTML(displayText(item)) + '">' +
           '<div class="text">' + escapeHTML(displayText(item)) + '</div>' +
-          '<div class="meta">' + type + cancelledChip + deadline + me + originChip + groupChip + source + imported + more + '</div>' +
+          '<div class="meta">' + type + cancelledChip + deadline + overdueChip + me + originChip + groupChip + source + imported + more + '</div>' +
         '</div>' +
         '<button type="button" class="del" title="删除">删除</button>' +
       '</li>';

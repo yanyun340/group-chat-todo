@@ -165,6 +165,10 @@ function mergeRemoteIntoState(state, norm) {
     if (rem.state === 'todo' || rem.state === 'confirm') local.state = rem.state;
     if (typeof rem.text === 'string' && rem.text.trim()) local.text = rem.text;
     if (rem.deadline !== undefined) local.deadline = rem.deadline;
+    if (typeof rem.messageDate === 'string') local.messageDate = rem.messageDate;
+    else if (rem.messageDate === undefined) delete local.messageDate;
+    if (typeof rem.messageTimeLabel === 'string') local.messageTimeLabel = rem.messageTimeLabel;
+    else if (rem.messageTimeLabel === undefined) delete local.messageTimeLabel;
     if (Array.isArray(rem.reasons)) local.reasons = rem.reasons.slice();
     if (typeof rem.evidence === 'string') local.evidence = rem.evidence;
     if (Array.isArray(rem.history)) local.history = rem.history.slice();

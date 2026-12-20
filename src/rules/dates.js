@@ -1,5 +1,11 @@
 // 日期解析与计算工具（前后端共用，纯 ESM）
-// 相对日期以「该条目自己的导入时间」为锚点，刷新后不漂移；认不出的留空进「未排期」。
+// 相对日期以「消息发送日期（如有）或条目导入时间」为锚点，刷新后不漂移；认不出的留空进「未排期」。
+import {
+  COLLECTIVE_WORDS,
+  IMPERATIVE_RE,
+  LABEL_RE,
+  NAME_RE
+} from './constants.js';
 
 export const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
@@ -11,8 +17,9 @@ export function dayKey(d) {
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 }
 
-export function todayKey() {
-  return dayKey(new Date());
+export function todayKey(now) {
+  const d = now == null ? new Date() : new Date(now);
+  return dayKey(isNaN(d.getTime()) ? new Date() : d);
 }
 
 export function monthKey(y, m) {
@@ -94,8 +101,314 @@ export function weekdayOccurrence(base, target) {
   return addDays(base, delta);
 }
 
+// 聊天历史时间分割条专用：微信/QQ 仅对已过去的日期显示「星期X」，严格向过去回溯 1~7 天
+export function pastWeekdayOccurrence(base, target) {
+  const cur = (base.getDay() + 6) % 7;
+  let delta = target - cur;
+  if (delta >= 0) delta -= 7;
+  return addDays(base, delta);
+}
+
 export function startOfDay(d) {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+}
+
+const CHAT_CLOCK_PART = '(?:(?:上午|下午|中午|晚上|凌晨|傍晚|早上|夜里|清晨)\\s*)?(\\d{1,2})[:：](\\d{2})(?::(\\d{2}))?';
+const CHAT_TIME_ONLY_RE = new RegExp(`^${CHAT_CLOCK_PART}$`);
+const CHAT_YMD_BANNER_RE = new RegExp(`^(\\d{4})\\s*[-/年.]\\s*(\\d{1,2})\\s*[-/月.]\\s*(\\d{1,2})\\s*[日号]?(?:\\s+${CHAT_CLOCK_PART})$`);
+const CHAT_MD_BANNER_RE = new RegExp(`^(1[0-2]|0?[1-9])\\s*[-/月]\\s*(3[01]|[12]\\d|0?[1-9])\\s*[日号]?(?:\\s+${CHAT_CLOCK_PART})$`);
+const CHAT_REL_BANNER_RE = new RegExp(`^(今天|今日|昨天|昨日|前天)\\s+${CHAT_CLOCK_PART}$`);
+const CHAT_WEEKDAY_BANNER_RE = new RegExp(`^(?:星期|周|礼拜)([一二三四五六日天])\\s+${CHAT_CLOCK_PART}$`);
+
+const BARE_TIME_SPEAKER_RE = /^(?:今天|今日|昨天|昨日|前天|(?:星期|周|礼拜)[一二三四五六日天]|上午|下午|中午|晚上|凌晨|傍晚|早上|夜里|清晨)$/;
+const SPEAKER_ROLE_SUFFIX_RE = /(?:干事|委员|班长|老师|教授|辅导员|助教|组长|队长|部长|会长|社长|主席|负责人|同学|学委|团支书|管理员|秘书|代表)$/;
+const SPEAKER_EVENT_OR_ACTION_RE = /(?:考试|开会|讲座|报告|作业|通知|活动|实验|答辩|体测|普查|游园会|班会|例会|比赛|课程|志愿|提交|报名|完成|签到|打卡|缴费|领取|报到|汇总|审核|排练|训练|打球|聚餐|选修课|截止|提醒)/;
+const SPEAKER_LABEL_DECOR_RE = /^[\s\p{Extended_Pictographic}\p{Emoji_Presentation}\uFE0F\u200D•·▪▫▶►◆◇■□★☆※\-—–_【】\[\]()（）①-⑩\d.、]+/u;
+
+const HEADER_DATE_ANCHOR_RE = new RegExp(
+  `^([^，。！？；、,;!?：:]{1,18})\\s+` +
+  `(\\d{4}[-/年.]\\d{1,2}[-/月.]\\d{1,2}[日号]?|(?:1[0-2]|0?[1-9])[-/月](?:3[01]|[12]\\d|0?[1-9])[日号]?|今天|今日|昨天|昨日|前天|(?:星期|周|礼拜)[一二三四五六日天])` +
+  `\\s+${CHAT_CLOCK_PART}(?:[:：]?$|\\s+.+$)`
+);
+
+export function isValidClock(hStr, mStr, sStr) {
+  const h = Number(hStr);
+  const m = Number(mStr);
+  const sec = sStr == null ? 0 : Number(sStr);
+  return Number.isInteger(h) && h >= 0 && h <= 23
+    && Number.isInteger(m) && m >= 0 && m <= 59
+    && Number.isInteger(sec) && sec >= 0 && sec <= 59;
+}
+
+/**
+ * 判断候选前缀是否像真实的群聊发言人昵称（供头行、单行消息与 AI 校验共用）。
+ * 排除时间分割条、裸时间/星期词、字段标签（如「活动时间」）、祈使/集体称呼（如「请大家」）及明显业务事件名（如「高数考试」）。
+ */
+export function isPlausibleChatSpeaker(head) {
+  const s = String(head || '').trim();
+  if (!s || !NAME_RE.test(s)) return false;
+  if (/^\d+$/.test(s) || /^https?$/i.test(s) || /@/.test(s)) return false;
+  if (BARE_TIME_SPEAKER_RE.test(s)) return false;
+  const cleanedLabel = s.replace(SPEAKER_LABEL_DECOR_RE, '').trim();
+  if (!cleanedLabel || LABEL_RE.test(cleanedLabel)) return false;
+  if (IMPERATIVE_RE.test(s)) return false;
+  for (const w of COLLECTIVE_WORDS) {
+    if (s.includes(w)) return false;
+  }
+  if (parseChatTimestampLine(s)) return false;
+  if (!SPEAKER_ROLE_SUFFIX_RE.test(s) && SPEAKER_EVENT_OR_ACTION_RE.test(s)) return false;
+  return true;
+}
+
+function resolvePastMonthDay(base, mo, da) {
+  let d = validDate(base.getFullYear(), mo, da);
+  if (!d && mo === 2 && da === 29) {
+    for (let step = 1; step <= 4; step++) {
+      d = validDate(base.getFullYear() - step, 2, 29);
+      if (d) break;
+    }
+  }
+  if (!d) return null;
+  // 聊天发送记录不可能在未来：若今年该月日晚于当天，回退至上一年（闰年 2/29 回退到上一闰年）
+  if (d.getTime() > base.getTime()) {
+    if (mo === 2 && da === 29) {
+      let prevLeap = null;
+      for (let step = 1; step <= 4; step++) {
+        const cand = validDate(base.getFullYear() - step, 2, 29);
+        if (cand && cand.getTime() <= base.getTime()) {
+          prevLeap = cand;
+          break;
+        }
+      }
+      return prevLeap;
+    }
+    const prevY = validDate(base.getFullYear() - 1, mo, da);
+    if (!prevY || prevY.getTime() > base.getTime()) return null;
+    d = prevY;
+  }
+  return d;
+}
+
+function resolveChatDateToken(token, base) {
+  const t = String(token || '').trim();
+  if (!t) return null;
+  if (t === '今天' || t === '今日') return base;
+  if (t === '昨天' || t === '昨日') return addDays(base, -1);
+  if (t === '前天') return addDays(base, -2);
+  let m = t.match(/^(?:星期|周|礼拜)([一二三四五六日天])$/);
+  if (m) {
+    const idx = weekdayIndex(m[1]);
+    return idx == null ? null : pastWeekdayOccurrence(base, idx);
+  }
+  m = t.match(/^(\d{4})[-/年.](\d{1,2})[-/月.](\d{1,2})[日号]?$/);
+  if (m) {
+    const d = validDate(Number(m[1]), Number(m[2]), Number(m[3]));
+    // 聊天发送记录不可能在未来：拒绝把未来活动时间当成聊天发送时间
+    if (!d || d.getTime() > base.getTime()) return null;
+    return d;
+  }
+  m = t.match(/^(1[0-2]|0?[1-9])[-/月](3[01]|[12]\d|0?[1-9])[日号]?$/);
+  if (m) return resolvePastMonthDay(base, Number(m[1]), Number(m[2]));
+  return null;
+}
+
+/**
+ * 解析微信/QQ 聊天记录中的独立时间分割条（如「星期二 08:39」「昨天 18:20」「12月15日 08:39」「08:45」）。
+ * 严格整行锚定且要求带合法时钟，拒绝未来日期与裸词回复，绝不误伤正文句子。
+ */
+export function parseChatTimestampLine(line, anchorTs) {
+  const s = String(line || '').trim().replace(/\s+/g, ' ');
+  if (!s || s.length > 40) return null;
+  const anchor = new Date(anchorTs == null ? Date.now() : anchorTs);
+  if (isNaN(anchor.getTime())) return null;
+  const base = startOfDay(anchor);
+
+  let m = s.match(CHAT_TIME_ONLY_RE);
+  if (m) {
+    if (!isValidClock(m[1], m[2], m[3])) return null;
+    return { kind: 'time-only', date: null, raw: s };
+  }
+
+  m = s.match(CHAT_YMD_BANNER_RE);
+  if (m) {
+    if (!isValidClock(m[4], m[5], m[6])) return null;
+    const d = validDate(Number(m[1]), Number(m[2]), Number(m[3]));
+    if (!d || d.getTime() > base.getTime()) return null;
+    return { kind: 'date', date: dayKey(d), raw: s };
+  }
+
+  m = s.match(CHAT_MD_BANNER_RE);
+  if (m) {
+    if (!isValidClock(m[3], m[4], m[5])) return null;
+    const d = resolvePastMonthDay(base, Number(m[1]), Number(m[2]));
+    return d ? { kind: 'date', date: dayKey(d), raw: s } : null;
+  }
+
+  m = s.match(CHAT_REL_BANNER_RE);
+  if (m) {
+    if (!isValidClock(m[2], m[3], m[4])) return null;
+    const d = resolveChatDateToken(m[1], base);
+    return d ? { kind: 'date', date: dayKey(d), raw: s } : null;
+  }
+
+  m = s.match(CHAT_WEEKDAY_BANNER_RE);
+  if (m) {
+    if (!isValidClock(m[2], m[3], m[4])) return null;
+    const d = resolveChatDateToken('星期' + m[1], base);
+    return d ? { kind: 'date', date: dayKey(d), raw: s } : null;
+  }
+
+  return null;
+}
+
+/**
+ * 解析微信/QQ 复制头行里附带的消息日期（如「班长 2026-12-06 09:15」「班长 星期二 08:39 ...」）。
+ */
+export function extractHeaderDateAnchor(line, anchorTs) {
+  const s = String(line || '').trim();
+  if (!s || /^https?:\/\//i.test(s) || /^\d{1,2}:[0-5]\d/.test(s)) return null;
+  const m = s.match(HEADER_DATE_ANCHOR_RE);
+  if (!m) return null;
+  const speaker = m[1].trim();
+  if (!isPlausibleChatSpeaker(speaker)) return null;
+  if (!isValidClock(m[3], m[4], m[5])) return null;
+  const anchor = new Date(anchorTs == null ? Date.now() : anchorTs);
+  if (isNaN(anchor.getTime())) return null;
+  const base = startOfDay(anchor);
+  const d = resolveChatDateToken(m[2], base);
+  if (!d) return null;
+  const clockText = `${m[3]}:${m[4]}`;
+  return {
+    speaker,
+    date: dayKey(d),
+    raw: `${m[2]} ${clockText}`
+  };
+}
+
+/**
+ * 单次扫描整段群聊文本，返回每行生效的消息发送日期锚点与独立时间分割条行号集合。
+ * - 空行不重置日期锚点；
+ * - 显式历史日期分割条/头行激活锚点（仅 date < today），纯时刻行（08:45）延续当前锚点不漂回今天；
+ * - 「今天 HH:MM」把锚点切回今天（null）。
+ */
+export function scanChatDateAnchors(chat, anchorTs) {
+  const anchor = new Date(anchorTs == null ? Date.now() : anchorTs);
+  const validAnchor = !isNaN(anchor.getTime()) ? anchor : new Date();
+  const today = dayKey(startOfDay(validAnchor));
+  const lines = String(chat || '').split(/\r?\n/);
+  const bannerLines = new Set();
+  const bannerTexts = new Map();
+  const lineAnchors = new Array(lines.length + 1).fill(null);
+  let current = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const lineNo = i + 1;
+    const trimmed = lines[i].trim();
+    if (!trimmed) {
+      lineAnchors[lineNo] = current;
+      continue;
+    }
+    const banner = parseChatTimestampLine(trimmed, validAnchor.getTime());
+    if (banner) {
+      bannerLines.add(lineNo);
+      bannerTexts.set(lineNo, trimmed);
+      if (banner.kind === 'date') {
+        current = banner.date && banner.date < today
+          ? { messageDate: banner.date, messageTimeLabel: banner.raw }
+          : null;
+      }
+      lineAnchors[lineNo] = current;
+      continue;
+    }
+    const hdr = extractHeaderDateAnchor(trimmed, validAnchor.getTime());
+    if (hdr && hdr.date) {
+      current = hdr.date < today
+        ? { messageDate: hdr.date, messageTimeLabel: hdr.raw }
+        : null;
+    }
+    lineAnchors[lineNo] = current;
+  }
+
+  return { bannerLines, bannerTexts, lineAnchors, today };
+}
+
+/**
+ * 判断时间文本是否已包含明确的公历月日（排除「下午2-4点」「第1-2节」「3.5点」「2.5版」等非日期区间）。
+ */
+export function hasExplicitMonthDay(text) {
+  const s = String(text || '');
+  if (!s) return false;
+  if (/\d{4}\s*[年./-]\s*\d{1,2}\s*[月./-]\s*\d{1,2}/.test(s)) return true;
+  const mdRe = /(?<![\d:])(1[0-2]|0?[1-9])\s*([.月/-])\s*(3[01]|[12]\d|0?[1-9])(?![\d:])\s*([日号])?/g;
+  let m;
+  while ((m = mdRe.exec(s))) {
+    const sep = m[2];
+    const beforeCh = m.index > 0 ? s.charAt(m.index - 1) : '';
+    const afterTail = s.slice(m.index + m[0].length);
+    const afterCh = afterTail.charAt(0);
+    const looksLikeNonDateRange = sep !== '月' && !m[4] && (
+      beforeCh === '第' ||
+      (afterCh && /[点时分节组人层楼章页题排次倍折元块米斤克升个岁%版度条项]/.test(afterCh)) ||
+      /^(?:小时|分钟|版本)/.test(afterTail)
+    );
+    if (!looksLikeNonDateRange) return true;
+    if (m.index === mdRe.lastIndex) mdRe.lastIndex++;
+  }
+  return false;
+}
+
+/**
+ * 校验并采纳客户端传入的本地日期基准（YYYY-MM-DD），防止云端 UTC 部署与东八区客户端跨日偏差。
+ * 仅允许与服务端当前日期相差 <= 1 天（±24h 合法时区范围），防任意日期篡改。
+ */
+export function resolveClientAnchorNow(clientDate, serverNow = Date.now()) {
+  const fallback = typeof serverNow === 'number' && Number.isFinite(serverNow) ? serverNow : Date.now();
+  if (typeof clientDate !== 'string' || !isValidDateKey(clientDate.trim())) return fallback;
+  const parsed = keyToDate(clientDate.trim());
+  if (!parsed) return fallback;
+  const srvDay = startOfDay(new Date(fallback));
+  const diffDays = Math.abs(Math.round((parsed.getTime() - srvDay.getTime()) / 86400000));
+  if (diffDays > 1) return fallback;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 12, 0, 0).getTime();
+}
+
+export function getItemAnchorTs(item, fallbackAnchorTs = null) {
+  if (item && typeof item.messageDate === 'string' && isValidDateKey(item.messageDate)) {
+    const d = keyToDate(item.messageDate);
+    if (d) return d.getTime();
+  }
+  if (item && typeof item.importedAt === 'number' && Number.isFinite(item.importedAt)) {
+    return item.importedAt;
+  }
+  return fallbackAnchorTs;
+}
+
+/**
+ * 为提取出的待办挂载消息发送日锚点（messageDate / messageTimeLabel）；
+ * 若按该历史发送日折算出的截止日期在提取当时已过期，自动归入「待确认」并附明晰依据。
+ */
+export function applyMessageDateContext(item, anchorInfo, todayStr) {
+  if (!item || !anchorInfo || !anchorInfo.messageDate) return item;
+  item.messageDate = anchorInfo.messageDate;
+  if (anchorInfo.messageTimeLabel) {
+    item.messageTimeLabel = String(anchorInfo.messageTimeLabel).trim().slice(0, 32);
+  }
+  if (item.deadline && todayStr) {
+    const anchorDate = keyToDate(anchorInfo.messageDate);
+    const resolved = anchorDate ? resolveDeadline(item.deadline, anchorDate.getTime()) : null;
+    if (resolved && resolved.date && resolved.date < todayStr) {
+      if (item.state === 'todo') {
+        item.state = 'confirm';
+      }
+      const label = item.messageTimeLabel || item.messageDate;
+      const note = `按群聊时间「${label}」推算已过期（${fmtDayCN(resolved.date)}），请确认是否仍需处理`;
+      if (!Array.isArray(item.reasons)) item.reasons = [];
+      if (!item.reasons.includes(note)) {
+        item.reasons.push(note);
+      }
+    }
+  }
+  return item;
 }
 
 export function resolveDeadline(text, anchorTs) {
@@ -289,7 +602,7 @@ export function resolveDeadline(text, anchorTs) {
 export function ensureDueDates(list, anchor) {
   (list || []).forEach((item) => {
     if (item.dueDate !== undefined) return;
-    const at = item.importedAt != null ? item.importedAt : anchor;
+    const at = getItemAnchorTs(item, anchor);
     if (at == null) {
       item.dueDate = null;
       item.dueDateSource = null;

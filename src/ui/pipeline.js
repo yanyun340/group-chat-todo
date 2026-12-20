@@ -1,5 +1,6 @@
 // 三步流式 Agent 智能梳理进度、思考过程与实时待办写入预览（M2 / M3 共用）
 import { displayText, escapeHTML } from '../rules/extractor.js';
+import { formatEffectiveDeadline } from '../rules/lifecycle.js';
 import { getGroupById } from '../store/state.js';
 
 const DEFAULT_SUMMARIES = {
@@ -75,7 +76,11 @@ export function renderStreamItemHTML(item, opts = {}) {
   const status = opts.dedupStatus || item._streamStatus || 'added';
   const isDuplicate = status === 'duplicate';
   const isUpgraded = status === 'upgraded';
-  const deadline = item.deadline ? escapeHTML(String(item.deadline)) : '';
+  const effDeadline = formatEffectiveDeadline(item);
+  const deadline = effDeadline.text ? escapeHTML(effDeadline.text) : '';
+  const overdueChip = effDeadline.overdue
+    ? '<span class="pipeline__stream-chip pipeline__stream-chip--overdue">已过期</span>'
+    : '';
   const rawEvidence = String(item.evidence || item.raw || '').trim();
   const linePrefix = Number.isInteger(item.line) && item.line > 0 ? `原文第 ${item.line} 行：` : '群聊原文：';
   const evidenceText = rawEvidence
@@ -105,6 +110,7 @@ export function renderStreamItemHTML(item, opts = {}) {
     +           `<span class="pipeline__stream-text">${title}</span>`
     +           `<span class="pipeline__stream-chip ${typeClass}">${escapeHTML(typeLabel)}</span>`
     +           (deadline ? `<span class="pipeline__stream-chip pipeline__stream-chip--deadline">截止：${deadline}</span>` : '')
+    +           overdueChip
     +           statusChip
     +         '</span>'
     +         (evidenceText ? `<span class="pipeline__stream-evidence">${evidenceText}</span>` : '')

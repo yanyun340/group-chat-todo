@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyEvidence, verifyAIItem, parseAndVerifyAIItems } from '../src/rules/evidence.js';
+import { ensureDueDates } from '../src/rules/dates.js';
 import { parseLine } from '../src/rules/extractor.js';
 
 const chat = [
@@ -199,4 +200,97 @@ test('verifyAIItem 确定性兜底：拦截发送时间戳误当 deadline、补�
   }, '社团通知\n时间：12月16号（周三）15:00-18:00\n欢迎同学们前来打卡体验！', { origin: 'ai-vision' });
   assert.ok(promo);
   assert.equal(promo.state, 'confirm');
+});
+
+test('证据校验：历史时间分割条自动挂载 messageDate、清洗误填 deadline 并拦截纯时间条幻觉', () => {
+  const sunNow = new Date(2026, 11, 20, 16, 56, 0).getTime(); // 2026-12-20 周日
+  const chatWithBanner = [
+    '星期二 08:39',
+    '班长: 请大家在中午11点半之前完成报名，并按时签到签退'
+  ].join('\n');
+
+  // 1. 若模型错把上方「星期二 08:39」填成 deadline，自动清洗并从原文补回「中午11点半」
+  const parsed = parseAndVerifyAIItems(JSON.stringify({
+    items: [
+      {
+        text: '中午11点半之前完成报名并按时签到签退',
+        deadline: '星期二 08:39',
+        source: '星期二',
+        type: 'task',
+        state: 'todo',
+        relevant: true,
+        evidence: '请大家在中午11点半之前完成报名，并按时签到签退'
+      },
+      {
+        text: '星期二上午提醒',
+        deadline: '星期二 08:39',
+        source: '',
+        type: 'reminder',
+        state: 'todo',
+        relevant: false,
+        evidence: '星期二 08:39'
+      }
+    ]
+  }), chatWithBanner, { origin: 'ai-vision', now: sunNow });
+
+  assert.equal(parsed.items.length, 1, '纯时间分割条作为 evidence 必须被拦截');
+  assert.equal(parsed.dropped, 1);
+
+  const item = parsed.items[0];
+  ensureDueDates([item], sunNow);
+  assert.equal(item.source, '班长', '绝不把「星期二」误认成发言人');
+  assert.ok(item.deadline && item.deadline.includes('中午11点半'), '应清洗误填时间条并补回正文截止词');
+  assert.equal(item.messageDate, '2026-12-15');
+  assert.equal(item.messageTimeLabel, '星期二 08:39');
+  assert.equal(item.dueDate, '2026-12-15');
+  assert.equal(item.state, 'confirm', '提取时已过期的历史待办应归入待确认');
+
+  // 2. 盲审回归 P2-1：两行无冒号格式不得放行 source="星期二"；今天时间条/纯时刻条/今日头行误填 deadline 均须清洗补回
+  const noColonChat = [
+    '星期二 08:39',
+    '班长',
+    '请大家在中午11点半之前完成报名'
+  ].join('\n');
+  const noColonItem = verifyAIItem({
+    text: '中午11点半之前完成报名',
+    deadline: '中午11点半',
+    source: '星期二',
+    type: 'task',
+    state: 'todo',
+    evidence: '请大家在中午11点半之前完成报名'
+  }, noColonChat, { origin: 'ai-vision', now: sunNow });
+  assert.ok(noColonItem);
+  assert.notEqual(noColonItem.source, '星期二', '绝不允许「星期二」穿透为发言人');
+
+  const todayBannerChat = [
+    '今天 08:39',
+    '班长: 请大家在中午11点半之前完成报名'
+  ].join('\n');
+  const todayItem = verifyAIItem({
+    text: '中午11点半之前完成报名',
+    deadline: '今天 08:39',
+    source: '班长',
+    type: 'task',
+    state: 'todo',
+    evidence: '请大家在中午11点半之前完成报名'
+  }, todayBannerChat, { origin: 'ai-text', now: sunNow });
+  assert.ok(todayItem);
+  assert.ok(todayItem.deadline.includes('中午11点半'), '今日时间条误填为 deadline 时也应清洗并补回正文截止词');
+
+  const pureClockChat = [
+    '星期二 08:39',
+    '班长: 请提交表一',
+    '08:45',
+    '班长: 请大家在中午11点半之前完成报名'
+  ].join('\n');
+  const clockItem = verifyAIItem({
+    text: '中午11点半之前完成报名',
+    deadline: '08:45',
+    source: '班长',
+    type: 'task',
+    state: 'todo',
+    evidence: '请大家在中午11点半之前完成报名'
+  }, pureClockChat, { origin: 'ai-text', now: sunNow });
+  assert.ok(clockItem);
+  assert.ok(clockItem.deadline.includes('中午11点半'), '纯时刻分割条 08:45 误填为 deadline 时应清洗并补回正文截止词');
 });

@@ -1,5 +1,12 @@
 // 共享任务生命周期状态机、只读日程状态派生与字段级确定性证据拆解（前后端共用，纯 ESM，零外部依赖）
-import { fmtDayCN, isValidDateKey } from './dates.js';
+import {
+  fmtDayCN,
+  getItemAnchorTs,
+  hasExplicitMonthDay,
+  isValidDateKey,
+  resolveDeadline,
+  todayKey
+} from './dates.js';
 import { actionHits, findTime } from './extractor.js';
 import { OPTIONAL_PROMO_RE, MANDATORY_RE, WEAK_WORDS } from './constants.js';
 import {
@@ -52,28 +59,46 @@ function deadlineMatchesDateKey(deadline, dateKey) {
 }
 
 /**
- * 统一派生条目的「当前生效截止/排期展示」（供主列表、详情顶部胶囊、悬浮窗共用）：
+ * 统一派生条目的「当前生效截止/排期展示」（供主列表、详情顶部胶囊、悬浮窗、流式预览共用）：
  * - 不修改 item.deadline 原文证据字段；
  * - 手动排期 / 助手改期 / 错峰后优先显示最新 dueDate（若原文 deadline 已包含同日更具体时刻则保留之）；
- * - 手动清空排期（dueDate=null 且 dueDateSource='manual'）时不再挂出旧原文截止日。
+ * - 手动清空排期（dueDate=null 且 dueDateSource='manual'）时不再挂出旧原文截止日；
+ * - 历史消息锚定（messageDate !== today）或已过期相对时间（如「中午11点半」「明天上午10点」）自动补全月日前缀，防止误读；
+ * - 若调用时 item.dueDate 尚未计算（undefined），只读兜底基于 getItemAnchorTs 推导。
  */
-export function formatEffectiveDeadline(item) {
+export function formatEffectiveDeadline(item, opts = {}) {
   if (!item || typeof item !== 'object') {
-    return { text: '', isManual: false, original: null, changed: false, cleared: false, title: '' };
+    return { text: '', isManual: false, original: null, changed: false, cleared: false, overdue: false, title: '' };
   }
   const original = typeof item.deadline === 'string' && item.deadline.trim()
     ? item.deadline.trim()
     : null;
-  const dueDate = typeof item.dueDate === 'string' && isValidDateKey(item.dueDate)
+  const isManualSchedule = item.dueDateSource === 'manual' || Boolean(item.manualDue);
+  let dueDate = typeof item.dueDate === 'string' && isValidDateKey(item.dueDate)
     ? item.dueDate.trim()
     : null;
-  const isManualSchedule = item.dueDateSource === 'manual' || Boolean(item.manualDue);
+  if (!dueDate && item.dueDate === undefined && !isManualSchedule && original) {
+    const anchorTs = getItemAnchorTs(item, opts.now != null ? opts.now : Date.now());
+    const fallbackResolved = anchorTs != null ? resolveDeadline(original, anchorTs) : null;
+    if (fallbackResolved && fallbackResolved.date) dueDate = fallbackResolved.date;
+  }
+  const today = typeof opts.today === 'string' && isValidDateKey(opts.today) ? opts.today : todayKey(opts.now);
+  const overdue = Boolean(dueDate && isItemActive(item) && dueDate < today);
 
   if (isManualSchedule) {
     if (dueDate) {
       const dayLabel = fmtDayCN(dueDate);
+      const overdueNote = overdue ? '（已过期）' : '';
       if (original && deadlineMatchesDateKey(original, dueDate)) {
-        return { text: original, isManual: true, original, changed: false, cleared: false, title: '' };
+        return {
+          text: original,
+          isManual: true,
+          original,
+          changed: false,
+          cleared: false,
+          overdue,
+          title: overdue ? `当前排期：${dayLabel}（已过期）` : ''
+        };
       }
       const changed = Boolean(original);
       return {
@@ -82,7 +107,8 @@ export function formatEffectiveDeadline(item) {
         original,
         changed,
         cleared: false,
-        title: changed ? `已改期 · 原文：${original}` : `当前排期：${dayLabel}`
+        overdue,
+        title: changed ? `已改期${overdueNote} · 原文：${original}` : `当前排期：${dayLabel}${overdueNote}`
       };
     }
     return {
@@ -91,17 +117,50 @@ export function formatEffectiveDeadline(item) {
       original,
       changed: Boolean(original),
       cleared: true,
+      overdue: false,
       title: original ? `已清除排期 · 原文：${original}` : ''
     };
   }
 
   if (original) {
-    return { text: original, isManual: false, original, changed: false, cleared: false, title: '' };
+    const hasHistoricalAnchor = typeof item.messageDate === 'string' && isValidDateKey(item.messageDate);
+    if (dueDate && !hasExplicitMonthDay(original) && ((hasHistoricalAnchor && item.messageDate !== today) || overdue)) {
+      const dayLabel = fmtDayCN(dueDate);
+      const anchorNote = item.messageTimeLabel
+        ? `按群聊时间「${item.messageTimeLabel}」推算为 ${dayLabel}`
+        : `推算为 ${dayLabel}`;
+      return {
+        text: `${dayLabel} ${original}`,
+        isManual: false,
+        original,
+        changed: false,
+        cleared: false,
+        overdue,
+        title: `${anchorNote}${overdue ? '（已过期）' : ''} · 原文：${original}`
+      };
+    }
+    return {
+      text: original,
+      isManual: false,
+      original,
+      changed: false,
+      cleared: false,
+      overdue,
+      title: overdue && dueDate ? `排期 ${fmtDayCN(dueDate)}（已过期）` : ''
+    };
   }
   if (dueDate) {
-    return { text: fmtDayCN(dueDate), isManual: false, original: null, changed: false, cleared: false, title: '' };
+    return {
+      text: fmtDayCN(dueDate),
+      isManual: false,
+      original: null,
+      changed: false,
+      cleared: false,
+      overdue,
+      title: overdue ? `排期 ${fmtDayCN(dueDate)}（已过期）` : ''
+    };
   }
-  return { text: '', isManual: false, original: null, changed: false, cleared: false, title: '' };
+  return { text: '', isManual: false, original: null, changed: false, cleared: false, overdue: false, title: '' };
 }
 
 export function appendHistory(item, rawEvent, now = Date.now()) {
@@ -504,7 +563,7 @@ export function deriveScheduleStatus(item, allItems = []) {
  * 字段级确定性证据拆解：
  * 继续复用单段逐字 evidence（零模型 JSON 负担），缺失字段诚实标注，绝不编造结论。
  */
-export function analyzeItemEvidence(item) {
+export function analyzeItemEvidence(item, opts = {}) {
   if (!item || typeof item !== 'object') {
     return {
       speaker: { value: '', missing: true, note: '未识别发言人' },
@@ -536,12 +595,18 @@ export function analyzeItemEvidence(item) {
   // 2. 截止时间依据
   const timeHit = evidenceText ? findTime(evidenceText) : null;
   const deadlineWord = item.deadline || (timeHit ? timeHit[0] : '');
+  const today = typeof opts.today === 'string' && isValidDateKey(opts.today) ? opts.today : todayKey();
+  const isOverdue = Boolean(item.dueDate && isValidDateKey(item.dueDate) && isItemActive(item) && item.dueDate < today);
+  const overdueSuffix = isOverdue ? '（已过期）' : '';
   let deadline;
   if (deadlineWord && item.dueDate) {
+    const autoNote = item.messageTimeLabel
+      ? `已按群聊时间「${item.messageTimeLabel}」映射至日历${overdueSuffix}`
+      : `已从原文时间词映射至日历${overdueSuffix}`;
     deadline = {
       value: `${deadlineWord} → ${fmtDayCN(item.dueDate)}`,
       missing: false,
-      note: item.dueDateSource === 'manual' ? '已手动/变更更新排期' : '已从原文时间词映射至日历'
+      note: item.dueDateSource === 'manual' ? `已手动/变更更新排期${overdueSuffix}` : autoNote
     };
   } else if (deadlineWord) {
     if (item.dueDateSource === 'manual') {
@@ -591,6 +656,12 @@ export function analyzeItemEvidence(item) {
     basisNote = '由用户直接确认创建';
   } else if (uncertain) {
     const cues = [];
+    const expiredReason = Array.isArray(item.reasons)
+      ? item.reasons.find((r) => typeof r === 'string' && r.includes('推算已过期'))
+      : '';
+    if (expiredReason) {
+      cues.push(expiredReason.replace(/[，,]请确认是否仍需处理$/, ''));
+    }
     if (weaks.length) cues.push(`含不确定词「${weaks.slice(0, 2).join(' / ')}」`);
     if (isOptionalPromo) cues.push('属自愿/宣传类活动');
     if (!cues.length && item.reasoning) cues.push(item.reasoning);

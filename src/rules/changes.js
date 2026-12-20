@@ -1,6 +1,6 @@
 // 群聊通知「延期 / 改期 / 取消」状态演化关联检测（前后端共用，纯 ESM，零外部依赖）
 import { PAST_COMPLETED_RE } from './constants.js';
-import { cnNum, resolveDeadline } from './dates.js';
+import { cnNum, getItemAnchorTs, keyToDate, resolveDeadline, scanChatDateAnchors } from './dates.js';
 import {
   findTime,
   looksLikePromptInjection,
@@ -171,8 +171,8 @@ function extractClockMinutes(str) {
 }
 
 function deadlinesConflict(a, b, now = Date.now()) {
-  const dueA = a.dueDate || (a.deadline ? (resolveDeadline(a.deadline, now)?.date || null) : null);
-  const dueB = b.dueDate || (b.deadline ? (resolveDeadline(b.deadline, now)?.date || null) : null);
+  const dueA = a.dueDate || (a.deadline ? (resolveDeadline(a.deadline, getItemAnchorTs(a, now))?.date || null) : null);
+  const dueB = b.dueDate || (b.deadline ? (resolveDeadline(b.deadline, getItemAnchorTs(b, now))?.date || null) : null);
   if (dueA && dueB && dueA !== dueB) return true;
   const timeTextA = `${a.deadline || ''} | ${a.text || ''}`;
   const timeTextB = `${b.deadline || ''} | ${b.text || ''}`;
@@ -407,6 +407,7 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
 
   if (!candidates.length) return [];
 
+  const dateScan = scanChatDateAnchors(src, now);
   const lines = src.split('\n');
   let pendingSpeaker = '';
   const proposals = [];
@@ -415,7 +416,12 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
 
   for (let n = 0; n < lines.length; n++) {
     const rawLine = lines[n].trim();
+    const lineNo = n + 1;
     if (!rawLine) {
+      pendingSpeaker = '';
+      continue;
+    }
+    if (dateScan.bannerLines.has(lineNo)) {
       pendingSpeaker = '';
       continue;
     }
@@ -429,6 +435,10 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
     if (looksLikePromptInjection(rawLine) || looksLikePromptInjection(info.content)) continue;
     const speaker = info.speaker || pendingSpeaker;
     if (info.speaker) pendingSpeaker = info.speaker;
+    const anchorInfo = dateScan.lineAnchors[lineNo] || null;
+    const lineAnchorTs = anchorInfo?.messageDate
+      ? (keyToDate(anchorInfo.messageDate)?.getTime() ?? now)
+      : now;
 
     const segs = splitSegments(info.content);
     for (const seg of segs) {
@@ -440,7 +450,7 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
       const isReschedule = !isCancel && RESCHEDULE_CHANGE_RE.test(seg);
       if (!isCancel && !isReschedule) {
         if (!CANCEL_NEGATE_RE.test(seg)) {
-          implicitQueue.push({ seg, rawLine, lineNo: n + 1, speaker });
+          implicitQueue.push({ seg, rawLine, lineNo, speaker, lineAnchorTs });
         }
         continue;
       }
@@ -459,7 +469,7 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
         const tmAny = tmAfter || findTime(segWithoutOld);
         if (!tmAny) continue;
         newDeadline = tmAny[1];
-        const resolved = resolveDeadline(newDeadline, now);
+        const resolved = resolveDeadline(newDeadline, lineAnchorTs);
         newDueDate = resolved ? resolved.date : null;
         if (!newDueDate && !newDeadline) continue;
       }
@@ -521,7 +531,7 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
   // 且跳过过去已完成汇报、昨天/上周等过去时间词，以及不同发言人的个人化请求。
   for (const entry of implicitQueue) {
     if (proposals.length >= 8) break;
-    const { seg, rawLine, lineNo, speaker } = entry;
+    const { seg, rawLine, lineNo, speaker, lineAnchorTs } = entry;
     if (/(?:另行通知|具体时间待定|时间待定|待定|再通知|再定|暂定)/.test(seg)) continue;
     if (PAST_COMPLETED_RE.test(seg) || PAST_DATE_WORD_RE.test(seg)) continue;
 
@@ -529,7 +539,7 @@ export function detectChatChanges(chat, existingItems = [], { now = Date.now(), 
     const tm = findTime(segWithoutOld);
     if (!tm) continue;
     const newDeadline = tm[1];
-    const resolved = resolveDeadline(newDeadline, now);
+    const resolved = resolveDeadline(newDeadline, lineAnchorTs != null ? lineAnchorTs : now);
     const newDueDate = resolved ? resolved.date : null;
     if (!newDueDate) continue;
 

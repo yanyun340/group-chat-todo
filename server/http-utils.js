@@ -188,6 +188,10 @@ export function mergeWorkspaceWithServer(current, payload) {
         if (it.state === 'todo' || it.state === 'confirm') localIt.state = it.state;
         if (typeof it.text === 'string' && it.text.trim()) localIt.text = it.text;
         if (it.deadline !== undefined) localIt.deadline = it.deadline;
+        if (typeof it.messageDate === 'string') localIt.messageDate = it.messageDate;
+        else if (it.messageDate === undefined) delete localIt.messageDate;
+        if (typeof it.messageTimeLabel === 'string') localIt.messageTimeLabel = it.messageTimeLabel;
+        else if (it.messageTimeLabel === undefined) delete localIt.messageTimeLabel;
         if (Array.isArray(it.reasons)) localIt.reasons = it.reasons.slice();
         if (typeof it.evidence === 'string') localIt.evidence = it.evidence;
         if (Array.isArray(it.history)) localIt.history = it.history.slice();

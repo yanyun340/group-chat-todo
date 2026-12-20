@@ -28,7 +28,7 @@
 - **多窗口同步与 PWA 离线契约**：悬浮窗（`src/ui/floating.js`）与日程助手跨群定位统一复用 `ctx.focusItem(id)`（严禁直接改写 `state.activeGroupId` 绕过 `switchGroup`），主列表/日历/悬浮窗勾选及详情转正均须同步更新 `updatedAt`（及 `doneAt`）并刷新悬浮窗；增删或重命名 `src/**/*.js` 模块时必须同步更新 `sw.js` 的 `SHELL_ASSETS` 与缓存版本（`npm test` 的 PWA 契约测试会自动拦截遗漏）。
 
 ## 怎么检查
-- 先跑 `npm test`（当前 **124/124**）与 `npm run eval:benchmark` 保证单元测试、生命周期状态机、证据校验、变更检测、Action Agent、API 与 MCP 测试全部通过。
+- 先跑 `npm test`（当前 **129/129**）与 `npm run eval:benchmark` 保证单元测试、生命周期状态机、证据校验、变更检测、Action Agent、API 与 MCP 测试全部通过。
 - 启动 `npm start` 后**必须在浏览器里实际打开验证并截图检查**（含纸白 / 牛皮纸 / 墨夜三主题 + 390px 移动端），不能只读代码判断。
 - 回归省赛 10 条基本验收 + 对应里程碑的 v2 验收项（见 `docs/V2-PLAN.md` §6）。
 - 提交前自检 `git grep -n "sk-"` 确认无密钥泄露；每次里程碑做细粒度 Git Commit。

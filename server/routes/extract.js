@@ -4,6 +4,7 @@ import { resolveLLMProvider, assertSafeRemoteHost, createTimedAbort, formatUpstr
 import { sendSSE, runExtractPipeline } from '../agent.js';
 import { validateImageDataUrl, validateImageBatch, runVisionPipeline, runMultiVisionPipeline, MAX_VISION_IMAGES_FREE, MAX_VISION_IMAGES_CUSTOM } from '../vision.js';
 import { extractAll } from '../../src/rules/extractor.js';
+import { resolveClientAnchorNow } from '../../src/rules/dates.js';
 import { detectChatChanges, filterRedundantExtractedItems } from '../../src/rules/changes.js';
 
 export async function handleExtractRoutes(req, res, pathname, method, ctx) {
@@ -108,6 +109,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
         return sendJSON(res, 400, { ok: false, error: '群聊内容不能为空' });
       }
       const groupId = String(payload.groupId || 'default').trim() || 'default';
+      const anchorNow = resolveClientAnchorNow(payload.clientDate);
       const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
       const existingItems = Array.isArray(payload.existingItems)
         ? payload.existingItems
@@ -139,8 +141,8 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
           const maxChars = Number(config.maxTextChars) > 0 ? Number(config.maxTextChars) : 6000;
           const truncated = text.length > maxChars;
           const clipped = truncated ? text.slice(0, maxChars) : text;
-          const local = extractAll(clipped);
-          const changes = detectChatChanges(clipped, existingItems, { groupId });
+          const local = extractAll(clipped, { now: anchorNow });
+          const changes = detectChatChanges(clipped, existingItems, { groupId, now: anchorNow });
           const items = filterRedundantExtractedItems(
             local.items.map((it) => ({ ...it, groupId, origin: it.origin || 'rule' })),
             changes
@@ -198,6 +200,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
         fetchImpl,
         signal: abortCtrl.signal,
         allowLoopback,
+        now: anchorNow,
         onEvent: (event, data) => sendSSE(res, event, data)
       });
 
@@ -251,6 +254,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
         return sendJSON(res, 400, { ok: false, error: '缺少截图数据 imageDataUrl 或 images' });
       }
       const groupId = String(payload.groupId || 'default').trim() || 'default';
+      const anchorNow = resolveClientAnchorNow(payload.clientDate);
       const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
       const existingItems = Array.isArray(payload.existingItems) ? payload.existingItems.slice(0, 80) : [];
       const usesServerKey = Boolean(!customAI && config.deepseekApiKey);
@@ -304,6 +308,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
           fetchImpl,
           signal: abortCtrl.signal,
           allowLoopback,
+          now: anchorNow,
           onEvent: (event, data) => sendSSE(res, event, data)
         })
         : await runMultiVisionPipeline({
@@ -316,6 +321,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
           fetchImpl,
           signal: abortCtrl.signal,
           allowLoopback,
+          now: anchorNow,
           onEvent: (event, data) => sendSSE(res, event, data)
         });
 

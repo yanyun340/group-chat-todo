@@ -1,5 +1,5 @@
 // 行动简报 Markdown 生成器（零外部依赖，供 /api/digest 与 M5 MCP generate_digest 共用）
-import { WEEKDAY_CN, addDays, dayKey, fmtDayCN, keyToDate, resolveDeadline, startOfDay } from '../src/rules/dates.js';
+import { WEEKDAY_CN, addDays, dayKey, fmtDayCN, getItemAnchorTs, keyToDate, resolveDeadline, startOfDay } from '../src/rules/dates.js';
 import { isItemActive } from '../src/rules/lifecycle.js';
 
 const CONFLICT_THRESHOLD = 3;
@@ -25,9 +25,7 @@ function resolveItemDueDate(item, fallbackAnchorTs) {
     if (parsed && dayKey(parsed) === item.dueDate) return item.dueDate;
   }
   if (typeof item.deadline === 'string' && item.deadline.trim()) {
-    const anchor = typeof item.importedAt === 'number' && Number.isFinite(item.importedAt)
-      ? item.importedAt
-      : fallbackAnchorTs;
+    const anchor = getItemAnchorTs(item, fallbackAnchorTs);
     const res = resolveDeadline(item.deadline, anchor);
     if (res && res.date) return res.date;
   }
