@@ -117,7 +117,7 @@ export async function runExtractPipeline({
   fetchImpl = globalThis.fetch,
   lookupImpl = null,
   signal = null,
-  timeoutMs = 45000,
+  timeoutMs = 65000,
   allowLoopback = true,
   now = Date.now()
 } = {}) {
@@ -217,7 +217,7 @@ export async function runExtractPipeline({
     model: provider.model,
     temperature: 0,
     stream: true,
-    max_tokens: 4000,
+    max_tokens: 8192,
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: user }
@@ -234,6 +234,7 @@ export async function runExtractPipeline({
 
   let fullContent = '';
   let sawReasoning = false;
+  let finishReason = '';
   let thoughtBuf = '';
   const emittedByKey = new Map();
   const scanner = createIncrementalItemScanner();
@@ -276,6 +277,9 @@ export async function runExtractPipeline({
         thoughtBuf += delta;
         flushThought(false);
       },
+      onFinishReason: (reason) => {
+        finishReason = reason;
+      },
       onContent: (delta) => {
         fullContent += delta;
         const objs = scanner(fullContent);
@@ -302,6 +306,9 @@ export async function runExtractPipeline({
     flushThought(true);
 
     if (!fullContent.trim()) {
+      if (finishReason === 'length' || sawReasoning) {
+        throw new Error('模型思考过程过长触发输出上限，未返回 JSON（建议缩短单次粘贴字数或分段提取）');
+      }
       throw new Error('模型返回内容为空');
     }
 

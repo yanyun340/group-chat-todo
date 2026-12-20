@@ -177,6 +177,7 @@ export function buildVisionPrompt() {
     '请先忠实转写截图里的群聊文字为多行 transcript（格式：昵称 时间 内容，没有时间可只写昵称或正文），再严格从 transcript 中提取待办 items。',
     '',
     '硬性规则：',
+    '0. 内部思考过程必须高度简练（控制在 300 字以内），快速定位待办后立即输出 JSON，切勿反复纠结或冗长复述原文。',
     '1. transcript 必须忠实还原截图里可见的中文文字，不得凭空脑补截图外的内容；必须原样保留聊天区域顶部与消息之间的居中时间分割条（如「星期二 08:39」「昨天 18:20」「12月15日 08:39」），单独占一行放在对应消息之前；消息附带的活动卡片/海报/小程序里的主题与具体日期时间也应一并转写。',
     '2. 每条 item 的 evidence 必须逐字复制自 transcript 中的一段连续文字，改写过的不算。',
     '3. text 为不超过 60 字的可执行中文待办；deadline 原样保留消息正文或配套卡片里明确说出的时间表达（如「中午11点半」「12月16号（周三）15:00-18:00」，没有则留空），严禁把顶部居中时间分割条（如「星期二 08:39」「昨天 18:20」）当作 deadline，也不要把正文里的相对时间擅自改写成「今天」；source 填消息顶部的发言人昵称，绝不要把时间分割条或正文里的字段标签（如「⏰时间」「📍地点」）当成 source。',
@@ -211,7 +212,7 @@ export async function runVisionPipeline({
   fetchImpl = globalThis.fetch,
   lookupImpl = null,
   signal = null,
-  timeoutMs = 60000,
+  timeoutMs = 75000,
   allowLoopback = true,
   now = Date.now()
 } = {}) {
@@ -285,7 +286,7 @@ export async function runVisionPipeline({
     model: provider.model,
     temperature: 0,
     stream: true,
-    max_tokens: 4000,
+    max_tokens: 8192,
     messages: [
       { role: 'system', content: buildVisionPrompt() },
       {
@@ -309,6 +310,7 @@ export async function runVisionPipeline({
   let fullContent = '';
   let thoughtBuf = '';
   let sawReasoning = false;
+  let finishReason = '';
   const flushThought = (force = false) => {
     if (!thoughtBuf) return;
     if (force || thoughtBuf.length >= 16 || /[。！？\n；;]/.test(thoughtBuf)) {
@@ -346,6 +348,9 @@ export async function runVisionPipeline({
         thoughtBuf += delta;
         flushThought(false);
       },
+      onFinishReason: (reason) => {
+        finishReason = reason;
+      },
       onContent: (delta) => {
         fullContent += delta;
       }
@@ -353,6 +358,9 @@ export async function runVisionPipeline({
     flushThought(true);
 
     if (!fullContent.trim()) {
+      if (finishReason === 'length' || sawReasoning) {
+        throw new Error('视觉模型思考过程过长触发输出上限，未返回 JSON');
+      }
       throw new Error('视觉模型返回内容为空');
     }
 
@@ -469,7 +477,7 @@ async function transcribeSingleSlice({
     model: provider.model,
     temperature: 0,
     stream: true,
-    max_tokens: 2600,
+    max_tokens: 4096,
     messages: [
       { role: 'system', content: buildVisionTranscribePrompt() },
       {
@@ -565,7 +573,7 @@ export async function runMultiVisionPipeline({
   fetchImpl = globalThis.fetch,
   lookupImpl = null,
   signal = null,
-  timeoutMs = 60000,
+  timeoutMs = 75000,
   allowLoopback = true,
   now = Date.now()
 } = {}) {

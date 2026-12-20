@@ -42,7 +42,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
       const body = {
         model: provider.model,
         temperature: 0,
-        max_tokens: 24,
+        max_tokens: 256,
         messages: [
           { role: 'system', content: '你是连通性测试。只输出一个 json 对象 {"ok":true}。' },
           { role: 'user', content: '请回复 {"ok":true}' }

@@ -351,7 +351,7 @@ export function createTimedAbort(externalSignal, timeoutMs = 45000, timeoutMsg =
 /**
  * 统一消费 OpenAI 兼容的 SSE 流或普通 JSON 响应（支持 reasoning_content 与 content）。
  */
-export async function consumeOpenAIChatStream(res, { onReasoning = () => {}, onContent = () => {} } = {}) {
+export async function consumeOpenAIChatStream(res, { onReasoning = () => {}, onContent = () => {}, onFinishReason = () => {} } = {}) {
   const ct = String(res.headers?.get?.('content-type') || '').toLowerCase();
   if (ct.includes('application/json') && !ct.includes('text/event-stream')) {
     const data = await res.json();
@@ -359,9 +359,13 @@ export async function consumeOpenAIChatStream(res, { onReasoning = () => {}, onC
       const msg = data.error?.message || data.error?.code || String(data.error);
       throw new Error(`上游模型报错：${String(msg).slice(0, 120)}`);
     }
-    const msg = data?.choices?.[0]?.message;
+    const choice = data?.choices?.[0];
+    const msg = choice?.message;
     if (msg?.reasoning_content) onReasoning(String(msg.reasoning_content));
     if (msg?.content) onContent(String(msg.content));
+    if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
+      onFinishReason(choice.finish_reason);
+    }
     return;
   }
 
@@ -389,7 +393,12 @@ export async function consumeOpenAIChatStream(res, { onReasoning = () => {}, onC
       const msg = chunk.error?.message || chunk.error?.code || String(chunk.error);
       throw new Error(`上游模型流报错：${String(msg).slice(0, 120)}`);
     }
-    const delta = chunk?.choices?.[0]?.delta;
+    const choice = chunk?.choices?.[0];
+    if (!choice) return;
+    if (typeof choice.finish_reason === 'string' && choice.finish_reason) {
+      onFinishReason(choice.finish_reason);
+    }
+    const delta = choice.delta;
     if (!delta) return;
     if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) {
       onReasoning(delta.reasoning_content);

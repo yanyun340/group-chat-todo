@@ -519,7 +519,7 @@ export function initAI(ctx) {
         fromCache = true;
       }
       if (!content) {
-        content = await aiChat(built.system, built.user, { timeout: 45000, maxTokens: 4000 });
+        content = await aiChat(built.system, built.user, { timeout: 65000, maxTokens: 8192 });
         aiCache[cacheKey] = { ts: Date.now(), content };
         persistAICache();
       }
@@ -883,7 +883,7 @@ export function initAI(ctx) {
           await aiChat(
             '你是连通性测试。只输出一个 json 对象 {"ok":true}。',
             '请回复 {"ok":true}',
-            { cfg, timeout: 15000, maxTokens: 20 }
+            { cfg, timeout: 15000, maxTokens: 256 }
           );
         }
         setAIDialogStatus('连接成功，模型可以返回 JSON。', 'ok');

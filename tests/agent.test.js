@@ -299,3 +299,27 @@ test('POST /api/extract/stream 端到端 SSE 推送与限流硬熔断降级', as
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('runExtractPipeline：给足思考+JSON 预算(>=8192)且在思考耗尽 finish_reason=length 时给出明确降级原因', async () => {
+  let seenMaxTokens = 0;
+  const events = [];
+  const res = await runExtractPipeline({
+    text: SAMPLE_CHAT,
+    config: { deepseekApiKey: 'test-key-mock', aiModel: 'deepseek-flash' },
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      seenMaxTokens = body.max_tokens;
+      return createMockSSEResponse([
+        makeDeltaChunk({ reasoning_content: '正在反复比较候选条目 E 和 F 是否合并……' }),
+        `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\n`,
+        'data: [DONE]\n\n'
+      ]);
+    },
+    onEvent: (event, data) => events.push({ event, data })
+  });
+
+  assert.ok(seenMaxTokens >= 8192, `max_tokens 应至少 8192，避免思考过程占满预算，实际 ${seenMaxTokens}`);
+  assert.equal(res.fallback, true);
+  const fb = events.find((e) => e.event === 'fallback');
+  assert.ok(fb && fb.data.reason.includes('思考过程过长触发输出上限'), `应提示思考超限而非笼统空内容，实际: ${fb?.data?.reason}`);
+});

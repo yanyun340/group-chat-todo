@@ -83,7 +83,7 @@ export const CONDITION_HEAD_RE = /^(?:如果|若是|要是|万一|若|凡)/;
 export const STORAGE_KEY = 'group-chat-todo:v1';
 export const AI_CFG_KEY = 'group-chat-todo:ai';
 export const AI_CACHE_KEY = 'group-chat-todo:ai-cache';
-export const AI_PROMPT_VERSION = '6';
+export const AI_PROMPT_VERSION = '7';
 export const AI_MAX_CHAT = 12000;
 
 export const AI_PRESETS = {
