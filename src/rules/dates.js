@@ -500,6 +500,28 @@ export function resolveDeadline(text, anchorTs) {
     return out(new Date(base.getFullYear(), mo + 1, 0), true);
   }
 
+  // 具体几日 / 几号（如「28日（星期一）14:40」「15号」「21日」）：
+  // 必须优先于泛星期匹配，避免「28日（星期一）」被括号里的「星期一」抢先解析为最近周一；
+  // 同时排除「3日后/3日内」「第3日」「1号线/3号楼/10号教室/8号考场」等非公历几号表达。
+  const dayOnlyRe = /(?<![\d第])(3[01]|[12]\d|0?[1-9])\s*[日号](?!\s*(?:之后|以后|后|以内|之内|内|[线楼院窗门车房馆床桌椅机柜架厅室场站台栋座排区组班]|教学楼|教室|宿舍|寝室|实验室|会议室|考场|窗口|报告厅|体育馆|教学区))/g;
+  while ((m = dayOnlyRe.exec(s))) {
+    const day = +m[1];
+    if (day < 1 || day > 31) continue;
+    let y = base.getFullYear();
+    let mo = base.getMonth();
+    if (day < base.getDate()) {
+      mo++;
+      if (mo > 11) { mo = 0; y++; }
+    }
+    let d = validDate(y, mo + 1, day);
+    for (let step = 0; !d && step < 3; step++) {
+      mo++;
+      if (mo > 11) { mo = 0; y++; }
+      d = validDate(y, mo + 1, day);
+    }
+    if (d) return out(d, true);
+  }
+
   // 周末 / 下周末 / 上周末 / 下下周末
   m = s.match(/(下下|这|本|下|上)?周末/);
   if (m) {
@@ -580,20 +602,6 @@ export function resolveDeadline(text, anchorTs) {
     if (unit === '月') return out(addMonths(base, n), true);
     if (unit === '年') return out(addMonths(base, n * 12), true);
     if (unit === '工作日') return out(addWorkdays(base, n), true);
-  }
-
-  // 15号 / 21日
-  m = s.match(/(?:^|[^\d])(\d{1,2})\s*[日号]/);
-  if (m) {
-    const day = +m[1];
-    if (day < 1 || day > 31) return null;
-    let y = base.getFullYear();
-    let mo = base.getMonth();
-    if (day < base.getDate()) {
-      mo++;
-      if (mo > 11) { mo = 0; y++; }
-    }
-    return out(validDate(y, mo + 1, day), true);
   }
 
   return null;

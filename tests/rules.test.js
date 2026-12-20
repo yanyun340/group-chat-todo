@@ -309,3 +309,20 @@ test('盲审回归：业务正文+时间不被误当头行、裸星期回复与�
   assert.equal(parseChatTimestampLine('昨天 18:20', adjusted)?.date, '2026-12-19');
   assert.equal(resolveClientAnchorNow('2020-01-01', utcEarly), utcEarly, '超 ±1 天的日期应被安全忽略');
 });
+
+test('日期解析优先级：「28日（星期一）」等具体几日/几号优先于括号内星期，且不误截 3日后/1号线', () => {
+  const sun = new Date(2026, 11, 20, 18, 40, 0).getTime(); // 2026-12-20 周日
+  assert.equal(resolveDeadline('28日（星期一）14：40--16：40', sun)?.date, '2026-12-28');
+  assert.equal(resolveDeadline('28号(周一)下午', sun)?.date, '2026-12-28');
+  assert.equal(resolveDeadline('下周一（28日）交表', sun)?.date, '2026-12-28');
+  assert.equal(resolveDeadline('3日后提交报告', sun)?.date, '2026-12-23');
+  assert.equal(resolveDeadline('3日内完成核对', sun)?.date, '2026-12-23');
+  assert.equal(resolveDeadline('1号线周五试运行', sun)?.date, '2026-12-25');
+  assert.equal(resolveDeadline('第3日周五开会', sun)?.date, '2026-12-25');
+  assert.equal(resolveDeadline('周五在10号教室考试', sun)?.date, '2026-12-25');
+  assert.equal(resolveDeadline('周三去2号宿舍楼检查', sun)?.date, '2026-12-23');
+  assert.equal(resolveDeadline('周一在8号考场政治考试', sun)?.date, '2026-12-21');
+  // 4月无31日时顺延到有31日的下月（5月31日）
+  const apr = new Date(2026, 3, 10, 10, 0, 0).getTime();
+  assert.equal(resolveDeadline('31日截止', apr)?.date, '2026-05-31');
+});
