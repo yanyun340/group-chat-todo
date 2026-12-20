@@ -1,6 +1,7 @@
 // 待办列表视图、统计条、多选模式、删除弹窗、拖拽排序/拖进垃圾桶、6 秒累加撤销、批量完成
+import { fmtDayCN, isValidDateKey } from '../rules/dates.js';
 import { displayText, escapeHTML } from '../rules/extractor.js';
-import { applyComplete, applyToggleDone, isItemActive } from '../rules/lifecycle.js';
+import { applyComplete, applyToggleDone, formatEffectiveDeadline, isItemActive } from '../rules/lifecycle.js';
 import { getGroupById, scopedItems } from '../store/state.js';
 import { TYPE_LABEL } from './detail.js';
 
@@ -124,7 +125,8 @@ export function initList(ctx) {
       if (state.onlyRelevant && !i.relevant) return false;
       if (q) {
         const grp = getGroupById(state, i.groupId || 'default');
-        const hay = `${i.text || ''} ${i.deadline || ''} ${i.source || ''} ${i.evidence || ''} ${grp?.name || ''}`.toLowerCase();
+        const dueLabel = i.dueDate && isValidDateKey(i.dueDate) ? `${i.dueDate} ${fmtDayCN(i.dueDate)}` : '';
+        const hay = `${i.text || ''} ${i.deadline || ''} ${dueLabel} ${i.source || ''} ${i.evidence || ''} ${grp?.name || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -137,7 +139,11 @@ export function initList(ctx) {
     const isPicked = state.picked.has(item.id);
     const typeKey = item.type || 'task';
     const type = '<span class="chip chip--type chip--type-' + typeKey + '">' + TYPE_LABEL[typeKey] + '</span>';
-    const deadline = item.deadline ? '<span class="chip chip--deadline">' + escapeHTML(item.deadline) + '</span>' : '';
+    const effDeadline = formatEffectiveDeadline(item);
+    const deadlineTitle = effDeadline.title ? ' title="' + escapeHTML(effDeadline.title) + '"' : '';
+    const deadline = effDeadline.text
+      ? '<span class="chip chip--deadline"' + deadlineTitle + '>' + escapeHTML(effDeadline.text) + '</span>'
+      : '';
     const source = item.source ? '<span class="source">' + escapeHTML(item.source) + '</span>' : '';
     const me = item.relevant ? '<span class="chip chip--me">与你相关</span>' : '';
     let groupChip = '';

@@ -9,6 +9,7 @@ import {
   applyTitleEdit,
   buildTimelineEntries,
   deriveScheduleStatus,
+  formatEffectiveDeadline,
   getItemStatusLabel
 } from '../rules/lifecycle.js';
 import { getGroupById } from '../store/state.js';
@@ -22,8 +23,9 @@ function fmtTimelineAt(ts) {
   return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
 }
 
-export function chipHTML(label, cls) {
-  return '<span class="chip ' + cls + '">' + escapeHTML(label) + '</span>';
+export function chipHTML(label, cls, title = '') {
+  const attr = title ? ' title="' + escapeHTML(title) + '"' : '';
+  return '<span class="chip ' + cls + '"' + attr + '>' + escapeHTML(label) + '</span>';
 }
 
 export function highlightedSource(item) {
@@ -160,7 +162,11 @@ export function initDetail(ctx) {
     } else if (sched.code === 'unscheduled') {
       meta.push(chipHTML('未排期', 'chip--sched chip--sched-unscheduled'));
     }
-    if (item.deadline) meta.push(chipHTML('截止 ' + item.deadline, 'chip--deadline'));
+    const effDeadline = formatEffectiveDeadline(item);
+    if (effDeadline.text) {
+      const prefix = effDeadline.isManual ? '排期 ' : '截止 ';
+      meta.push(chipHTML(prefix + effDeadline.text, 'chip--deadline', effDeadline.title));
+    }
     if (item.relevant) meta.push(chipHTML('与你相关', 'chip--me'));
     if (item.origin === 'ai-vision') meta.push(chipHTML('AI 识图', 'chip--ai chip--vision'));
     else if (item.origin === 'ingest') meta.push(chipHTML('Webhook 推送', 'chip--ingest'));

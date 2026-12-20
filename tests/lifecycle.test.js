@@ -26,6 +26,7 @@ import {
   buildTimelineEntries,
   deriveScheduleStatus,
   ensureCreatedHistory,
+  formatEffectiveDeadline,
   getItemStatusLabel,
   isItemActive
 } from '../src/rules/lifecycle.js';
@@ -437,4 +438,83 @@ test('跨层盲审回归：服务端 PUT /api/workspaces 旧快照合并保留�
     await new Promise((resolve) => app.server.close(resolve));
     await fs.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('formatEffectiveDeadline：改期后优先显示最新排期，保留原文证据且正确处理清除与同日边界', () => {
+  // 1. 日程助手改期：原文 12月20日中午12点 -> 新排期 2026-12-25
+  const item = makeBaseItem({
+    deadline: '12月20日中午12点',
+    dueDate: '2026-12-20',
+    dueDateSource: 'auto'
+  });
+  const before = formatEffectiveDeadline(item);
+  assert.equal(before.text, '12月20日中午12点');
+  assert.equal(before.isManual, false);
+  assert.equal(before.changed, false);
+
+  applyReschedule(item, { dueDate: '2026-12-25', source: 'assistant', detail: '改至12月25日' });
+  assert.equal(item.deadline, '12月20日中午12点', '改期不得破坏原文 deadline 证据');
+  const after = formatEffectiveDeadline(item);
+  assert.equal(after.text, '12月25日');
+  assert.equal(after.isManual, true);
+  assert.equal(after.changed, true);
+  assert.equal(after.original, '12月20日中午12点');
+  assert.ok(after.title.includes('12月20日中午12点'));
+
+  // 2. 群聊变更同日改期（deadline 已同步到 12月26日中午12点）：保留具体时分
+  const synced = makeBaseItem({
+    deadline: '12月26日中午12点',
+    dueDate: '2026-12-26',
+    dueDateSource: 'manual'
+  });
+  const syncedRes = formatEffectiveDeadline(synced);
+  assert.equal(syncedRes.text, '12月26日中午12点');
+  assert.equal(syncedRes.changed, false);
+
+  // 3. 月日正则边界防误匹配：12月2日 不应匹配 02-02，1月25日 不应匹配 01-02
+  const edge1 = formatEffectiveDeadline(makeBaseItem({
+    deadline: '12月2日下午',
+    dueDate: '2026-02-02',
+    dueDateSource: 'manual'
+  }));
+  assert.equal(edge1.text, '2月2日');
+  assert.equal(edge1.changed, true);
+
+  const edge2 = formatEffectiveDeadline(makeBaseItem({
+    deadline: '1月25日前',
+    dueDate: '2026-01-02',
+    dueDateSource: 'manual'
+  }));
+  assert.equal(edge2.text, '1月2日');
+  assert.equal(edge2.changed, true);
+
+  // 4. 原文无时间词，手动排期后应展示新日期
+  const noOrig = formatEffectiveDeadline(makeBaseItem({
+    deadline: null,
+    dueDate: '2026-12-25',
+    dueDateSource: 'manual'
+  }));
+  assert.equal(noOrig.text, '12月25日');
+  assert.equal(noOrig.changed, false);
+
+  // 5. 手动清除排期后，不应把旧原文截止日挂成生效排期，且证据拆解不误报「时间词较模糊」
+  applyDueDateChange(item, null, { source: 'user' });
+  const cleared = formatEffectiveDeadline(item);
+  assert.equal(cleared.text, '');
+  assert.equal(cleared.cleared, true);
+  assert.ok(cleared.title.includes('12月20日中午12点'));
+  const clearedEv = analyzeItemEvidence(item);
+  assert.equal(clearedEv.deadline.missing, false);
+  assert.ok(clearedEv.deadline.note.includes('清除日历排期'));
+
+  // 6. 老数据仅有 manualDue: true 兼容
+  const legacyManual = formatEffectiveDeadline(makeBaseItem({
+    deadline: '明天晚上8点',
+    dueDate: '2026-12-28',
+    dueDateSource: undefined,
+    manualDue: true
+  }));
+  assert.equal(legacyManual.text, '12月28日');
+  assert.equal(legacyManual.isManual, true);
+  assert.equal(legacyManual.changed, true);
 });

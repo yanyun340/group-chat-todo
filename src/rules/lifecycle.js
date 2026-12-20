@@ -38,6 +38,72 @@ export function getItemStatusLabel(item) {
   return item.state === 'confirm' ? '待确认' : '待办';
 }
 
+function deadlineMatchesDateKey(deadline, dateKey) {
+  if (!deadline || !isValidDateKey(dateKey)) return false;
+  const [, mmStr, ddStr] = dateKey.split('-');
+  const m = Number(mmStr);
+  const d = Number(ddStr);
+  if (!m || !d) return false;
+  const text = String(deadline);
+  const cnRe = new RegExp(`(?<!\\d)0?${m}\\s*月\\s*0?${d}\\s*[日号](?!\\d)`);
+  if (cnRe.test(text)) return true;
+  const sepRe = new RegExp(`(?<!\\d)0?${m}[-/.]0?${d}(?!\\d)`);
+  return sepRe.test(text);
+}
+
+/**
+ * 统一派生条目的「当前生效截止/排期展示」（供主列表、详情顶部胶囊、悬浮窗共用）：
+ * - 不修改 item.deadline 原文证据字段；
+ * - 手动排期 / 助手改期 / 错峰后优先显示最新 dueDate（若原文 deadline 已包含同日更具体时刻则保留之）；
+ * - 手动清空排期（dueDate=null 且 dueDateSource='manual'）时不再挂出旧原文截止日。
+ */
+export function formatEffectiveDeadline(item) {
+  if (!item || typeof item !== 'object') {
+    return { text: '', isManual: false, original: null, changed: false, cleared: false, title: '' };
+  }
+  const original = typeof item.deadline === 'string' && item.deadline.trim()
+    ? item.deadline.trim()
+    : null;
+  const dueDate = typeof item.dueDate === 'string' && isValidDateKey(item.dueDate)
+    ? item.dueDate.trim()
+    : null;
+  const isManualSchedule = item.dueDateSource === 'manual' || Boolean(item.manualDue);
+
+  if (isManualSchedule) {
+    if (dueDate) {
+      const dayLabel = fmtDayCN(dueDate);
+      if (original && deadlineMatchesDateKey(original, dueDate)) {
+        return { text: original, isManual: true, original, changed: false, cleared: false, title: '' };
+      }
+      const changed = Boolean(original);
+      return {
+        text: dayLabel,
+        isManual: true,
+        original,
+        changed,
+        cleared: false,
+        title: changed ? `已改期 · 原文：${original}` : `当前排期：${dayLabel}`
+      };
+    }
+    return {
+      text: '',
+      isManual: true,
+      original,
+      changed: Boolean(original),
+      cleared: true,
+      title: original ? `已清除排期 · 原文：${original}` : ''
+    };
+  }
+
+  if (original) {
+    return { text: original, isManual: false, original, changed: false, cleared: false, title: '' };
+  }
+  if (dueDate) {
+    return { text: fmtDayCN(dueDate), isManual: false, original: null, changed: false, cleared: false, title: '' };
+  }
+  return { text: '', isManual: false, original: null, changed: false, cleared: false, title: '' };
+}
+
 export function appendHistory(item, rawEvent, now = Date.now()) {
   if (!item || typeof item !== 'object') return null;
   const clean = sanitizeHistoryEvent(rawEvent, now);
@@ -478,12 +544,20 @@ export function analyzeItemEvidence(item) {
       note: item.dueDateSource === 'manual' ? '已手动/变更更新排期' : '已从原文时间词映射至日历'
     };
   } else if (deadlineWord) {
-    deadline = {
-      value: deadlineWord,
-      missing: true,
-      note: '识别到时间词，但未能精确折算为具体日期'
-    };
-    gaps.push(`时间词「${deadlineWord}」较模糊，建议确认具体日期`);
+    if (item.dueDateSource === 'manual') {
+      deadline = {
+        value: deadlineWord,
+        missing: false,
+        note: '原文有截止说法，当前已手动清除日历排期'
+      };
+    } else {
+      deadline = {
+        value: deadlineWord,
+        missing: true,
+        note: '识别到时间词，但未能精确折算为具体日期'
+      };
+      gaps.push(`时间词「${deadlineWord}」较模糊，建议确认具体日期`);
+    }
   } else if (item.dueDate) {
     deadline = {
       value: fmtDayCN(item.dueDate),

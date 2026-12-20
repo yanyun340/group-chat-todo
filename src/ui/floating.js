@@ -2,7 +2,7 @@
 // 纯 DOM 双向同步：勾选完成直接写回 state 并持久化，点击条目唤起主窗口定位详情。
 import { addDays, dayKey, fmtDayCN, keyToDate, todayKey, WEEKDAY_CN } from '../rules/dates.js';
 import { displayText, escapeHTML } from '../rules/extractor.js';
-import { applyToggleDone, isItemActive } from '../rules/lifecycle.js';
+import { applyToggleDone, formatEffectiveDeadline, isItemActive } from '../rules/lifecycle.js';
 import { getGroupById } from '../store/state.js';
 
 /**
@@ -216,12 +216,14 @@ export function initFloating(ctx) {
       + (isItemActive(item) && item.state === 'confirm' ? ' pip-item--confirm' : '');
 
     const metaParts = [];
+    const effDeadline = formatEffectiveDeadline(item);
     if (item.cancelled) {
       metaParts.push('<span class="pip-chip pip-chip--overdue">已取消</span>');
     } else if (isOverdue) {
       metaParts.push('<span class="pip-chip pip-chip--overdue">逾期 ' + escapeHTML(fmtDayCN(item.dueDate)) + '</span>');
-    } else if (item.deadline) {
-      metaParts.push('<span class="pip-chip pip-chip--deadline">' + escapeHTML(item.deadline) + '</span>');
+    } else if (effDeadline.text) {
+      const titleAttr = effDeadline.title ? ' title="' + escapeHTML(effDeadline.title) + '"' : '';
+      metaParts.push('<span class="pip-chip pip-chip--deadline"' + titleAttr + '>' + escapeHTML(effDeadline.text) + '</span>');
     }
     if (item.state === 'confirm' && isItemActive(item)) {
       metaParts.push('<span class="pip-chip pip-chip--confirm">待确认</span>');
