@@ -1,5 +1,5 @@
 // 话里有事 · 轻量 PWA Service Worker（零依赖 · 严格跳过 /api/ 与 SSE 流）
-const CACHE_NAME = 'hualiyoushi-shell-v24';
+const CACHE_NAME = 'hualiyoushi-shell-v26';
 const SHELL_ASSETS = [
   '/',
   '/index.html',
@@ -18,6 +18,7 @@ const SHELL_ASSETS = [
   '/src/rules/demo-pack.js',
   '/src/rules/evidence.js',
   '/src/rules/extractor.js',
+  '/src/rules/lifecycle.js',
   '/src/rules/normalizer.js',
   '/src/rules/prompts.js',
   '/src/store/state.js',
@@ -31,7 +32,8 @@ const SHELL_ASSETS = [
   '/src/ui/ingest.js',
   '/src/ui/list.js',
   '/src/ui/pipeline.js',
-  '/src/ui/theme.js'
+  '/src/ui/theme.js',
+  '/src/ui/voice.js'
 ];
 
 self.addEventListener('install', (event) => {

@@ -742,3 +742,54 @@ test('Batch6 冷启动盲审回归：IPv6 RFC8215/fec0/URL走私、MCP 防误删
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('P1 盲审回归：POST /api/eval/run 拦截 SSRF customAI 返回 400 且合法 customAI 不扣服务端配额', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-p1-eval-'));
+  let mockCalls = 0;
+  const mockFetch = async () => {
+    mockCalls += 1;
+    const sse = 'data: {"choices":[{"delta":{"content":"{\\"items\\":[]}"}}]}\n\ndata: [DONE]\n\n';
+    return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  const { server } = createAppServer({
+    dataFile: path.join(dir, 'store.json'),
+    config: { deepseekApiKey: 'sk-server-dummy', dailyIpLimit: 2, dailyGlobalLimit: 2 },
+    fetchImpl: mockFetch
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    // 1. 传入云元数据 SSRF customAI，必须返回 400（而非 ReferenceError 500）
+    const ssrfRes = await fetch(`${base}/api/eval/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'ai',
+        customAI: { provider: 'custom', baseUrl: 'http://169.254.169.254/v1', key: 'sk-user', model: 'test' }
+      })
+    });
+    assert.equal(ssrfRes.status, 400);
+
+    // 2. 传入合法 customAI（ai 模式传 limit=1 走 mockFetch，绝不扣减服务端体验配额）
+    const okRes = await fetch(`${base}/api/eval/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'ai',
+        limit: 1,
+        customAI: { provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', key: 'sk-user-own', model: 'deepseek-flash' }
+      })
+    });
+    assert.equal(okRes.status, 200);
+    const body = await okRes.json();
+    assert.equal(body.ok, true);
+    assert.ok(mockCalls >= 1, '合法 customAI 应真实走到上游 fetchImpl');
+
+    const health = await (await fetch(`${base}/api/health`)).json();
+    assert.equal(health.quota.ipRemaining, 2, '自有 Key 评测绝不能扣减服务端免费体验配额');
+  } finally {
+    server.closeAllConnections?.();
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
