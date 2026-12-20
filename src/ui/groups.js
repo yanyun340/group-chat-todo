@@ -1,6 +1,7 @@
 // 多群空间切换栏与新建群弹窗
 import { escapeHTML } from '../rules/extractor.js';
 import {
+  createDefaultGroup,
   freshItemId,
   getActiveGroup,
   syncChatFromActiveGroup,
@@ -37,12 +38,24 @@ export function initGroups(ctx) {
     );
 
     const onlyOneGroup = state.groups.length === 1;
+    const isCleanDefaultOnly = onlyOneGroup
+      && state.groups[0].id === 'default'
+      && state.groups[0].name === '默认群聊'
+      && !String(state.groups[0].rawChat || '').trim()
+      && state.items.length === 0;
     for (const g of state.groups) {
       const active = state.activeGroupId === g.id;
       const n = countOpen(g.id);
-      // 只要群聊总数 > 1，任意群（包括原 default 群）均允许删除；删除时待办自动并入剩余首个群
-      const canDel = state.groups.length > 1;
+      // 总群数 > 1 时任意群可直接删除；仅剩 1 个群且非空默认群（如改名/演示群）时也允许删除并重置为干净默认群
+      const canDel = state.groups.length > 1 || !isCleanDefaultOnly;
       const showEdit = active || onlyOneGroup;
+      const delTitle = armedDelId === g.id
+        ? (onlyOneGroup
+          ? `再次点击确认删除「${escapeHTML(g.name)}」并重置为默认群聊`
+          : `再次点击确认删除「${escapeHTML(g.name)}」`)
+        : (onlyOneGroup
+          ? `删除「${escapeHTML(g.name)}」并重置为默认群聊`
+          : `删除群聊空间「${escapeHTML(g.name)}」`);
       chips.push(
         `<span class="group-pill-wrap">` +
           `<button type="button" class="group-pill${active ? ' is-active' : ''}" data-group="${escapeHTML(g.id)}" aria-pressed="${active}" title="点击切换，双击可重命名「${escapeHTML(g.name)}」">` +
@@ -53,7 +66,7 @@ export function initGroups(ctx) {
             ? `<button type="button" class="group-pill__edit" data-edit-group="${escapeHTML(g.id)}" title="重命名群聊「${escapeHTML(g.name)}」" aria-label="重命名群聊空间 ${escapeHTML(g.name)}">✎</button>`
             : '') +
           (canDel
-            ? `<button type="button" class="group-pill__del" data-del-group="${escapeHTML(g.id)}" data-del-armed="${armedDelId === g.id ? '1' : '0'}" title="${armedDelId === g.id ? '再次点击确认删除「' + escapeHTML(g.name) + '」' : '删除群聊空间「' + escapeHTML(g.name) + '」'}" aria-label="${armedDelId === g.id ? '确认删除群聊空间 ' + escapeHTML(g.name) : '删除群聊空间 ' + escapeHTML(g.name)}">${armedDelId === g.id ? '确认删?' : '×'}</button>`
+            ? `<button type="button" class="group-pill__del" data-del-group="${escapeHTML(g.id)}" data-del-armed="${armedDelId === g.id ? '1' : '0'}" title="${delTitle}" aria-label="${delTitle}">${armedDelId === g.id ? '确认删?' : '×'}</button>`
             : '') +
         `</span>`
       );
@@ -91,16 +104,20 @@ export function initGroups(ctx) {
   }
 
   function deleteGroup(id) {
-    if (state.groups.length <= 1) return;
     const g = state.groups.find((x) => x.id === id);
-    const fallbackGroup = state.groups.find((x) => x.id !== id);
-    if (!g || !fallbackGroup) return;
+    if (!g) return;
+    const isLastGroup = state.groups.length <= 1;
+    const fallbackGroup = isLastGroup ? null : state.groups.find((x) => x.id !== id);
+    if (!isLastGroup && !fallbackGroup) return;
+
     // 防误触：首次点击进入 3.5 秒确认态，再次点击真正删除
     if (armedDelId !== id) {
       armedDelId = id;
       window.clearTimeout(armedDelTimer);
       renderGroups();
-      announce(`再次点击确认删除群聊「${g.name}」（其待办将并入「${fallbackGroup.name}」）`);
+      announce(isLastGroup
+        ? `再次点击确认删除「${g.name}」并重置为干净的默认群聊（将清空本群待办）`
+        : `再次点击确认删除群聊「${g.name}」（其待办将并入「${fallbackGroup.name}」）`);
       armedDelTimer = window.setTimeout(() => {
         if (armedDelId === id) {
           armedDelId = null;
@@ -113,6 +130,29 @@ export function initGroups(ctx) {
     ctx.ai?.cancelPending?.();
     ctx.pipeline?.hide?.();
     ctx.changes?.hide?.();
+
+    if (isLastGroup) {
+      const removedIds = state.items.map((it) => it && it.id).filter(Boolean);
+      if (removedIds.length) ctx.markDeleted?.(removedIds);
+      state.items = [];
+      state.undoBatches = [];
+      ctx.hideUndo?.();
+      const delSet = new Set(state.deletedGroupIds || []);
+      if (id !== 'default') delSet.add(String(id));
+      else delSet.delete('default');
+      state.deletedGroupIds = Array.from(delSet).slice(-50);
+      state.groups = [createDefaultGroup(Date.now())];
+      state.activeGroupId = 'default';
+      if (state.selectMode) exitSelectMode();
+      if (state.selectedId) resetSelection();
+      syncChatFromActiveGroup(state, dom.chatEl);
+      save();
+      renderGroups();
+      renderAll();
+      announce(`已删除「${g.name}」，已重置为干净的默认群聊`);
+      return;
+    }
+
     const fallbackId = fallbackGroup.id;
     // 该群里的条目与撤销缓存条目均同步归入剩余首个群，防止 6 秒内撤销产生幽灵孤儿条目
     const moveTs = Date.now();
