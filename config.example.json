@@ -1,8 +1,8 @@
 {
-  "_说明": "本项目没有环境变量，也不需要 .env。这是 AI 提取通道（可选）的配置模板：四个字段在页面「⚙ AI」里填写，存本机 localStorage 的 group-chat-todo:ai 键下。不填 / 填错都会自动回退本地规则，不会影响其余功能。",
-  "_字段": "provider: deepseek | openai | ollama | custom；baseUrl: 任意 OpenAI 兼容接口；model: 该接口支持的模型名；key: 仅存本机，不要提交进仓库",
+  "_说明": "前端「⚙ AI」自定义模型配置参考模板（保存在本机浏览器 localStorage 的 group-chat-todo:ai 键下，与服务端 .env 密钥严格隔离）。留空或填错时自动回退本地规则，不影响离线功能。",
+  "_字段": "provider: deepseek | openai | siliconflow | zhipu | dashscope | moonshot | volcengine | ollama | custom；baseUrl: 任意 OpenAI 兼容接口（需含 /v1）；model: 支持文本与视觉的模型名；key: 仅存本机，严禁提交进仓库",
   "provider": "deepseek",
-  "baseUrl": "https://api.deepseek.com",
-  "model": "deepseek-chat",
+  "baseUrl": "https://api.deepseek.com/v1",
+  "model": "deepseek-flash",
   "key": "<你的 API Key，只存在本机 localStorage>"
 }

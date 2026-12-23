@@ -12,7 +12,7 @@
   http://localhost:3000
 
 自动化验证与离线评测：
-  npm test                 # 124/124 原生 node --test 自动化测试
+  npm test                 # 137/137 原生 node --test 自动化测试
   npm run eval:benchmark   # 46 样本 11 场景基准评测 CLI（离线可跑）
 
 二、免部署在线体验（支持 PWA 独立桌面窗口安装）

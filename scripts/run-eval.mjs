@@ -1,4 +1,4 @@
-// 离线基准评测 CLI（40 条 10 类纯合成校园样本 · 支持 rule / both / ablation 三路消融）
+// 离线基准评测 CLI（46 条 11 类纯合成校园样本 · 支持 rule / both / ablation 三路消融）
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
