@@ -793,3 +793,47 @@ test('P1 盲审回归：POST /api/eval/run 拦截 SSRF customAI 返回 400 且�
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('终审安全回归：拦截 RFC 3056 6to4 / Teredo / TEST-NET SSRF，且双维度限流按 globalCost 严格封顶', async () => {
+  const { createRateLimiter } = await import('../server/ratelimit.js');
+
+  // 1. IPv6 过渡段 6to4 / Teredo 与 IPv4 TEST-NET 拦截
+  assert.equal(validateBaseUrl('http://[2002:a9fe:a9fe::1]/v1', { allowLoopback: true }).ok, false, '6to4 内嵌云元数据应无论本机/远端一律拦截');
+  assert.equal(validateBaseUrl('http://[2002:7f00:0001::1]/v1', { allowLoopback: false }).ok, false, '6to4 内嵌回环地址应远端拦截');
+  assert.equal(validateBaseUrl('http://[2002:0a00:0001::1]/v1', { allowLoopback: false }).ok, false, '6to4 内嵌 10.0.0.1 应远端拦截');
+  assert.equal(validateBaseUrl('http://[2001:0000::1]/v1', { allowLoopback: false }).ok, false, 'Teredo 段应远端拦截');
+  assert.equal(validateBaseUrl('http://[2001:0000::1]/v1', { allowLoopback: true }).ok, false, 'Teredo 段可编码云元数据，本机模式也一律拦截');
+  assert.equal(validateBaseUrl('http://192.0.2.1/v1', { allowLoopback: false }).ok, false, 'TEST-NET-1 应远端拦截');
+  assert.equal(validateBaseUrl('http://198.51.100.1/v1', { allowLoopback: false }).ok, false, 'TEST-NET-2 应远端拦截');
+  assert.equal(validateBaseUrl('http://203.0.113.1/v1', { allowLoopback: false }).ok, false, 'TEST-NET-3 应远端拦截');
+
+  // 2. 双维度限流（单 IP 扣 1，全局扣 N）
+  const lim = createRateLimiter({ dailyIpLimit: 5, dailyGlobalLimit: 6 });
+  const c1 = lim.consume('1.2.3.4', { ipCost: 1, globalCost: 4 });
+  assert.equal(c1.allowed, true);
+  assert.equal(c1.quota.ipUsed, 1);
+  assert.equal(c1.quota.globalUsed, 4);
+  const c2 = lim.consume('1.2.3.4', { ipCost: 1, globalCost: 4 });
+  assert.equal(c2.allowed, false, '全局剩余 2 < 4 时必须拒绝');
+  assert.equal(c2.quota.ipUsed, 1, '被拒请求不得扣减 IP 配额');
+  assert.equal(c2.quota.globalUsed, 4, '被拒请求不得扣减全局配额');
+
+  // 3. P2-2: 删除 default 后再重置最后非默认群时，重建的 default 不应留在 deletedGroupIds 中导致并发合并吞掉外部写入
+  const { mergeWorkspaceWithServer } = await import('../server/http-utils.js');
+  const currentServer = {
+    revision: 5,
+    updatedAt: 2000,
+    groups: [
+      { id: 'default', name: '默认群聊', tag: '班级群', rawChat: '外部新推送：明天交实验报告', createdAt: 1000, updatedAt: 2000 }
+    ],
+    items: []
+  };
+  const clientAfterReset = {
+    groups: [{ id: 'default', name: '默认群聊', tag: '班级群', rawChat: '', createdAt: 1900, updatedAt: 1900 }],
+    items: [],
+    syncedAt: 1500,
+    deletedGroupIds: ['demo-class'] // 修复后不再残留 'default'
+  };
+  const merged = mergeWorkspaceWithServer(currentServer, clientAfterReset);
+  assert.equal(merged.merged.groups[0].rawChat, '外部新推送：明天交实验报告');
+});

@@ -6,7 +6,7 @@ import {
   AI_MAX_CHAT,
   AI_PRESETS
 } from '../rules/constants.js';
-import { extractAll } from '../rules/extractor.js';
+import { extractAll, looksLikePromptInjection } from '../rules/extractor.js';
 import { todayKey } from '../rules/dates.js';
 import { detectChatChanges, filterRedundantExtractedItems } from '../rules/changes.js';
 import { parseAndVerifyAIItems } from '../rules/evidence.js';
@@ -321,7 +321,7 @@ export function initAI(ctx) {
 
     const targetGroupId = getTargetGroupId(state);
     const existingForChanges = state.items
-      .filter((it) => it && !it.done && (it.groupId || 'default') === targetGroupId)
+      .filter((it) => it && !it.done && !it.cancelled && (it.groupId || 'default') === targetGroupId)
       .slice(0, 200)
       .map((it) => ({
         id: it.id,
@@ -510,8 +510,13 @@ export function initAI(ctx) {
       setAINote('正在请 AI 整理这段群聊…');
       setHint('AI 正在整理待办…');
 
-      const built = buildAIExtractPrompt(chat);
-      const cacheKey = hashStr(AI_PROMPT_VERSION + '|' + aiConfig.baseUrl + '|' + aiConfig.model + '|' + chat);
+      // 与服务端 server/agent.js Step-1 保持一致：整行剥离疑似提示词注入后再送入模型上下文（保留行数对应）
+      const sanitizedChat = chat
+        .split(/\r?\n/)
+        .map((ln) => (looksLikePromptInjection(ln) ? '' : ln))
+        .join('\n');
+      const built = buildAIExtractPrompt(sanitizedChat);
+      const cacheKey = hashStr(AI_PROMPT_VERSION + '|' + aiConfig.baseUrl + '|' + aiConfig.model + '|' + sanitizedChat);
       let content = null;
       let fromCache = false;
       if (aiCache[cacheKey] && aiCache[cacheKey].content) {
@@ -633,7 +638,7 @@ export function initAI(ctx) {
     };
 
     const existingForChanges = (state.items || [])
-      .filter((it) => it && !it.done && (it.groupId || 'default') === targetGroupId)
+      .filter((it) => it && !it.done && !it.cancelled && (it.groupId || 'default') === targetGroupId)
       .slice(0, 80)
       .map((it) => ({
         id: it.id,

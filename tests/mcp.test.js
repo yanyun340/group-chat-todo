@@ -236,3 +236,30 @@ test('node server/mcp.js 作为独立 stdio 进程可正常响应 JSON-RPC 2.0 �
     assert.equal(lines[1].result.tools.length, 4);
   });
 });
+
+test('P3-1 终审回归：MCP extract_from_text 零提取与非零提取分支返回一致字段 Schema', async () => {
+  await withTempStorage(async ({ storage }) => {
+    const emptyResp = await handleMcpRequest({
+      jsonrpc: '2.0',
+      id: 30,
+      method: 'tools/call',
+      params: { name: 'extract_from_text', arguments: { text: '小明 10:00 哈哈收到' } }
+    }, { storage });
+    const emptyData = JSON.parse(emptyResp.result.content[0].text);
+
+    const filledResp = await handleMcpRequest({
+      jsonrpc: '2.0',
+      id: 31,
+      method: 'tools/call',
+      params: { name: 'extract_from_text', arguments: { text: '班长 10:00 明天下午5点前交实验报告' } }
+    }, { storage });
+    const filledData = JSON.parse(filledResp.result.content[0].text);
+
+    const expectedKeys = ['addedCount', 'dedupedCount', 'droppedHallucinations', 'extractedCount', 'fallback', 'groupId', 'items', 'usedModel'];
+    assert.deepEqual(Object.keys(emptyData).sort(), expectedKeys);
+    assert.deepEqual(Object.keys(filledData).sort(), expectedKeys);
+    assert.equal(emptyData.extractedCount, 0);
+    assert.equal(filledData.extractedCount, 1);
+    assert.equal(filledData.addedCount, 1);
+  });
+});

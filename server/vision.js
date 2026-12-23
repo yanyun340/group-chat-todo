@@ -1,6 +1,7 @@
 // 话里有事 v2 多模态群聊截图识图管线（deepseek-flash Vision + 多图分片转写去重 + 逐字证据校验）
 import { extractAll } from '../src/rules/extractor.js';
 import { parseAndVerifyAIItems } from '../src/rules/evidence.js';
+import { detectChatChanges, filterRedundantExtractedItems } from '../src/rules/changes.js';
 import { runExtractPipeline } from './agent.js';
 import {
   resolveLLMProvider,
@@ -206,6 +207,7 @@ function extractJSONObject(rawText) {
 export async function runVisionPipeline({
   imageDataUrl,
   groupId = 'default',
+  existingItems = [],
   customAI = null,
   config = {},
   onEvent = () => {},
@@ -238,6 +240,7 @@ export async function runVisionPipeline({
       dropped: 0,
       dupes: 0,
       droppedSamples: [],
+      changes: [],
       usedModel: 'none',
       fallback: true,
       fallbackReason: check.error
@@ -261,6 +264,7 @@ export async function runVisionPipeline({
       dropped: 0,
       dupes: 0,
       droppedSamples: [],
+      changes: [],
       usedModel: 'none',
       fallback: true,
       fallbackReason: reason
@@ -377,6 +381,7 @@ export async function runVisionPipeline({
         dropped: 0,
         dupes: 0,
         droppedSamples: [],
+        changes: [],
         usedModel: provider.model,
         fallback: false,
         aborted: true
@@ -429,9 +434,16 @@ export async function runVisionPipeline({
     };
   }
 
-  const finalItems = verified.items.map((it) => ({ ...it, groupId, origin: 'ai-vision' }));
+  const changes = transcript
+    ? detectChatChanges(transcript, existingItems, { groupId, now: anchorNow })
+    : [];
+  const rawFinalItems = verified.items.map((it) => ({ ...it, groupId, origin: 'ai-vision' }));
+  const finalItems = filterRedundantExtractedItems(rawFinalItems, changes);
   for (const item of finalItems) {
     onEvent('item', { item });
+  }
+  if (changes.length > 0) {
+    onEvent('changes', { changes });
   }
 
   if (verified.dropped > 0) {
@@ -441,14 +453,17 @@ export async function runVisionPipeline({
     });
   }
 
+  const verifyParts = [`截图核验通过 ${finalItems.length} 条待办`];
+  if (changes.length > 0) verifyParts.push(`检测到 ${changes.length} 条群聊变更`);
+  if (verified.dropped > 0) verifyParts.push(`已拦截 ${verified.dropped} 条无依据幻觉`);
+
   onEvent('step', {
     stage: 'verify',
     status: 'done',
-    summary: verified.dropped > 0
-      ? `截图核验通过 ${finalItems.length} 条，已拦截 ${verified.dropped} 条无依据幻觉`
-      : `截图核验通过 ${finalItems.length} 条待办`,
+    summary: verifyParts.join('，'),
     passed: finalItems.length,
-    dropped: verified.dropped
+    dropped: verified.dropped,
+    changes: changes.length
   });
 
   return {
@@ -457,6 +472,7 @@ export async function runVisionPipeline({
     dropped: verified.dropped,
     dupes: verified.dupes,
     droppedSamples: verified.droppedSamples,
+    changes,
     usedModel: provider.model,
     fallback: false
   };
@@ -585,6 +601,7 @@ export async function runMultiVisionPipeline({
     return runVisionPipeline({
       imageDataUrl: images[0],
       groupId,
+      existingItems,
       customAI,
       config,
       onEvent,

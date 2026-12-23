@@ -326,3 +326,40 @@ test('日期解析优先级：「28日（星期一）」等具体几日/几号�
   const apr = new Date(2026, 3, 10, 10, 0, 0).getTime();
   assert.equal(resolveDeadline('31日截止', apr)?.date, '2026-05-31');
 });
+
+test('P1-1 终审回归：extractAll 校园房号（8号考场/1号教学楼/2号体育馆/3号报告厅/10号宿舍楼）绝不误抽为截止日', () => {
+  const sun = new Date(2026, 11, 20, 10, 0, 0).getTime(); // 2026-12-20 周日
+  const cases = [
+    { line: '助教 10:00 请在8号考场参加周五上午9点的高数考试', expectDue: '2026-12-25', forbid: '8号' },
+    { line: '社长 12:00 请去3号报告厅领物资，周五前截止', expectDue: '2026-12-25', forbid: '3号' },
+    { line: '体委 14:00 请到2号体育馆参加明天下午4点的体测', expectDue: '2026-12-21', forbid: '2号' },
+    { line: '辅导员 18:00 请到2号会议室开会，下周一上午10点', expectDue: '2026-12-21', forbid: '2号' },
+    { line: '班长 19:00 请10号宿舍楼的同学明天前打卡', expectDue: '2026-12-21', forbid: '10号' },
+    { line: '学委 15:00 请去1号教学楼交作业', expectDue: null, forbid: '1号' }
+  ];
+  for (const c of cases) {
+    const res = extractAll(c.line, { now: sun });
+    assert.equal(res.items.length, 1, `应提取 1 条: ${c.line}`);
+    ensureDueDates(res.items, sun);
+    assert.notEqual(res.items[0].deadline, c.forbid, `不应将房号「${c.forbid}」抽为 deadline`);
+    assert.equal(res.items[0].dueDate, c.expectDue, `dueDate 应准确匹配: ${c.line}`);
+  }
+  // 正向防误杀：完整公历日期与裸几日/几号紧跟高频校园词（班会/排练/组会/场馆/院运会/号后）绝不被房号规则误杀
+  const dec10 = new Date(2026, 11, 10, 10, 0, 0).getTime();
+  const positives = [
+    { line: '班长 10:00 10月15日班会请准时参加', expectDue: '2026-10-15' },
+    { line: '班长 10:00 2026年12月15日班会请准时参加', expectDue: '2026-12-15' },
+    { line: '团支书 10:00 12月15号排练请别迟到', expectDue: '2026-12-15' },
+    { line: '助教 10:00 12月15日组会请准备PPT', expectDue: '2026-12-15' },
+    { line: '场馆办 10:00 12月20日场馆维护请提前提交预约', expectDue: '2026-12-20' },
+    { line: '班长 10:00 15日班会请准时参加', expectDue: '2026-12-15' },
+    { line: '团支书 10:00 15号排练请准时到场', expectDue: '2026-12-15' },
+    { line: '教务 10:00 15号后开放报名请及时填表', expectDue: '2026-12-15' }
+  ];
+  for (const p of positives) {
+    const res = extractAll(p.line, { now: dec10 });
+    assert.equal(res.items.length, 1, `正向用例应提取 1 条: ${p.line}`);
+    ensureDueDates(res.items, dec10);
+    assert.equal(res.items[0].dueDate, p.expectDue, `正向日期不应被房号规则误杀: ${p.line}`);
+  }
+});

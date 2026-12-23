@@ -100,6 +100,10 @@ function extractMappedIpv4(host) {
   if (g[0] === 0x0064 && g[1] === 0xff9b && (g[2] === 0 || g[2] === 1)) {
     return groupsToTailIpv4(g);
   }
+  // 2002::/16 (RFC 3056 6to4，前 32 位之后的 32 位 g[1]:g[2] 即内嵌 IPv4)
+  if (g[0] === 0x2002) {
+    return `${(g[1] >> 8) & 255}.${g[1] & 255}.${(g[2] >> 8) & 255}.${g[2] & 255}`;
+  }
   return null;
 }
 
@@ -121,6 +125,8 @@ function isLinkLocalOrMetadataHost(host) {
     if ((g[0] & 0xffc0) === 0xfe80) return true;
     // ff00::/8 组播地址
     if ((g[0] & 0xff00) === 0xff00) return true;
+    // 2001:0000::/32 Teredo 隧道段（RFC 4380 内嵌按位取反 IPv4，可编码云元数据，一律拦截）
+    if (g[0] === 0x2001 && g[1] === 0x0000) return true;
     // AWS IPv6 IMDS fd00:ec2::254
     if (g[0] === 0xfd00 && g[1] === 0x0ec2 && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0 && g[6] === 0 && g[7] === 0x0254) {
       return true;
@@ -140,6 +146,9 @@ function isPrivateNetworkHost(host) {
     if (v4[0] === 169 && v4[1] === 254) return true;
     if (v4[0] === 192 && v4[1] === 168) return true;
     if (v4[0] === 192 && v4[1] === 0 && v4[2] === 0) return true; // 192.0.0.0/24
+    if (v4[0] === 192 && v4[1] === 0 && v4[2] === 2) return true; // 192.0.2.0/24 TEST-NET-1
+    if (v4[0] === 198 && v4[1] === 51 && v4[2] === 100) return true; // 198.51.100.0/24 TEST-NET-2
+    if (v4[0] === 203 && v4[1] === 0 && v4[2] === 113) return true; // 203.0.113.0/24 TEST-NET-3
     if (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31) return true;
     if (v4[0] === 100 && v4[1] >= 64 && v4[1] <= 127) return true; // CGNAT 100.64.0.0/10
     if (v4[0] === 198 && (v4[1] === 18 || v4[1] === 19)) return true; // 198.18.0.0/15
@@ -154,6 +163,7 @@ function isPrivateNetworkHost(host) {
     if ((g[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 Link-Local
     if ((g[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 Site-Local
     if ((g[0] & 0xff00) === 0xff00) return true; // ff00::/8 Multicast
+    if (g[0] === 0x2001 && g[1] === 0x0000) return true; // 2001:0000::/32 Teredo 隧道段
     if (g[0] === 0x2001 && g[1] === 0x0db8) return true; // 2001:db8::/32 文档保留
     if (g[0] === 0x0064 && g[1] === 0xff9b && g[2] === 1) return true; // RFC 8215 64:ff9b:1::/48 本地 NAT64
     const mappedV4 = extractMappedIpv4(h);

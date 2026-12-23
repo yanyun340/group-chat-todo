@@ -294,3 +294,19 @@ test('证据校验：历史时间分割条自动挂载 messageDate、清洗误�
   assert.ok(clockItem);
   assert.ok(clockItem.deadline.includes('中午11点半'), '纯时刻分割条 08:45 误填为 deadline 时应清洗并补回正文截止词');
 });
+
+test('P1-1 终审回归：verifyAIItem 不从「1号教学楼/8号考场」等地点房号伪造 deadline 与 dueDate', () => {
+  const sunNow = new Date(2026, 11, 20, 15, 0, 0).getTime();
+  const item = verifyAIItem({
+    text: '去1号教学楼交作业',
+    deadline: '',
+    source: '学委',
+    type: 'task',
+    state: 'todo',
+    evidence: '请去1号教学楼交作业'
+  }, '学委 15:00 请去1号教学楼交作业', { origin: 'ai-text', now: sunNow });
+  assert.ok(item);
+  ensureDueDates([item], sunNow);
+  assert.equal(item.deadline, null, '不应把 1号教学楼 补齐为 deadline');
+  assert.equal(item.dueDate, null, '不应把 1号教学楼 推算为 1月1日 dueDate');
+});

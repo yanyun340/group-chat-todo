@@ -9,6 +9,11 @@ import {
 
 export const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
+// 紧跟裸「几号」后表示楼栋/房号/线路/编号而非公历日期的后缀（供 dates.js 与 extractor.js 共用，单一权威源）
+// 刻意不加前导 \s*、且对高歧义词使用精确复合名词/负向前瞻，避免误杀「15号班会」「15号排练」「15号组会」「15号室内体测」「15号门票」「15号 报告厅」
+export const NON_DATE_DAY_FOLLOW_RE = /^(?:教学楼|教学区|实验楼|实验室|宿舍楼|宿舍|寝室|会议室|报告厅|体育馆|考场|教室|窗口|窗台|车厢|站台|站点|机房|机柜|货架|书架|座位|展台|展区|园区|校区|院楼|[线楼房馆床桌椅柜架栋座]|室(?![内外])|厅|门(?![票前])|车(?![票站])|窗)/;
+const RELATIVE_DAY_FOLLOW_RE = /^\s*(?:之后|以后|后|以内|之内|内)/;
+
 export function pad2(n) {
   return String(n).padStart(2, '0');
 }
@@ -502,9 +507,12 @@ export function resolveDeadline(text, anchorTs) {
 
   // 具体几日 / 几号（如「28日（星期一）14:40」「15号」「21日」）：
   // 必须优先于泛星期匹配，避免「28日（星期一）」被括号里的「星期一」抢先解析为最近周一；
-  // 同时排除「3日后/3日内」「第3日」「1号线/3号楼/10号教室/8号考场」等非公历几号表达。
-  const dayOnlyRe = /(?<![\d第])(3[01]|[12]\d|0?[1-9])\s*[日号](?!\s*(?:之后|以后|后|以内|之内|内|[线楼院窗门车房馆床桌椅机柜架厅室场站台栋座排区组班]|教学楼|教室|宿舍|寝室|实验室|会议室|考场|窗口|报告厅|体育馆|教学区))/g;
+  // 同时排除「3日后/3日内」「第3日」「1号线/3号楼/10号教室/8号考场」等非公历几号表达（保留「15号后」）。
+  const dayOnlyRe = /(?<![\d第])(3[01]|[12]\d|0?[1-9])\s*[日号]/g;
   while ((m = dayOnlyRe.exec(s))) {
+    const afterMatch = s.slice(m.index + m[0].length);
+    if (/日$/.test(m[0]) && RELATIVE_DAY_FOLLOW_RE.test(afterMatch)) continue;
+    if (/号$/.test(m[0]) && NON_DATE_DAY_FOLLOW_RE.test(afterMatch)) continue;
     const day = +m[1];
     if (day < 1 || day > 31) continue;
     let y = base.getFullYear();

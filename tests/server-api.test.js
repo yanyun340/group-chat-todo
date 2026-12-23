@@ -673,3 +673,96 @@ test('公网全局默认空间读写鉴权闭环：拦截匿名全局读写，�
     await fs.rm(tmpDirB, { recursive: true, force: true });
   }
 });
+
+test('P1-3 终审回归：/api/digest 与 /api/assistant/chat 采纳 ±1 天合法 clientDate 且忽略非法日期篡改', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'hlgs-client-date-'));
+  const { server } = createAppServer({
+    dataFile: path.join(tmpDir, 'store.json'),
+    config: { deepseekApiKey: '' }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const tomorrowDate = new Date(Date.now() + 86400_000);
+    const tomorrowStr = `${tomorrowDate.getFullYear()}-${String(tomorrowDate.getMonth() + 1).padStart(2, '0')}-${String(tomorrowDate.getDate()).padStart(2, '0')}`;
+    const dayAfter = new Date(Date.now() + 2 * 86400_000);
+    const dayAfterStr = `${dayAfter.getFullYear()}-${String(dayAfter.getMonth() + 1).padStart(2, '0')}-${String(dayAfter.getDate()).padStart(2, '0')}`;
+
+    // 1. /api/digest 采纳合法 +1 天 clientDate，使 tomorrowStr 的任务归为今日到期
+    const dRes = await fetch(`${base}/api/digest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scope: 'today',
+        clientDate: tomorrowStr,
+        items: [{ id: 't1', text: '提交实验报告', dueDate: tomorrowStr, state: 'todo', done: false, groupId: 'default' }],
+        groups: [{ id: 'default', name: '默认群聊' }]
+      })
+    });
+    assert.equal(dRes.status, 200);
+    const dJson = await dRes.json();
+    assert.equal(dJson.stats.today, 1, '采纳 clientDate 后次日条目应被计为今日到期');
+
+    // 2. /api/assistant/chat 采纳合法 +1 天 clientDate，「明天交实验报告」应落到 dayAfterStr
+    const aRes = await fetch(`${base}/api/assistant/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: '明天下午3点交实验报告，帮我记一下',
+        clientDate: tomorrowStr,
+        items: [],
+        groups: [{ id: 'default', name: '默认群聊' }]
+      })
+    });
+    assert.equal(aRes.status, 200);
+    const sseText = await aRes.text();
+    assert.ok(sseText.includes(dayAfterStr), `助手应基于 clientDate(${tomorrowStr}) 将「明天」解析为 ${dayAfterStr}`);
+
+    // 3. 超范围篡改 clientDate（如 2020-01-01）应被忽略，不破坏服务端当前日
+    const badRes = await fetch(`${base}/api/digest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scope: 'today',
+        clientDate: '2020-01-01',
+        items: [{ id: 't2', text: '旧年任务', dueDate: '2020-01-01', state: 'todo', done: false, groupId: 'default' }],
+        groups: [{ id: 'default', name: '默认群聊' }]
+      })
+    });
+    const badJson = await badRes.json();
+    assert.equal(badJson.stats.today, 0, '超 ±1 天范围的 clientDate 应被忽略');
+
+    // 4. 非法 now (false / "invalid-date") 不得退化到 1970-01-01 且应优雅回退到合法 clientDate
+    const falseNowRes = await fetch(`${base}/api/digest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scope: 'today',
+        now: false,
+        clientDate: tomorrowStr,
+        items: [{ id: 't3', text: '核对实验数据', dueDate: tomorrowStr, state: 'todo', done: false, groupId: 'default' }],
+        groups: [{ id: 'default', name: '默认群聊' }]
+      })
+    });
+    const falseNowJson = await falseNowRes.json();
+    assert.equal(falseNowJson.stats.today, 1);
+    assert.equal(falseNowJson.markdown.includes('1970-01-01'), false);
+
+    const invalidNowRes = await fetch(`${base}/api/digest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        scope: 'today',
+        now: 'invalid-date',
+        clientDate: tomorrowStr,
+        items: [{ id: 't4', text: '核对实验报告', dueDate: tomorrowStr, state: 'todo', done: false, groupId: 'default' }],
+        groups: [{ id: 'default', name: '默认群聊' }]
+      })
+    });
+    const invalidNowJson = await invalidNowRes.json();
+    assert.equal(invalidNowJson.stats.today, 1);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

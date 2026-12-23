@@ -1,6 +1,6 @@
 // 自然语言流式日程助手抽屉（复用统一 SSE 解析器 + 增量 DOM 更新 + 跨群引用定位 + 待办确认卡片）
 import { escapeHTML } from '../rules/extractor.js';
-import { isValidDateKey } from '../rules/dates.js';
+import { isValidDateKey, todayKey } from '../rules/dates.js';
 import { consumeSSEStream } from '../ai/client.js';
 import { getTargetGroupId, getWorkspaceHeaders } from '../store/state.js';
 import {
@@ -731,6 +731,7 @@ export function initAssistant(ctx = {}) {
       const payload = {
         message: text,
         groupId: state?.activeGroupId || 'all',
+        clientDate: todayKey(),
         items: Array.isArray(state?.items) ? state.items : undefined,
         groups: Array.isArray(state?.groups) ? state.groups : undefined,
         history: priorHistory

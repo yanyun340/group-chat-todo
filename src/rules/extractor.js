@@ -1,5 +1,6 @@
 // 本地规则提取引擎（前后端共用，纯 ESM）
 import {
+  NON_DATE_DAY_FOLLOW_RE,
   applyMessageDateContext,
   isPlausibleChatSpeaker,
   isValidClock,
@@ -210,15 +211,16 @@ function isNegatedAt(text, index) {
   return true;
 }
 
-const NON_DATE_AFTER = '线楼院窗门车房馆床桌椅机柜架';
 const NON_DATE_UNIT_AFTER = '倍折元块米斤克升个次人岁%分版度条项点时节组层楼章页题排';
 const VAGUE_WEEK_RE = /^(?:这|本|下|上)周(?:内|以内|之内)?(?:之前|前|截止)?$/;
 
 function timeLooksLikeNonDate(text, m) {
   const s = m[0];
-  const after = text.charAt(m.index + s.length);
+  const tail = text.slice(m.index + s.length);
+  const after = tail.charAt(0);
   const before = text.charAt(m.index - 1);
-  if (after && /[日号]$/.test(s) && NON_DATE_AFTER.indexOf(after) >= 0) return true;
+  // 仅对裸「几号」（不含年/月/分隔符）校验楼栋/房号后缀，绝不误杀「10月15日班会」「12月15号报告厅」等完整公历日期
+  if (/^\d{1,2}号$/.test(s) && NON_DATE_DAY_FOLLOW_RE.test(tail)) return true;
   if (/[日号]$/.test(s) && before === '第') return true;
   if (before === '第' && /^\d{1,2}[./-]\d{1,2}$/.test(s)) return true;
   if (after && /[./月-]/.test(s) && !/[月日号]/.test(s) && NON_DATE_UNIT_AFTER.indexOf(after) >= 0) return true;

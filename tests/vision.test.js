@@ -555,3 +555,107 @@ test('Vision Prompt 与管线：保留居中时间分割条并将相对时间锚
   assert.equal(res.items[0].dueDate, expectedPastTue, '应落到过去的星期二而非今天');
   assert.equal(res.items[0].state, 'confirm');
 });
+
+test('P1-2 & P2-1 终审回归：单图 Vision 支持变更检测并清洗超长 existingItems；多图全局预算按 slices+1 扣减封顶', async () => {
+  const sunNow = new Date(2026, 11, 20, 10, 0, 0).getTime();
+  const events = [];
+  const existing = [{
+    id: 'old-relay',
+    text: '提交运动会接力名单',
+    deadline: '12月22日',
+    dueDate: '2026-12-22',
+    groupId: 'default',
+    done: false
+  }];
+
+  const singleRes = await runVisionPipeline({
+    imageDataUrl: TINY_PNG_DATA_URL,
+    groupId: 'default',
+    existingItems: existing,
+    now: sunNow,
+    config: { deepseekApiKey: 'mock-key', aiBaseUrl: 'https://mock.local/v1', aiModel: 'deepseek-flash' },
+    fetchImpl: async () => createMockSSEResponse([
+      makeDeltaChunk({
+        content: JSON.stringify({
+          transcript: '班长 10:15 最新通知：运动会接力名单延期到12月29日中午12点前提交',
+          items: [
+            {
+              text: '12月29日中午12点前提交运动会接力名单',
+              deadline: '12月29日中午12点',
+              source: '班长',
+              type: 'task',
+              state: 'todo',
+              relevant: true,
+              evidence: '运动会接力名单延期到12月29日中午12点前提交'
+            }
+          ]
+        })
+      }),
+      'data: [DONE]\n\n'
+    ]),
+    onEvent: (event, data) => events.push({ event, data })
+  });
+
+  assert.equal(singleRes.fallback, false);
+  assert.equal(singleRes.changes.length, 1, '单图识图应检测到延期变更');
+  assert.equal(singleRes.changes[0].kind, 'reschedule');
+  assert.equal(singleRes.items.length, 0, '同源延期变更项不应重复落成新待办');
+  assert.ok(events.some((e) => e.event === 'changes' && e.data.changes.length === 1));
+
+  // 多图全局预算封顶与 existingItems 清洗：globalLimit=4，2 图需 globalCost=3，首次成功（IP 扣 1、全局扣 3 剩 1），第二次因全局余量不足(1 < 3)触发熔断
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gct-vision-budget-'));
+  const { server } = createAppServer({
+    dataFile: path.join(tmpDir, 'store.json'),
+    config: {
+      deepseekApiKey: 'mock-key',
+      aiBaseUrl: 'https://mock.local/v1',
+      aiModel: 'deepseek-flash',
+      dailyIpLimit: 10,
+      dailyGlobalLimit: 4
+    },
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (Array.isArray(body.messages?.[1]?.content)) {
+        return createMockSSEResponse([
+          makeDeltaChunk({ content: JSON.stringify({ transcript: '班长 10:00 明天交实验报告' }) }),
+          'data: [DONE]\n\n'
+        ]);
+      }
+      return createMockSSEResponse([
+        makeDeltaChunk({
+          content: JSON.stringify({
+            items: [{ text: '明天交实验报告', deadline: '明天', source: '班长', type: 'task', state: 'todo', evidence: '明天交实验报告' }]
+          })
+        }),
+        'data: [DONE]\n\n'
+      ]);
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const oversizedExisting = [{ id: 'x'.repeat(200), text: '长文本'.repeat(5000), groupId: 'default', done: false }];
+    const r1 = await fetch(`${base}/api/extract/vision`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ images: [TINY_PNG_DATA_URL, TINY_PNG_DATA_URL], groupId: 'default', existingItems: oversizedExisting })
+    });
+    const ev1 = parseSSEText(await r1.text());
+    assert.equal(ev1.find((e) => e.event === 'done')?.data?.fallback, false);
+
+    const h1 = await (await fetch(`${base}/api/health`)).json();
+    assert.equal(h1.quota.ipUsed, 1, '多图对单 IP 仍只扣 1 额');
+    assert.equal(h1.quota.globalUsed, 3, '2 张多图对全局预算按 slices+1=3 扣减');
+
+    const r2 = await fetch(`${base}/api/extract/vision`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ images: [TINY_PNG_DATA_URL, TINY_PNG_DATA_URL], groupId: 'default' })
+    });
+    const ev2 = parseSSEText(await r2.text());
+    assert.equal(ev2.find((e) => e.event === 'done')?.data?.fallback, true, '全局预算不足时必须提前熔断');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});

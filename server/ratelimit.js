@@ -40,12 +40,16 @@ export function createRateLimiter({ dailyIpLimit = 8, dailyGlobalLimit = 100, ma
     };
   }
 
-  function consume(ip, now = new Date()) {
+  function consume(ip, optsOrNow = new Date()) {
+    const isDate = optsOrNow instanceof Date;
+    const now = isDate ? optsOrNow : (optsOrNow?.now instanceof Date ? optsOrNow.now : new Date());
+    const ipCost = isDate ? 1 : (Number.isInteger(optsOrNow?.ipCost) && optsOrNow.ipCost > 0 ? optsOrNow.ipCost : 1);
+    const globalCost = isDate ? 1 : (Number.isInteger(optsOrNow?.globalCost) && optsOrNow.globalCost > 0 ? optsOrNow.globalCost : ipCost);
     ensureFreshDay(now);
     const key = normalizeIp(ip);
     const usedIp = ipCounts.get(key) || 0;
 
-    if (globalCount >= dailyGlobalLimit) {
+    if (globalCount + globalCost > dailyGlobalLimit) {
       return {
         allowed: false,
         status: 429,
@@ -53,7 +57,7 @@ export function createRateLimiter({ dailyIpLimit = 8, dailyGlobalLimit = 100, ma
         quota: getQuota(key, now)
       };
     }
-    if (usedIp >= dailyIpLimit) {
+    if (usedIp + ipCost > dailyIpLimit) {
       return {
         allowed: false,
         status: 429,
@@ -62,14 +66,14 @@ export function createRateLimiter({ dailyIpLimit = 8, dailyGlobalLimit = 100, ma
       };
     }
 
-    globalCount += 1;
+    globalCount += globalCost;
     if (ipCounts.has(key)) {
       ipCounts.delete(key);
     } else if (ipCounts.size >= maxTrackedIps) {
       const oldest = ipCounts.keys().next().value;
       if (oldest !== undefined) ipCounts.delete(oldest);
     }
-    ipCounts.set(key, usedIp + 1);
+    ipCounts.set(key, usedIp + ipCost);
     return {
       allowed: true,
       status: 200,

@@ -10,6 +10,7 @@ import { handleMcpRequest } from '../mcp.js';
 import { runAssistantStream } from '../assistant.js';
 import { validateAudioPayload, resolveASRProvider, transcribeAudio } from '../asr.js';
 import { extractAll } from '../../src/rules/extractor.js';
+import { resolveClientAnchorNow } from '../../src/rules/dates.js';
 
 export async function handleToolRoutes(req, res, pathname, method, ctx) {
   const {
@@ -208,6 +209,8 @@ export async function handleToolRoutes(req, res, pathname, method, ctx) {
         if (!res.writableEnded) abortCtrl.abort();
       });
 
+      const anchorNow = new Date(resolveClientAnchorNow(payload.clientDate));
+
       await runAssistantStream({
         message,
         items: scopedItems,
@@ -220,6 +223,7 @@ export async function handleToolRoutes(req, res, pathname, method, ctx) {
         signal: abortCtrl.signal,
         allowLoopback,
         forcedFallbackReason,
+        now: anchorNow,
         onEvent: (event, data) => sendSSE(res, event, data)
       });
       res.end();

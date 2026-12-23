@@ -179,7 +179,7 @@ async function execTool(name, args = {}, deps = {}) {
         groupId: targetGroupId,
         extractedCount: 0,
         addedCount: 0,
-        deduped: mergedDupes,
+        dedupedCount: mergedDupes,
         droppedHallucinations: Number(extracted?.dropped) || 0,
         usedModel: extracted?.usedModel || 'local-rules',
         fallback: Boolean(extracted?.fallback),
@@ -236,10 +236,12 @@ async function execTool(name, args = {}, deps = {}) {
 
     return toolResult({
       groupId: targetGroupId,
+      extractedCount: Array.isArray(extracted?.items) ? extracted.items.length : 0,
       addedCount: added.length,
       dedupedCount: mergedDupes,
       droppedHallucinations: Number(extracted?.dropped) || 0,
       usedModel: extracted?.usedModel || 'local-rules',
+      fallback: Boolean(extracted?.fallback),
       items: added
     });
   }

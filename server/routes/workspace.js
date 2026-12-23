@@ -6,7 +6,7 @@ import { generateDigest } from '../digest.js';
 import { extractAll } from '../../src/rules/extractor.js';
 import { findDuplicateTodo } from '../../src/rules/changes.js';
 import { ensureCreatedHistory } from '../../src/rules/lifecycle.js';
-import { ensureDueDates } from '../../src/rules/dates.js';
+import { ensureDueDates, resolveClientAnchorNow } from '../../src/rules/dates.js';
 
 export async function handleWorkspaceRoutes(req, res, pathname, method, ctx) {
   const {
@@ -173,11 +173,22 @@ export async function handleWorkspaceRoutes(req, res, pathname, method, ctx) {
         ? payload.groupId.trim()
         : 'all';
 
+      let digestNow = null;
+      if (typeof payload.now === 'number' && Number.isFinite(payload.now) && payload.now > 0) {
+        digestNow = new Date(payload.now);
+      } else if (typeof payload.now === 'string' && payload.now.trim()) {
+        const parsedNow = new Date(payload.now.trim());
+        if (!Number.isNaN(parsedNow.getTime())) digestNow = parsedNow;
+      }
+      if (!digestNow) {
+        digestNow = new Date(resolveClientAnchorNow(payload.clientDate));
+      }
+
       const result = generateDigest(items, {
         scope,
         groupId,
         groups,
-        now: payload.now || new Date()
+        now: digestNow
       });
       return sendJSON(res, 200, { ok: true, ...result });
     })();
@@ -239,7 +250,8 @@ export async function handleWorkspaceRoutes(req, res, pathname, method, ctx) {
           return sendJSON(res, 400, { ok: false, error: batchCheck.error });
         }
         if (usesServerKey) {
-          const check = limiter.consume(ip);
+          const globalCost = rawImages.length > 1 ? rawImages.length + 1 : 1;
+          const check = limiter.consume(ip, { ipCost: 1, globalCost });
           if (!check.allowed) {
             return sendJSON(res, check.status || 429, {
               ok: false,

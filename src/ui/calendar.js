@@ -715,6 +715,7 @@ export function initCalendar(ctx) {
           body: JSON.stringify({
             scope: digestScope,
             groupId,
+            clientDate: todayKey(),
             items: state.items,
             groups: state.groups
           })

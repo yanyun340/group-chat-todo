@@ -138,8 +138,9 @@ export function initGroups(ctx) {
       state.undoBatches = [];
       ctx.hideUndo?.();
       const delSet = new Set(state.deletedGroupIds || []);
+      // 重置最后一个群必定重建 'default'，必须无条件移除历史 'default' 墓碑，防止并发合并丢弃新默认群更新
+      delSet.delete('default');
       if (id !== 'default') delSet.add(String(id));
-      else delSet.delete('default');
       state.deletedGroupIds = Array.from(delSet).slice(-50);
       state.groups = [createDefaultGroup(Date.now())];
       state.activeGroupId = 'default';

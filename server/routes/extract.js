@@ -7,6 +7,24 @@ import { extractAll } from '../../src/rules/extractor.js';
 import { resolveClientAnchorNow } from '../../src/rules/dates.js';
 import { detectChatChanges, filterRedundantExtractedItems } from '../../src/rules/changes.js';
 
+function sanitizeExistingItems(raw, maxCount = 200) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .slice(0, maxCount)
+    .filter((it) => it && typeof it === 'object'
+      && typeof it.id === 'string' && it.id.trim()
+      && typeof it.text === 'string' && it.text.trim())
+    .map((it) => ({
+      id: it.id.trim().slice(0, 64),
+      text: it.text.trim().slice(0, 200),
+      deadline: typeof it.deadline === 'string' ? it.deadline.slice(0, 40) : null,
+      dueDate: typeof it.dueDate === 'string' ? it.dueDate.slice(0, 16) : null,
+      groupId: typeof it.groupId === 'string' ? it.groupId.slice(0, 48) : 'default',
+      done: it.done === true,
+      cancelled: it.cancelled === true
+    }));
+}
+
 export async function handleExtractRoutes(req, res, pathname, method, ctx) {
   const {
     config,
@@ -111,19 +129,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
       const groupId = String(payload.groupId || 'default').trim() || 'default';
       const anchorNow = resolveClientAnchorNow(payload.clientDate);
       const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
-      const existingItems = Array.isArray(payload.existingItems)
-        ? payload.existingItems
-          .slice(0, 200)
-          .filter((it) => it && typeof it === 'object' && typeof it.id === 'string' && typeof it.text === 'string')
-          .map((it) => ({
-            id: String(it.id).slice(0, 64),
-            text: String(it.text).slice(0, 200),
-            deadline: typeof it.deadline === 'string' ? it.deadline.slice(0, 40) : null,
-            dueDate: typeof it.dueDate === 'string' ? it.dueDate.slice(0, 16) : null,
-            groupId: typeof it.groupId === 'string' ? it.groupId.slice(0, 48) : 'default',
-            done: it.done === true
-          }))
-        : [];
+      const existingItems = sanitizeExistingItems(payload.existingItems, 200);
 
       res.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -179,7 +185,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
             usedModel: 'local-rules',
             fallback: true,
             truncated,
-            quotaRemaining: 0
+            quotaRemaining: check.quota.ipRemaining
           });
           res.end();
           return;
@@ -256,7 +262,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
       const groupId = String(payload.groupId || 'default').trim() || 'default';
       const anchorNow = resolveClientAnchorNow(payload.clientDate);
       const customAI = hasCustomAIInput(payload.customAI) ? payload.customAI : null;
-      const existingItems = Array.isArray(payload.existingItems) ? payload.existingItems.slice(0, 80) : [];
+      const existingItems = sanitizeExistingItems(payload.existingItems, 80);
       const usesServerKey = Boolean(!customAI && config.deepseekApiKey);
       const maxCount = usesServerKey ? MAX_VISION_IMAGES_FREE : MAX_VISION_IMAGES_CUSTOM;
 
@@ -274,7 +280,9 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
 
       let quotaRemaining = null;
       if (batchCheck.ok && usesServerKey) {
-        const check = limiter.consume(ip);
+        // 单 IP 仍仅扣 1 额保留长截图体验，全局额度按真实上游调用次数（slices + 1）扣减以严格封顶日账单
+        const globalCost = rawImages.length > 1 ? rawImages.length + 1 : 1;
+        const check = limiter.consume(ip, { ipCost: 1, globalCost });
         quotaRemaining = check.quota.ipRemaining;
         if (!check.allowed) {
           sendSSE(res, 'step', { stage: 'prefilter', status: 'done', summary: `已接收 ${rawImages.length} 张截图` });
@@ -283,11 +291,12 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
           sendSSE(res, 'step', { stage: 'verify', status: 'done', summary: '请填写自有 API Key 后重试识图，或改用文字粘贴' });
           sendSSE(res, 'done', {
             total: 0,
+            changes: 0,
             dropped: 0,
             dupes: 0,
             usedModel: 'none',
             fallback: true,
-            quotaRemaining: 0
+            quotaRemaining: check.quota.ipRemaining
           });
           res.end();
           return;
@@ -303,6 +312,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
         ? await runVisionPipeline({
           imageDataUrl: rawImages[0],
           groupId,
+          existingItems,
           customAI,
           config,
           fetchImpl,
@@ -328,6 +338,7 @@ export async function handleExtractRoutes(req, res, pathname, method, ctx) {
       if (!result.aborted) {
         sendSSE(res, 'done', {
           total: result.items.length,
+          changes: Array.isArray(result.changes) ? result.changes.length : 0,
           dropped: result.dropped,
           dupes: result.dupes,
           usedModel: result.usedModel,
