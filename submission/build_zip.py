@@ -28,6 +28,7 @@ ROOT_FILES = [
     "manifest.json",
     "sw.js",
     "package.json",
+    ".gitattributes",
     ".env.example",
     "render.yaml",
     "README.md",

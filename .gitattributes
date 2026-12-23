@@ -1,0 +1,3 @@
+# Windows PowerShell 5.1 与批处理脚本须保持 CRLF 行尾，避免跨平台 git clone 检出 LF 导致中文解析或测试失败
+*.ps1 text eol=crlf
+*.bat text eol=crlf
